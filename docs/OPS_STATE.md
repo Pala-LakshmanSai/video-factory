@@ -39,3 +39,11 @@ secrets R2_ENDPOINT / R2_KEY_ID / R2_SECRET (token: Object Read & Write, that bu
 All 27 stored items (863 MB) copied from the GitHub release copies; each re-downloaded through the Worker's signed
 R2 link and sha256-matched (27/27). Index entries unchanged (asset "b2:<sha>" = content-addressed object). Backblaze
 bucket and B2 secrets are unused now; keep or delete. Full key-only install on R2 not re-run yet.
+
+**Fathom style (2026-11-28):** skill `~/.claude/skills/fathom` (synced; tracked with `vf track`), cloned from the
+Fathom Explores channel (museum scale-model 3D look, teal relief+Landsat maps, CRT explainer, schematic boards).
+Pictures come from Kie.ai (stills `nano-banana-2-1`, clips `bytedance/v1-pro-fast-image-to-video`; key in the skill's
+`secrets/kie.key`, synced, never in git; ≈700 credits ≈ $3.5 per 3 minutes). Renders run on RunPod through the
+`footage` job kind (`skill: fathom`, `scripts/bundle.sh` + `vf footage`, pod runs `run.sh`): 3:15 sample rendered three
+times, jobs j_6a205364d24f4041 ($0.25, slow 15-min boot), j_ab34978fa76b4aed ($0.07), j_e0f0132d43c8432d. Owner wants
+all heavy work on RunPod (pref #13).

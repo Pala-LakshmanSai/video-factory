@@ -7,7 +7,7 @@
   look or be made), save it at once: `node scripts/vf.mjs pref add <global|style-id> "<one clear rule>"`, and
   `node scripts/vf.mjs pref retire <id> "<why>"` for the one it replaces. Never save preferences only in auto-memory
   or CLAUDE.md; claude.ai Projects read the same store through the connector (`project_brief`, `style_guide`).
-- Skills (`~/.claude/skills/{aviation,gta,paper-style,align-images,cut-silences,youtube-video-style-analyze}`) and
+- Skills (`~/.claude/skills/{aviation,gta,paper-style,fathom,align-images,cut-silences,youtube-video-style-analyze}`) and
   `style-kits/` are synced files: edit them in place; the Stop hook pushes changes in the background
   (`node scripts/vf.mjs push` to do it now, `status` to see pending changes). A new skill or kit folder that should
   sync: `node scripts/vf.mjs track <name> ~/.claude/skills/<name>` (or `@repo/<dir>`).
