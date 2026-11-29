@@ -80,3 +80,14 @@ four rounds: j_c2a8a377d2f54864 ($0.07), j_d73abb3212684db9 ($0.05), j_affec6dcc
 Pod lesson: 15 render processes on a 16 vCPU pod were killed (memory) when each decoded every sprite; the engine now
 decodes pictures lazily per chunk and retries a failed chunk once. Kie refuses edits whose reference shows a pipe or
 children ("flagged as sensitive"). Logs: style-kits/_refine/oversimplified/2026-11-29/.
+
+**ToyAutopsy style (2026-11-29):** skill `~/.claude/skills/toyautopsy` (synced; `vf track`), cloned from the Toy
+Autopsy channel (seven most-viewed videos studied full length). Countdown scrapbook look: AI product photos/clips
+(Kie.ai nano-banana-2-1 + Seedance, hero product passed as refs) in Polaroids/retro TVs/monitors over AI flat hub
+rooms, Anton stamp plates, blister countdown cards, blueprint/map/fact cards drawn in code (`engine/lib/toy.js`), Suno
+music. Layout rule checked by `node engine/render.js qa <edit.js>`. Renders through the `footage` job kind
+(`skill: toyautopsy`). 3:15 sample over the reference voice in six rounds: j_c724cdf423d34908 ($0.02),
+j_3a3ee9695de54dba ($0.03), j_454e28e61ac84fdd ($0.06), j_00f07b108cce4015 ($0.08), j_12fb79b391914722 ($0.02),
+j_87181b4e81e44245 ($0.04); final luma/contrast/sat/cuts/LUFS within ~1 point of the reference. Kie ≈ 1,050 credits.
+`vf setup` now also links `scripts/node_modules` to `engine/node_modules` for skills that have both. Logs:
+style-kits/_refine/toyautopsy/2026-11-29/.
