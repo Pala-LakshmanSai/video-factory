@@ -61,5 +61,7 @@ Fathom Explores channel (museum scale-model 3D look, teal relief+Landsat maps, C
 Pictures come from Kie.ai (stills `nano-banana-2-1`, clips `bytedance/v1-pro-fast-image-to-video`; key in the skill's
 `secrets/kie.key`, synced, never in git; ≈700 credits ≈ $3.5 per 3 minutes). Renders run on RunPod through the
 `footage` job kind (`skill: fathom`, `scripts/bundle.sh` + `vf footage`, pod runs `run.sh`): 3:15 sample rendered three
-times, jobs j_6a205364d24f4041 ($0.25, slow 15-min boot), j_ab34978fa76b4aed ($0.07), j_e0f0132d43c8432d. Owner wants
-all heavy work on RunPod (pref #13).
+times, jobs j_6a205364d24f4041 ($0.25, slow 15-min boot), j_ab34978fa76b4aed ($0.07), j_e0f0132d43c8432d; 2026-11-29
+rounds 3-5 (j_508d2a13b1e4414c, j_f1627f8aa8654d54, j_f4a7b38c41f34a3e, $0.01-0.04 each, crf 20 ≈ 180 MB) after a
+full-length study of six videos: hero models reused across shots, bed shaped to the reference. Round 5 is within ~1
+point of the reference on luma/contrast/loudness. Owner wants all heavy work on RunPod (pref #13).
