@@ -76,7 +76,7 @@ excluded), cloned from @OverSimplified (six most-viewed videos studied full leng
 (nano-banana-2-1 stills on #00FF00, keyed by `scripts/key.mjs`; pose variants are edits of one base sprite), music
 from Kie's Suno API (`scripts/music.mjs`), maps drawn in code (EOX Sentinel-2 cloudless tiles, Natural Earth,
 historical-basemaps). Renders through the `footage` job kind (`skill: oversimplified`). 3:00 Napoleon sample in
-three rounds: j_c2a8a377d2f54864 ($0.07), j_d73abb3212684db9 ($0.05), j_affec6dcc1414b60 ($0.02); Kie ≈ 430 credits.
+four rounds: j_c2a8a377d2f54864 ($0.07), j_d73abb3212684db9 ($0.05), j_affec6dcc1414b60 ($0.02), j_dc09f974e7514ea3 ($0.03); Kie ≈ 500 credits.
 Pod lesson: 15 render processes on a 16 vCPU pod were killed (memory) when each decoded every sprite; the engine now
 decodes pictures lazily per chunk and retries a failed chunk once. Kie refuses edits whose reference shows a pipe or
 children ("flagged as sensitive"). Logs: style-kits/_refine/oversimplified/2026-11-29/.
