@@ -102,4 +102,4 @@ stems; measure the bed in the voice pauses of the full mix. Renders through the 
 3:19 sample over the reference voice in six rounds: j_7c7c0b49fc7142f8 ($0.06), j_f76316bd64ae442b ($0.09),
 j_8b581b31bb674da0 ($0.08), j_c8415abd816046b5 ($0.05), j_7aebf86d370347ea ($0.06), j_0dc96153434548df ($0.05);
 RunPod $0.40 total. Final luma/contrast/sat/cuts/LUFS/LRA within ~1 point of the reference. Kie ≈ 1,480 credits.
-Logs: style-kits/_refine/atrium/2026-11-29/.
+Logs: style-kits/_refine/atrium/2026-11-29/. Worker 1a3c6287 (2026-11-29) adds atrium to the footage summaries.
