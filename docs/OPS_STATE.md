@@ -70,3 +70,13 @@ after ~20 min in rendering, so a footage job stuck far past its usual 2-5 min re
 reads it through `style_guide {style: "fathom"}` (docs/styles/fathom.md); `vf setup` fetches its whisper model and the
 shared sound library, and `scripts/check_setup.py` in the skill checks a machine. Worker 0a090871 (2026-11-29) only
 adds fathom to the footage style summary.
+
+**OverSimplified style (2026-11-29):** skill `~/.claude/skills/oversimplified` (synced; `vf track` with node_modules
+excluded), cloned from @OverSimplified (six most-viewed videos studied full length). Pictures from Kie.ai
+(nano-banana-2-1 stills on #00FF00, keyed by `scripts/key.mjs`; pose variants are edits of one base sprite), music
+from Kie's Suno API (`scripts/music.mjs`), maps drawn in code (EOX Sentinel-2 cloudless tiles, Natural Earth,
+historical-basemaps). Renders through the `footage` job kind (`skill: oversimplified`). 3:00 Napoleon sample in
+three rounds: j_c2a8a377d2f54864 ($0.07), j_d73abb3212684db9 ($0.05), j_affec6dcc1414b60 ($0.02); Kie ≈ 430 credits.
+Pod lesson: 15 render processes on a 16 vCPU pod were killed (memory) when each decoded every sprite; the engine now
+decodes pictures lazily per chunk and retries a failed chunk once. Kie refuses edits whose reference shows a pipe or
+children ("flagged as sensitive"). Logs: style-kits/_refine/oversimplified/2026-11-29/.
