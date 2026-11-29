@@ -10,6 +10,26 @@ with GitHub (Pala-LakshmanSai). A GitHub account with **Write** access also work
 Two parts, a few minutes each. After setup nothing needs re-pasting: preferences, instructions, styles, skills
 and kits stay in sync on their own (docs/SYNC.md).
 
+## Minimal steps (4)
+
+1. **Computer:** paste your install line in Terminal (Mac) or PowerShell (Windows) (part A below). It ends with "Done".
+2. **Claude Code:** open the `~/video-factory` folder in Claude Code and say yes to "trust this folder".
+3. **claude.ai connector:** Settings → Connectors → Add custom connector → name `Video Factory`, URL
+   `https://video-factory.lakshmansai121.workers.dev/mcp`; sign in with your key (owner: GitHub).
+4. **claude.ai Project:** new Project "Video Factory", connector on, and paste this as its instructions:
+
+```
+At the start of every chat, call the Video Factory tool project_brief and follow what it returns. Before planning or
+writing anything for a style, call style_guide with that style id (skill styles too: doomsday, gta, aviation,
+paper-style, fathom) and follow its doc and the owner's preferences. Save any lasting preference I state with
+add_preference. Skill-style videos are rendered from Claude Code; here, write the script, story and shot list in
+that style and track any job_id I paste with wait_job.
+```
+
+Check: in the Project ask "what are your rules for the fathom style?": it should quote the fathom doc and the
+owner's fathom preferences. In Claude Code ask "check the fathom skill setup": it runs
+`python3 ~/.claude/skills/fathom/scripts/check_setup.py` and should print ALL GOOD.
+
 ---
 
 ## A. Computer (Claude Code, where videos, styles and skills are built): one command
@@ -50,15 +70,11 @@ the project README), then fix anything it lists under "still to fix".`
    `https://video-factory.lakshmansai121.workers.dev/mcp`. Connect; on the sign-in page paste your access key (the `vfk_...` part of your
    install line) under "Or paste your access key" (owner: sign in with GitHub).
    Optional: set its tools to **Always allow** so chats don't stop to ask.
-2. Create a Project named **Video Factory**, turn the connector on, and paste this one line as its instructions
-   (no knowledge files; everything else arrives live):
-
-```
-At the start of every chat, call the Video Factory tool project_brief and follow what it returns.
-```
+2. Create a Project named **Video Factory**, turn the connector on, and paste the instructions from "Minimal steps"
+   step 4 above (no knowledge files; everything else arrives live).
 
 That's all. The connector also tells Claude to do this by itself, so even a plain chat with the connector on
-follows the live rules. A Project made before 2026-11-18: replace its instructions with the line above and delete
+follows the live rules. A Project made before 2026-11-18: replace its instructions with the step 4 text and delete
 its old knowledge files.
 
 Test: new chat in the Project, ask "which styles can you make?". It calls project_brief, then list_styles.

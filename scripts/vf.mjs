@@ -948,8 +948,13 @@ async function setup(state) {
 	const names = new Set(skills.map((s) => s.split(sep).at(-1)));
 	say(`\nskills synced: ${[...names].join(", ") || "(none)"}`);
 	if (!flag("--no-models")) {
-		if (["gta", "aviation", "paper-style"].some((n) => names.has(n)))
+		if (["gta", "aviation", "paper-style", "fathom"].some((n) => names.has(n)))
 			await step("whisper model", () => fetchTo("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin", process.env.WHISPER_MODEL ?? join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin"), 1_000_000_000));
+		// the shared sound library (aviation's fetcher; fathom mixes from it too)
+		const lib = process.env.SOUND_LIB ?? join(homedir(), "AviationSoundLibrary");
+		const fetchLib = skills.find((s) => s.endsWith(`${sep}aviation`));
+		if (fetchLib && ["aviation", "fathom"].some((n) => names.has(n)) && !existsSync(join(lib, "library.json")))
+			await step("sound library", () => run(py, [...pyArgs, join(fetchLib, "scripts", "sound", "fetch_library.py")], { timeout: 1_800_000 }));
 		const paper = skills.find((s) => s.endsWith(`${sep}paper-style`));
 		if (paper) {
 			const kok = process.env.KOKORO_DIR ?? join(homedir(), ".cache", "kokoro");
