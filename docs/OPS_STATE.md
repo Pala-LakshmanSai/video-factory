@@ -64,4 +64,6 @@ Pictures come from Kie.ai (stills `nano-banana-2-1`, clips `bytedance/v1-pro-fas
 times, jobs j_6a205364d24f4041 ($0.25, slow 15-min boot), j_ab34978fa76b4aed ($0.07), j_e0f0132d43c8432d; 2026-11-29
 rounds 3-5 (j_508d2a13b1e4414c, j_f1627f8aa8654d54, j_f4a7b38c41f34a3e, $0.01-0.04 each, crf 20 ≈ 180 MB) after a
 full-length study of six videos: hero models reused across shots, bed shaped to the reference. Round 5 is within ~1
-point of the reference on luma/contrast/loudness. Owner wants all heavy work on RunPod (pref #13).
+point of the reference on luma/contrast/loudness. Owner wants all heavy work on RunPod (pref #13). Rounds 6-7 (2026-11-29):
+j_7fec297c5f9247a8 ($0.17) and j_0ac78749f5e64281 ($0.08); one try (j_a7ab3e3bc3634ecf) failed with "3 pods lost"
+after ~20 min in rendering, so a footage job stuck far past its usual 2-5 min render is worth releasing and resubmitting.
