@@ -2,6 +2,7 @@
 
 Paste into Claude Code opened in the Video Factory repo. Fill in the three lines at the top. When the new style
 exists, run docs/prompts/STYLE_REFINEMENT.md on it to tune it against the reference channel.
+To clone a whole channel's look from just its link (the fathom way), use docs/prompts/CHANNEL_CLONE.md instead.
 
 ```
 Create a new Video Factory style.

@@ -30,7 +30,7 @@ sizes capture workers from the CPU count); cloud renders are one GPU job per vid
 Local samples: `node renderer/tools/lab.ts sample <plan.json>`; reference comparison: `lab.ts refs` / `lab.ts compare`.
 
 ## Pointers
-- Reusable prompts: docs/prompts/ (new account setup, style creation, style refinement against a channel).
+- Reusable prompts: docs/prompts/ (new account setup, style creation, channel clone from a link, style refinement against a channel).
 - Pipeline and kits: docs/KIT_WORKFLOW.md, docs/ENGINE_FLAT2D.md, renderer/styles/README.md.
 - claude.ai Project: docs/PROJECT_INSTRUCTIONS.md is served live; Projects only need the bootstrap in
   docs/prompts/NEW_ACCOUNT_SETUP.md.
