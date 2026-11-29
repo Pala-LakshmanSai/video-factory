@@ -91,3 +91,15 @@ j_3a3ee9695de54dba ($0.03), j_454e28e61ac84fdd ($0.06), j_00f07b108cce4015 ($0.0
 j_87181b4e81e44245 ($0.04); final luma/contrast/sat/cuts/LUFS within ~1 point of the reference. Kie ≈ 1,050 credits.
 `vf setup` now also links `scripts/node_modules` to `engine/node_modules` for skills that have both. Logs:
 style-kits/_refine/toyautopsy/2026-11-29/. Worker 30c943af (2026-11-29) adds toyautopsy/oversimplified to the footage summaries.
+
+**Atrium style (2026-11-29):** skill `~/.claude/skills/atrium` (synced; `vf track`), cloned from the Atrium channel
+(six most-viewed long videos + the two newest studied full length). Unreal-cutscene history reconstructions: Kie.ai
+stills (nano-banana-2-1, hero leads passed as refs, each lead with one strong costume colour) animated with Seedance,
+code-drawn extruded red titles (`gfx/titles.js`), newspapers (`gfx/paper.js`), routes/numbers over stills
+(`gfx/scene.js`), date stamps/tags/steps (`gfx/cards.js`); `scripts/fetch_sfx.py` adds Mixkit trains/crowds/footsteps/
+doors/room tone to the shared sound library (`vf setup` runs it). Lesson: demucs drops a reference's sub drone from both
+stems; measure the bed in the voice pauses of the full mix. Renders through the `footage` job kind (`skill: atrium`).
+3:19 sample over the reference voice in six rounds: j_7c7c0b49fc7142f8 ($0.06), j_f76316bd64ae442b ($0.09),
+j_8b581b31bb674da0 ($0.08), j_c8415abd816046b5 ($0.05), j_7aebf86d370347ea ($0.06), j_0dc96153434548df ($0.05);
+RunPod $0.40 total. Final luma/contrast/sat/cuts/LUFS/LRA within ~1 point of the reference. Kie ≈ 1,480 credits.
+Logs: style-kits/_refine/atrium/2026-11-29/.
