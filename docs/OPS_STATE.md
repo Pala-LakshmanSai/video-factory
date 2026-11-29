@@ -103,3 +103,15 @@ stems; measure the bed in the voice pauses of the full mix. Renders through the 
 j_8b581b31bb674da0 ($0.08), j_c8415abd816046b5 ($0.05), j_7aebf86d370347ea ($0.06), j_0dc96153434548df ($0.05);
 RunPod $0.40 total. Final luma/contrast/sat/cuts/LUFS/LRA within ~1 point of the reference. Kie ≈ 1,480 credits.
 Logs: style-kits/_refine/atrium/2026-11-29/. Worker 1a3c6287 (2026-11-29) adds atrium to the footage summaries.
+
+**Tactical Genius style (2026-11-29):** skill `~/.claude/skills/tactical-genius` (synced; `vf track`), cloned from the
+Tactical Genius channel (six most-viewed + two newest long videos studied full length). Animated campaign maps drawn in
+code: `gfx/bases.js` (Blue Marble satellite from NASA GIBS, seasonal relief from AWS Terrain Tiles with a Natural Earth
+coastline land mask, OSM rivers via Overpass, NE roads; all cached per job and shipped in the bundle), `gfx/warmap.js`
+(country tints, NATO counters, flag/portrait standees, arrows, clash blobs, Victorian place names that fade before
+counters reach them, safe-area fades), `gfx/cards.js` (bio card, parchment scrolls, light leak); `render.js qa` checks
+the layout rule. Only colourised public-domain portraits and Suno cues come from Kie (~48 credits for the sample);
+archive is CC0 NARA "Big Picture" film. Renders through the `footage` job kind (`skill: tactical-genius`). 3:15 sample
+over the reference voice in five rounds: j_34e5b4c09c9a4c87 ($0.08), j_ba94fd45c4a1477e ($0.03), j_bb9d6e67c5bc4094
+($0.05), j_8678a54de9884e6d ($0.02), j_db979b817bbc4837 ($0.10); RunPod $0.28 total. LUFS/LRA/bed level/cuts/luma within
+~1 point; contrast ~15 below the reference. Logs: style-kits/_refine/tactical-genius/2026-11-29/.
