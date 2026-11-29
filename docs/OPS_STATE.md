@@ -66,4 +66,7 @@ rounds 3-5 (j_508d2a13b1e4414c, j_f1627f8aa8654d54, j_f4a7b38c41f34a3e, $0.01-0.
 full-length study of six videos: hero models reused across shots, bed shaped to the reference. Round 5 is within ~1
 point of the reference on luma/contrast/loudness. Owner wants all heavy work on RunPod (pref #13). Rounds 6-7 (2026-11-29):
 j_7fec297c5f9247a8 ($0.17) and j_0ac78749f5e64281 ($0.08); one try (j_a7ab3e3bc3634ecf) failed with "3 pods lost"
-after ~20 min in rendering, so a footage job stuck far past its usual 2-5 min render is worth releasing and resubmitting.
+after ~20 min in rendering, so a footage job stuck far past its usual 2-5 min render is worth releasing and resubmitting. Style finished after round 7; claude.ai
+reads it through `style_guide {style: "fathom"}` (docs/styles/fathom.md); `vf setup` fetches its whisper model and the
+shared sound library, and `scripts/check_setup.py` in the skill checks a machine. Worker 0a090871 (2026-11-29) only
+adds fathom to the footage style summary.
