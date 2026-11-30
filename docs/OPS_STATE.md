@@ -123,3 +123,13 @@ model shots in Blender on the pod (`engine/blender/`, Cycles + OptiX + OptiX den
 the same footage job with `compute: "gpu"`. Closeness (`skills/atrium/scripts/closeness.py`) 63.8 % -> 90.5 %. Jobs:
 r6c j_e8493d72f12a411b, r7 j_2220c3e2cf0d4fe8, r8 j_8b7b679cb97545f1, r9 j_28fa8851588644f8 (~$0.22 each); RunPod $4.18
 in all this pass (two failed Blender runs $2.3), Kie 772 credits. Log: style-kits/_refine/atrium/2026-11-30/.
+
+**Agent Flappy style (2026-11-30):** skill `~/.claude/skills/agent-flappy` (synced; `vf track`), cloned from the
+Agent Flappy channel (six most-viewed + two newest long videos studied full length). Built on the oversimplified puppet
+engine: Kie head+torso sprites (variants as edits of one hero), stick arms/legs with fork hands, ghosts + halos,
+airbrushed speech ovals, word-by-word Montserrat caps, smoke date cards and flat state maps (US Census outlines) all in
+code; host is our own raccoon. Renders through the `footage` job kind (`skill: agent-flappy`). 3:15 sample over the
+reference voice in six rounds: j_7235a90708a84cb3, j_a3ff2d7b7a264759, j_8d6258d670ad42c9, j_0c61633425594cfd,
+j_d57bc4881d8b4653, j_2c1d9bf646914d0c; RunPod $0.12 total, Kie 384 credits (~$1.9; balance 43 left, top-up needed for
+new videos). Luma/contrast/sat, LUFS/LRA and mix bands within ~1 point; 15.7 vs 16.9 cuts/min. Prefs #27-28. Worker
+e912a593 adds agent-flappy to the footage summaries. Log: style-kits/_refine/agent-flappy/2026-11-30/.
