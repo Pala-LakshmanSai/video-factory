@@ -117,3 +117,9 @@ over the reference voice in five rounds: j_34e5b4c09c9a4c87 ($0.08), j_ba94fd45c
 ~1 point; contrast ~15 below the reference. Logs: style-kits/_refine/tactical-genius/2026-11-29/.
 
 **GPU footage jobs (2026-11-30):** `acquire_gpu` takes `compute: "gpu"` (footage only; D1 migration 0007 adds jobs.compute) so a bundle that renders Blender shots gets a GPU pod; default stays CPU first. Worker c17bfd5f. Found when the atrium Blender pass on a 32-vCPU CPU pod ran ~5 s a frame and hit the $1.15 job cap (j_c0b09e560bec4bb6, failed "budget").
+
+**Atrium rounds 6-9 (2026-11-30):** the style now uses a stock-3D CG look (prefs #26 replaces #22) and renders its
+model shots in Blender on the pod (`engine/blender/`, Cycles + OptiX + OptiX denoiser, ~0.3 s a frame on a 4090) inside
+the same footage job with `compute: "gpu"`. Closeness (`skills/atrium/scripts/closeness.py`) 63.8 % -> 90.5 %. Jobs:
+r6c j_e8493d72f12a411b, r7 j_2220c3e2cf0d4fe8, r8 j_8b7b679cb97545f1, r9 j_28fa8851588644f8 (~$0.22 each); RunPod $4.18
+in all this pass (two failed Blender runs $2.3), Kie 772 credits. Log: style-kits/_refine/atrium/2026-11-30/.

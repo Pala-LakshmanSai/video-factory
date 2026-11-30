@@ -3,24 +3,28 @@
 History reconstructions ("the evil design of X", "inside X's final hours", "the manhunt for X", "how X escaped") told by
 one calm present-tense narrator who follows a single named protagonist through a real place. Cloned from the Atrium
 channel's look (six most-viewed long videos and the two newest studied full length, 2026-11-29) and refined in rounds
-against its most-viewed video (brightness, saturation, loudness and loudness range within about a point of the reference).
+against its most-viewed video. Round 9 (2026-11-30) scores ~90 % on `scripts/closeness.py` (CLIP style probe, CLIP
+frame match, picture/pacing/sound metrics) against 63.8 % before the stock-3D and Blender work.
 
 **Where it is made:** in Claude Code with the synced `atrium` skill (`~/.claude/skills/atrium`, SKILL.md has the steps).
-It renders on RunPod through the `footage` job kind (`style: "footage"`, `props.skill: "atrium"`); a claude.ai chat
+It renders on RunPod through the `footage` job kind (`style: "footage"`, `props.skill: "atrium"`, and
+`compute: "gpu"` on acquire_gpu because the model shots are rendered in Blender on the pod); a claude.ai chat
 cannot build the bundle itself. In a chat: write or check the script, protagonist sheet and shot list in this style,
 then tell the user to run it in Claude Code ("make an atrium video from this voiceover"). If they paste a footage
 job_id, follow it with wait_job as usual.
 
 ## Look
-- **Video-game cutscene reconstruction:** Unreal-Engine-style semi-realistic 3D people and real-looking sets (AI stills
-  from Kie.ai animated with image-to-video), overcast blue-grey or lamp-lit grade, haze and smoke, wet ground, shallow
-  focus, a slow moving camera. Grade: mean luma ~81, low saturation.
+- **Low-budget stock-3D reconstruction:** CG people like stock character models (plastic pinkish skin, painted-on
+  eyebrows, stiff mannequin faces, flat-colour clothes) in simple 3D sets: Kie.ai stills in that CG look animated with
+  image-to-video. Not a photoreal film look. Overcast flat sky, wet ground, a camera that never rests. Grade: mean luma
+  ~81, low saturation (SATAVG ~4).
 - **Protagonist first:** one hero still per lead (made first, passed as a reference to every shot) with one strong
   costume colour so the viewer finds them in any crowd (crowds stay in dark neutral coats); a selective-colour shot
   lights the hero orange-red in a grey crowd.
-- **One model explainer per video:** white massing model spot-lit on black (or dollhouse cutaway / x-ray / cross-section)
-  with red extruded 3D titles (Anton caps, white stats under the ends) and a red glowing route or red highlighted part.
-- **Also:** black-and-white archive bursts (3-5 clips of ~2 s) for "before", period newspapers with a yellow
+- **One model explainer per video:** white massing model spot-lit on black, built and rendered in Blender (real red
+  extruded 3D Anton titles standing on the model, white extruded stats in front of the ends, a red glowing route that
+  draws itself); or a dollhouse cutaway / x-ray / cross-section.
+- **Also:** sepia / lightly colourised archive bursts (3-5 clips of ~2 s) for "before", period newspapers with a yellow
   highlighter (our own headlines and mastheads), white plaster memory figures on black, a white Montserrat date stamp
   bottom-left (~60 px), condensed location tags, yellow measurement brackets, a 3-step hexagon tracker.
 - Pictures are illustrative AI re-creations: no symbols or insignia, no real person's face faked as a photo.
@@ -36,5 +40,5 @@ job_id, follow it with wait_job as usual.
 - Never copy the reference channel's logo, end card, characters, scripts or music.
 
 ## Costs
-About 1,000 Kie.ai credits (~$5) of stills and clips per 3 minutes (heroes, ~40 stills, ~37 clips); the RunPod render
-is about $0.06-0.10 per 3 minutes.
+About 800-1,000 Kie.ai credits (~$4-5) of stills and clips per 3 minutes (heroes, ~30 stills, ~28 clips); the RunPod
+render on a 4090 (Blender model shots + composite) is about $0.23 per 3 minutes.
