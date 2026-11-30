@@ -115,3 +115,5 @@ archive is CC0 NARA "Big Picture" film. Renders through the `footage` job kind (
 over the reference voice in five rounds: j_34e5b4c09c9a4c87 ($0.08), j_ba94fd45c4a1477e ($0.03), j_bb9d6e67c5bc4094
 ($0.05), j_8678a54de9884e6d ($0.02), j_db979b817bbc4837 ($0.10); RunPod $0.28 total. LUFS/LRA/bed level/cuts/luma within
 ~1 point; contrast ~15 below the reference. Logs: style-kits/_refine/tactical-genius/2026-11-29/.
+
+**GPU footage jobs (2026-11-30):** `acquire_gpu` takes `compute: "gpu"` (footage only; D1 migration 0007 adds jobs.compute) so a bundle that renders Blender shots gets a GPU pod; default stays CPU first. Worker c17bfd5f. Found when the atrium Blender pass on a 32-vCPU CPU pod ran ~5 s a frame and hit the $1.15 job cap (j_c0b09e560bec4bb6, failed "budget").

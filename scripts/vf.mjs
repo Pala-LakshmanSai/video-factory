@@ -102,7 +102,7 @@ async function footageCmd() {
 	mkdirSync(dirname(resolve(planFile)), { recursive: true });
 	writeJson(planFile, plan);
 	console.log(`bundle ${msha} (${b.seconds.toFixed(2)} s video)\nscene_plan: ${planFile}\n` +
-		`Next (MCP): acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key} -> submit_job {job_id, scene_plan: <that file>}` +
+		`Next (MCP): acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
 		` -> wait_job until preview -> approve -> wait_job until done.`);
 }
 

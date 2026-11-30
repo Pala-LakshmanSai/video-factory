@@ -152,6 +152,7 @@ export async function selectAndCreate(
 ): Promise<"created" | "no_capacity" | "skipped" | "held"> {
 	const job = await getJob(db, jobId);
 	if (!job || (job.state !== "provisioning" && job.state !== "retrying")) return "skipped";
+	if (job.compute === "gpu") opts = { ...opts, gpuOnly: true }; // acquire_gpu compute "gpu": 3D footage bundles
 	const capArg = Number(faultArg(await hasFault(db, job.id, "price_cap")));
 	// Never above the spec cap, never NaN (a NaN cap would make every "cost > cap" check false).
 	const cap = Number.isFinite(capArg) && capArg > 0 ? Math.min(capArg, CONSTANTS.PRICE_CAP_USD_PER_HR) : CONSTANTS.PRICE_CAP_USD_PER_HR;

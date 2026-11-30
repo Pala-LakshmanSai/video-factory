@@ -35,7 +35,7 @@ export async function busySlots(db: D1Database) {
 	return r?.n ?? 0;
 }
 
-export async function acquireGpu(e: Env, db: D1Database, a: { style: string; title: string; voiceover: Voiceover; chat_key: string }, opts: { dev_mode?: string } = {}) {
+export async function acquireGpu(e: Env, db: D1Database, a: { style: string; title: string; voiceover: Voiceover; chat_key: string; compute?: "gpu" }, opts: { dev_mode?: string } = {}) {
 	const byKey = () => db.prepare("SELECT * FROM jobs WHERE chat_key = ?").bind(a.chat_key).first<JobRow>();
 	const existing = await byKey();
 	if (existing) return { job_id: existing.id, state: existing.state }; // same-chat replay works even if the style was later hidden
@@ -44,13 +44,14 @@ export async function acquireGpu(e: Env, db: D1Database, a: { style: string; tit
 	const audio = STYLE_REGISTRY[a.style]?.audio;
 	if ("none" in a.voiceover && audio === "voiceover") throw new Error(`voiceover {none: true} is only for caption-led styles; style "${a.style}" needs text or drive_file_id`);
 	if (audio === "bundle" && !("none" in a.voiceover)) throw new Error(`style "${a.style}" brings its own sound in the footage bundle: pass voiceover {none: true}`);
+	if (a.compute && a.style !== "footage") throw new Error(`compute "${a.compute}" is only for style "footage" (bundles that render 3D on the GPU)`);
 	const id = randomId("j_");
 	const state: JobState = (await busySlots(db)) >= MAX_PODS_AT_ONCE ? "queued" : "provisioning";
 	const t = now();
 	// A concurrent repeat call with the same chat_key loses the race and returns the winner's job.
 	const r = await db
-		.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, dev_mode, renderer_image, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chat_key) DO NOTHING")
-		.bind(id, a.chat_key, state, a.title, a.style, JSON.stringify(a.voiceover), CONSTANTS.POD_TTL_MIN, opts.dev_mode ?? null, e.RENDERER_IMAGE, t, t)
+		.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, dev_mode, renderer_image, compute, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(chat_key) DO NOTHING")
+		.bind(id, a.chat_key, state, a.title, a.style, JSON.stringify(a.voiceover), CONSTANTS.POD_TTL_MIN, opts.dev_mode ?? null, e.RENDERER_IMAGE, a.compute ?? null, t, t)
 		.run();
 	if (!r.meta.changes) {
 		const won = (await byKey())!;
@@ -363,6 +364,7 @@ export function createServer() {
 				title: z.string().min(1).max(200),
 				voiceover: voiceoverSchema,
 				chat_key: z.string().min(4).max(64),
+				compute: z.enum(["gpu"]).optional().describe("footage only: \"gpu\" when the bundle renders 3D (Blender) so it gets a GPU pod; omit otherwise"),
 			}),
 		},
 		async (a) => {

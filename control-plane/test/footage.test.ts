@@ -41,6 +41,12 @@ describe("style footage", () => {
 		expect(await acquireGpu(env, env.DB, { style: "footage", title: "t", voiceover: { none: true }, chat_key: "abce" })).toHaveProperty("job_id");
 	});
 
+	it("acquire compute \"gpu\": footage only, stored on the job", async () => {
+		await expect(acquireGpu(env, env.DB, { style: "explainer", title: "t", voiceover: { text: "hi" }, chat_key: "gpu1", compute: "gpu" })).rejects.toThrow(/only for style "footage"/);
+		const r = await acquireGpu(env, env.DB, { style: "footage", title: "t", voiceover: { none: true }, chat_key: "gpu2", compute: "gpu" });
+		expect((await env.DB.prepare("SELECT compute FROM jobs WHERE id = ?").bind(r.job_id).first<{ compute: string }>())!.compute).toBe("gpu");
+	});
+
 	it("submit_job: one scene, a bundle sha and a skill; the bundle must exist", async () => {
 		await seed();
 		const s = b2(env);

@@ -29,6 +29,7 @@ export interface JobRow {
 	gpu_label: string;
 	ttl_min: number;
 	dev_mode: string | null;
+	compute: string | null; // "gpu": GPU pods only (acquire_gpu compute); null: default tier order
 	cost_usd: number;
 	gpu_seconds: number;
 	drive_file_id: string | null;
