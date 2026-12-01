@@ -31,8 +31,11 @@ export function b2(e: unknown): Store | null {
 // (`vf footage`, style "footage"); gc never looks there.
 export type Prefix = "blobs" | "footage";
 
-async function link(s: Store, method: "GET" | "PUT", sha: string, prefix: Prefix = "blobs") {
-	const r = await s.client.sign(`${s.base}/${prefix}/${sha}?X-Amz-Expires=${LINK_S}`, { method, aws: { signQuery: true } });
+async function link(s: Store, method: "GET" | "PUT", sha: string, prefix: Prefix = "blobs", checksum = false) {
+	// checksum: the upload must carry x-amz-checksum-sha256 = this sha, so storage refuses bytes that changed after
+	// the client hashed them (else they would sit under the wrong name and fail every download's check)
+	const headers = checksum ? { "x-amz-checksum-sha256": btoa(String.fromCharCode(...(sha.match(/../g) ?? []).map((h) => parseInt(h, 16)))) } : undefined;
+	const r = await s.client.sign(`${s.base}/${prefix}/${sha}?X-Amz-Expires=${LINK_S}`, { method, headers, aws: { signQuery: true } });
 	return r.url;
 }
 
@@ -63,7 +66,8 @@ export async function blobRoute(req: Request, s: Store | null, parts: string[], 
 		const head = await s.client.fetch(`${s.base}/${prefix}/${sha}`, { method: "HEAD" });
 		if (head.status === 200) return Response.json({ exists: true, asset: `b2:${sha}`, size: Number(head.headers.get("Content-Length") ?? 0) });
 		if (head.status !== 404) return bad(`storage check failed (${head.status})`, 502);
-		return Response.json({ exists: false, asset: `b2:${sha}`, url: await link(s, "PUT", sha, prefix) });
+		const checksum = prefix === "blobs";
+		return Response.json({ exists: false, asset: `b2:${sha}`, url: await link(s, "PUT", sha, prefix, checksum), ...(checksum ? { checksum: true } : {}) });
 	}
 	return bad("not found", 404);
 }

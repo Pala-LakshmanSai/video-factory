@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import type { AuthRequest, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { Hono } from "hono";
 import { Octokit } from "octokit";
-import { checkAccessKey } from "./access";
+import { checkAccessKey, sha256hex } from "./access";
 import { fetchUpstreamAuthToken, getUpstreamAuthorizeUrl, type Props } from "./utils";
 import {
 	addApprovedClient,
@@ -87,7 +87,7 @@ app.post("/authorize", async (c) => {
 			if (!who) return consentPage(c.req.raw, c.env.OAUTH_PROVIDER, state.oauthReqInfo, "That key isn't valid. Ask the owner for a new one.", 401);
 			const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
 				metadata: { label: who.name },
-				props: { accessToken: "", email: null, login: `key:${who.name}`, name: who.name } satisfies Props,
+				props: { accessToken: "", email: null, login: `key:${who.name}`, name: who.name, keyHash: await sha256hex(String(key).trim()) } satisfies Props,
 				request: state.oauthReqInfo,
 				scope: state.oauthReqInfo.scope,
 				userId: `key_${encodeURIComponent(who.name)}`, // no ":" allowed; "_" never appears in a GitHub login

@@ -13,7 +13,10 @@
   sync: `node scripts/vf.mjs track <name> ~/.claude/skills/<name>` (or `@repo/<dir>`).
 - If the session-start context reports SYNC CONFLICTS, resolve them first (`vf resolve <root:path> --keep local|remote`).
 - Code, registry styles, docs and these rules sync through git (the hook fast-forwards `main`); commit and push them as
-  usual. `docs/**` changes on main are published live to claude.ai by CI.
+  usual. CI publishes the claude.ai docs from main (PROJECT_INSTRUCTIONS, styles/, prompts/, the installers); skill
+  styles reach claude.ai by themselves (`style_guide` serves each skill's live SKILL.md).
+- A machine signed in with a team access key cannot push to git (the session-start line says so): never commit there.
+  Share a new style as a skill (it syncs by itself) and preferences with `vf pref add`.
 - Ops facts about the live factory: docs/OPS_STATE.md (keep it current instead of writing them to local memory).
 
 ## Layout rule for every style (owner, 2026-11-16)

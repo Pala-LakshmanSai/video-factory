@@ -29,8 +29,10 @@ const oauth = new OAuthProvider<Env>({
 	apiHandler: {
 		async fetch(req: Request, e: Env, ctx: ExecutionContext) {
 			// Access-key sign-ins (login "key:<name>") end when the owner revokes the key, not when the token expires.
-			const login = (ctx as unknown as { props?: Props }).props?.login ?? "";
-			if (login.startsWith("key:") && !(await e.DB.prepare("SELECT 1 FROM access_keys WHERE name = ? AND revoked_at IS NULL").bind(login.slice(4)).first()))
+			const props = (ctx as unknown as { props?: Props }).props;
+			const login = props?.login ?? "";
+			const hash = props?.keyHash ?? null; // sessions from before keyHash existed are checked by name only
+			if (login.startsWith("key:") && !(await e.DB.prepare("SELECT 1 FROM access_keys WHERE name = ? AND revoked_at IS NULL AND (? IS NULL OR key_hash = ?)").bind(login.slice(4), hash, hash).first()))
 				return new Response("access key revoked", { status: 401 });
 			return mcpHandler(req, e, ctx);
 		},

@@ -43,9 +43,11 @@ export async function repoAuth(req: Request, e: E): Promise<boolean> {
 }
 
 // ---- validation shared with the client's rules (scripts/vf.mjs)
+const WIN_BAD = /[<>:"|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 export function validPath(p: unknown): p is string {
 	if (typeof p !== "string" || !p || p.length > 1024 || p.startsWith("/") || p.includes("\0") || p.includes("\\")) return false;
-	return p.split("/").every((s) => s !== "" && s !== "." && s !== "..");
+	// every segment must also be a legal Windows file name: a Mac-only name would stall every Windows machine's pull
+	return p.split("/").every((s) => s !== "" && s !== "." && s !== ".." && !WIN_BAD.test(s));
 }
 export function validTarget(t: unknown): t is string {
 	if (typeof t !== "string" || t.length > 256) return false;
@@ -70,10 +72,10 @@ export async function addPref(db: D1Database, scope: string, text: string, sourc
 		.first<{ id: number }>();
 	return { id: r!.id, scope };
 }
-export async function retirePref(db: D1Database, id: number, reason: string) {
+export async function retirePref(db: D1Database, id: number, reason: string, by = "") {
 	const r = await db
 		.prepare("UPDATE prefs SET retired_at = ?, retired_reason = ? WHERE id = ? AND retired_at IS NULL")
-		.bind(Date.now(), reason.slice(0, 500) || null, id)
+		.bind(Date.now(), (reason.slice(0, 450) + (by ? ` [by ${by.slice(0, 60)}]` : "")).trim() || null, id)
 		.run();
 	return r.meta.changes ? { id, retired: true } : { error: `no active preference ${id}` };
 }
@@ -110,11 +112,11 @@ async function commit(db: D1Database, changes: Change[], by: string) {
 		if (c.sha !== null && !(Number.isInteger(c.size) && (c.size as number) >= 0)) return { error: `bad size for ${c.path}` };
 		if (c.off != null && !(Number.isInteger(c.off) && c.off >= 0)) return { error: `bad off for ${c.path}` };
 	}
-	const cur = await db.batch(changes.map((c) => db.prepare("SELECT sha, size, asset FROM sync_files WHERE root = ? AND path = ?").bind(c.root, c.path)));
+	const cur = await db.batch(changes.map((c) => db.prepare("SELECT sha, size, asset, off FROM sync_files WHERE root = ? AND path = ?").bind(c.root, c.path)));
 	const conflicts = changes.flatMap((c, i) => {
-		const row = (cur[i].results[0] ?? null) as { sha: string | null; size: number; asset: number | string | null } | null;
+		const row = (cur[i].results[0] ?? null) as { sha: string | null; size: number; asset: number | string | null; off: number | null } | null;
 		const now = row?.sha ?? null;
-		return now === c.prev ? [] : [{ root: c.root, path: c.path, current: now }];
+		return now === c.prev ? [] : [{ root: c.root, path: c.path, current: now, asset: row?.asset ?? null, off: row?.off ?? null }];
 	});
 	if (conflicts.length) return { ok: false, conflicts };
 	const t = Date.now();
@@ -193,10 +195,12 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean));
 		if (p === "/sync/blobs/gc" && req.method === "POST") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
+			const b = await body();
+			const days = Number(b.days ?? 30);
+			if (!(days >= 1)) return bad("days must be 1 or more (younger files may belong to a push that has not committed yet)");
 			const s = b2(e);
 			if (!s) return bad("file storage is not configured", 503);
-			const b = await body();
-			return Response.json(await blobGc(db, s, Number(b.days ?? 30), b.dry !== false));
+			return Response.json(await blobGc(db, s, days, b.dry !== false));
 		}
 		if (p === "/sync/access" || p === "/sync/access/revoke") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
@@ -215,6 +219,9 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			if (!ROOT.test(String(b.name))) return bad("name must match " + ROOT);
 			if (!validTarget(b.target)) return bad('target must be "~/.claude/skills/<dir>" or "@repo/<dir>"');
 			if (exclude.length > 50 || !exclude.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100)) return bad("exclude: up to 50 patterns");
+			// Anyone may add a new root (a new style reaches everyone); only the owner may point an existing one elsewhere.
+			const old = await db.prepare("SELECT target FROM sync_roots WHERE name = ?").bind(b.name).first<{ target: string }>();
+			if (old && old.target !== b.target && !(await ownerOnly())) return bad(`${b.name} already syncs ${old.target}; only the owner can change that`, 403);
 			await db
 				.prepare("INSERT INTO sync_roots (name, target, exclude_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET target = excluded.target, exclude_json = excluded.exclude_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
 				.bind(b.name, b.target, JSON.stringify(exclude), Date.now(), by)
@@ -222,6 +229,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			return Response.json({ ok: true });
 		}
 		if (p === "/sync/roots" && req.method === "DELETE") {
+			if (!(await ownerOnly())) return bad("owner only", 403);
 			const name = url.searchParams.get("name") ?? "";
 			await db.batch([db.prepare("DELETE FROM sync_roots WHERE name = ?").bind(name), db.prepare("DELETE FROM sync_files WHERE root = ?").bind(name)]);
 			return Response.json({ ok: true }); // machines keep their local copy; nothing syncs for this root any more
@@ -239,10 +247,12 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		}
 		if (p === "/sync/prefs/retire" && req.method === "POST") {
 			const b = await body();
-			const r = await retirePref(db, Number(b.id), String(b.reason ?? ""));
+			const r = await retirePref(db, Number(b.id), String(b.reason ?? ""), keyUser ? `key:${keyUser.name}` : by);
 			return "error" in r ? bad(r.error!, 404) : Response.json(r);
 		}
 		if (p === "/sync/docs" && req.method === "PUT") {
+			// These docs include the installers every new machine runs: CI (its own token) or the owner only.
+			if (!ciDocs && !(await ownerOnly())) return bad("owner only (CI publishes docs from main)", 403);
 			const b = await body();
 			const docs = b.docs as { name: string; body: string }[];
 			if (!Array.isArray(docs) || docs.length > 80) return bad("docs: up to 80 items");

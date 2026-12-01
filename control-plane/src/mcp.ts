@@ -264,6 +264,21 @@ const voiceoverSchema = z.union([
 	z.object({ none: z.literal(true) }).strict().describe("no narrator: caption-led styles (blockworld) only; the pod scores the episode"),
 ]);
 
+/** A skill style's SKILL.md, live from the sync index (claude.ai has no skills folder; this keeps it as current as
+ *  every Claude Code machine). Small files sit inside packs, so read just this file's byte range. */
+async function skillDoc(db: D1Database, s: Store | null, style: string): Promise<string | null> {
+	const row = await db.prepare("SELECT size, asset, off FROM sync_files WHERE root = ? AND path = 'SKILL.md' AND sha IS NOT NULL").bind(style).first<{ size: number; asset: unknown; off: number | null }>();
+	if (!row || !s || typeof row.asset !== "string" || !row.asset.startsWith("b2:")) return null;
+	const headers = row.off != null ? { Range: `bytes=${row.off}-${row.off + row.size - 1}` } : undefined;
+	const r = await s.client.fetch(`${s.base}/blobs/${row.asset.slice(3)}`, { headers });
+	return r.status === 200 || r.status === 206 ? r.text() : null;
+}
+/** Every style made in Claude Code with a skill: the synced skill folders that carry the live-preferences step. */
+async function skillStyles(db: D1Database): Promise<string[]> {
+	const r = await db.prepare("SELECT DISTINCT root FROM sync_files WHERE path = 'SKILL.md' AND sha IS NOT NULL ORDER BY root").all<{ root: string }>();
+	return r.results.map((x) => x.root);
+}
+
 export function createServer() {
 	const server = new McpServer(
 		{ name: "Video Factory", version: "2.0.0" },
@@ -306,6 +321,7 @@ export function createServer() {
 				preferences_global: prefs.global ?? [],
 				preferences_by_style: Object.fromEntries(Object.entries(prefs).filter(([k]) => k !== "global")),
 				style_docs: (await docNames(db)).filter((n) => n.startsWith("styles/")).map((n) => n.slice(7, -3)),
+				skill_styles: { made_in: "Claude Code (the skill does the work; style_guide returns its SKILL.md)", ids: await skillStyles(db) },
 				rules: "When the user states a lasting preference, save it with add_preference (scope global or the style id) so every account gets it. If it replaces an older one, retire_preference that id.",
 			});
 		},
@@ -320,13 +336,18 @@ export function createServer() {
 		},
 		async ({ style }) => {
 			const doc = await getDoc(db, `styles/${style}.md`);
+			const skill = doc || STYLE_REGISTRY[style] ? null : await skillDoc(db, b2(env), style).catch(() => null);
 			const prefs = groupPrefs(await listPrefs(db));
 			return json({
 				style,
 				registry: STYLE_REGISTRY[style] ? { status: STYLE_REGISTRY[style].status, templates: STYLE_REGISTRY[style].templates } : null,
 				preferences_global: prefs.global ?? [],
 				preferences_style: prefs[style] ?? [],
-				doc: doc?.body ?? (STYLE_REGISTRY[style] ? "(style doc not published yet)" : "No registry doc: this style is made in Claude Code with its skill or kit; the preferences above still apply."),
+				doc:
+					doc?.body ??
+					(STYLE_REGISTRY[style] ? "(style doc not published yet)" : null) ??
+					(skill ? `Skill style, made in Claude Code with the "${style}" skill. Its live SKILL.md:\n\n${skill}` : null) ??
+					"No registry doc: this style is made in Claude Code with its skill or kit; the preferences above still apply.",
 			});
 		},
 	);

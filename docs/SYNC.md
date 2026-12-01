@@ -61,8 +61,14 @@ can read it, and revoking a key does not take back a copy already downloaded.
   may sit on a drive that moves between Macs, but `~/.claude/skills` does not move with it. A machine with no record of
   a file never overwrites or resurrects anything: a differing local copy becomes a conflict.
 - **Git keeps flowing.** A machine with local commits it cannot push (team members have no Write access) gets them
-  rebased onto new upstream commits automatically; if that does not apply cleanly, nothing changes and the session-start
-  line says so.
+  rebased onto new upstream commits automatically; if that does not apply cleanly, a team machine keeps them on a
+  `vf-local-<time>` branch and follows main again (the owner's machine is left alone and the session-start line says so).
+- **Only the owner rewrites shared things.** Publishing docs (they include the installers), deleting a root or pointing
+  it elsewhere, and storage cleanup are owner-only; a team key can add skills, preferences and file changes. Uploads
+  carry their sha256 so storage refuses bytes that changed after hashing; names Windows cannot hold never sync.
+- **Big deletions wait for a person.** An after-turn push holds back more than 5 deletions in one skill and says so at
+  the next session start; one `vf push` confirms them.
+- **Failures show.** A pull or push that fails writes its error where the next session-start line reports it.
 - **Stale commits never block.** A change the server refuses (someone changed the file first) is marked as a conflict
   at once and the rest of the batch is sent again; content the server already has is simply recorded.
 

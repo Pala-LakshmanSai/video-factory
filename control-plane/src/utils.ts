@@ -86,4 +86,5 @@ export type Props = {
 	name: string;
 	email: string | null;
 	accessToken: string; // "" for access-key sign-ins (login "key:<name>")
+	keyHash?: string; // access-key sign-ins: the key's SHA-256, so a replaced key (same name) ends the session too
 };

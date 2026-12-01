@@ -13,7 +13,7 @@ import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
 	chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openAsBlob, openSync,
-	readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
+	linkSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir, hostname, userInfo } from "node:os";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
@@ -411,7 +411,8 @@ async function uploadB2(abs, sha) {
 		const r = await api("POST", `/sync/blob/${sha}/upload`);
 		if (r.status !== 200) throw new Error(`upload link for ${sha}: ${r.status} ${r.json.error ?? ""}`);
 		if (r.json.exists) return r.json.asset;
-		const put = await fetch(r.json.url, { method: "PUT", body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
+		const headers = r.json.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};
+		const put = await fetch(r.json.url, { method: "PUT", headers, body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
 		if (put.status !== 200) throw new Error(`upload ${abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
 		return r.json.asset;
 	}, "upload");
@@ -468,7 +469,7 @@ function packFile(asset) {
 	if (!PACKS.has(asset))
 		PACKS.set(asset, (async () => {
 			mkdirSync(PACK_DIR, { recursive: true });
-			const f = join(PACK_DIR, String(asset).replace(/[^0-9A-Za-z_-]/g, "_")); // "b2:<sha>" has a ':' Windows forbids
+			const f = packPath(asset);
 			if (!existsSync(f)) {
 				const part = `${f}.part-${process.pid}`;
 				await fetchAsset(asset, part);
@@ -478,6 +479,7 @@ function packFile(asset) {
 		})());
 	return PACKS.get(asset);
 }
+const packPath = (asset) => join(PACK_DIR, String(asset).replace(/[^0-9A-Za-z_-]/g, "_")); // "b2:<sha>" has a ':' Windows forbids
 const clearPacks = () => (PACKS.clear(), rmSync(PACK_DIR, { recursive: true, force: true }));
 
 async function downloadBlob(asset, sha, dest, mode, off = null, size = 0) {
@@ -499,7 +501,7 @@ async function downloadBlob(asset, sha, dest, mode, off = null, size = 0) {
 		}
 		const got = await hashFile(tmp);
 		if (got !== sha) {
-			if (off != null) (PACKS.delete(asset), rmSync(join(PACK_DIR, String(asset)), { force: true })); // refetch next time
+			if (off != null) (PACKS.delete(asset), rmSync(packPath(asset), { force: true })); // refetch next time
 			throw new Error(`checksum mismatch for ${dest} (asset ${asset})`);
 		}
 		chmodSync(tmp, mode & 0o111 ? 0o755 : 0o644);
@@ -576,34 +578,65 @@ function walk(base, excluded) {
 }
 
 // ---------------------------------------------------------------- lock
+// The lock file appears atomically with our pid already in it (hard link of a pid file; open "wx" where a drive has
+// no hard links), so nobody ever reads an empty lock. A lock is stale when its process is gone or it is over 6 h old
+// (a reused pid after a crash); taking one over renames it away first and puts it back if it turned out to be live.
 function lock(waitMs = 0) {
-	for (const until = Date.now() + waitMs; ; ) {
+	const mine = `${LOCK_F}.${process.pid}`;
+	writeFileSync(mine, String(process.pid));
+	const take = () => {
 		try {
-			const fd = openSync(LOCK_F, "wx");
+			linkSync(mine, LOCK_F);
+		} catch (e) {
+			if (e.code === "EEXIST") return false;
+			const fd = openSync(LOCK_F, "wx"); // throws EEXIST the same way
 			writeFileSync(fd, String(process.pid));
 			closeSync(fd);
-			const release = () => {
-				try {
-					if (readFileSync(LOCK_F, "utf8") === String(process.pid)) unlinkSync(LOCK_F);
-				} catch {}
-			};
-			process.on("exit", release);
-			return release;
-		} catch {
-			const pid = Number(readJson(LOCK_F, 0));
+		}
+		return true;
+	};
+	try {
+		for (const until = Date.now() + waitMs; ; ) {
+			let got = false;
+			try {
+				got = take();
+			} catch (e) {
+				if (e.code !== "EEXIST") throw e;
+			}
+			if (got) {
+				const release = () => {
+					try {
+						if (readFileSync(LOCK_F, "utf8") === String(process.pid)) unlinkSync(LOCK_F);
+					} catch {}
+				};
+				process.on("exit", release);
+				return release;
+			}
+			let pid = 0, age = 0;
+			try {
+				pid = Number(readFileSync(LOCK_F, "utf8"));
+				age = Date.now() - statSync(LOCK_F).mtimeMs;
+			} catch {
+				continue; // released meanwhile
+			}
 			let alive = false;
 			try {
 				alive = !!pid && process.kill(pid, 0);
 			} catch {}
-			if (!alive) {
+			if (!alive || age > 6 * 3600_000) {
+				const away = `${LOCK_F}.stale-${process.pid}`;
 				try {
-					unlinkSync(LOCK_F);
+					renameSync(LOCK_F, away);
+					if (Number(readFileSync(away, "utf8")) !== pid) linkSync(away, LOCK_F); // someone else's fresh lock: put it back
 				} catch {}
+				rmSync(away, { force: true });
 				continue;
 			}
 			if (Date.now() > until) return null;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); // sync 1 s sleep (no `sleep` binary on Windows)
 		}
-		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); // sync 1 s sleep (no `sleep` binary on Windows)
+	} finally {
+		rmSync(mine, { force: true });
 	}
 }
 
@@ -632,6 +665,15 @@ function gitFastForward() {
 				try {
 					git("rebase", "--abort");
 				} catch {}
+				// A team machine (access key, no push rights) can never publish these commits: keep them on a side branch and
+				// follow main again, so it keeps getting every fix. The owner decides by hand (their commits are real work).
+				if (accessKey())
+					try {
+						const side = `vf-local-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "")}`;
+						git("branch", side);
+						git("reset", "-q", "--keep", "@{u}");
+						return `git: this machine's ${ahead} local commit(s) did not fit the new main; kept on branch ${side}, main updated`;
+					} catch {}
 				return `git: diverged (${ahead} ahead, ${behind} behind) and could not rebase cleanly: merge or rebase by hand`;
 			}
 		}
@@ -657,13 +699,15 @@ async function fetchRoots(state) {
 	const r = await api("GET", "/sync/roots");
 	if (r.status !== 200) throw new Error(`roots: ${r.status}`);
 	state.roots = r.json.roots;
+	const names = new Set(state.roots.map((x) => x.name));
+	for (const bag of [state.files, state.conflicts]) for (const k of Object.keys(bag)) if (!names.has(splitKey(k)[0])) delete bag[k];
 	return new Map(state.roots.map((x) => [x.name, x]));
 }
 
 // ---------------------------------------------------------------- pull
 async function pull(state) {
 	const report = { git: gitFastForward(), downloaded: 0, bytes: 0, deleted: 0, conflicts: [], errors: [] };
-	const roots = await fetchRoots(state);
+	let roots = await fetchRoots(state);
 	// in a worktree, point its @repo folders (style-kits/) at the main checkout's synced copy
 	if (REPO !== MAIN)
 		for (const r of roots.values()) {
@@ -687,6 +731,7 @@ async function pull(state) {
 		const last = r.json.rows.at(-1);
 		after = `${last.ver}:${last.rid}`;
 	}
+	if ([...latest.values()].some((r) => !roots.has(r.root))) roots = await fetchRoots(state); // a root added meanwhile
 	const errs = await pool([...latest.values()], PAR, async (r) => {
 		const k = keyOf(r.root, r.path);
 		const root = roots.get(r.root);
@@ -743,14 +788,16 @@ function pruneDirs(dir, base) {
 /** sha -> where its bytes already are ({asset, off}); lets identical content be committed without re-uploading. */
 function assetIndex(state) {
 	const m = new Map();
-	for (const f of Object.values(state.files)) if (f.sha && f.asset != null) m.set(f.sha, { asset: f.asset, off: f.off ?? null });
+	for (const [k, f] of Object.entries(state.files)) if (f.sha && f.asset != null && !state.conflicts[k]) m.set(f.sha, { asset: f.asset, off: f.off ?? null });
 	return m;
 }
 
 // ---------------------------------------------------------------- local changes
-async function localChanges(state, roots, { allowMassDelete = false } = {}) {
+const WIN_BAD = /[<>:"|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i; // same rule as the server
+async function localChanges(state, roots, { allowMassDelete = false, auto = false } = {}) {
 	const changes = [];
 	const notes = [];
+	const held = [];
 	for (const root of roots.values()) {
 		const base = resolveTarget(root.target);
 		const known = Object.entries(state.files).filter(([k]) => splitKey(k)[0] === root.name);
@@ -762,6 +809,8 @@ async function localChanges(state, roots, { allowMassDelete = false } = {}) {
 		const excluded = excluder(root);
 		const { files, skipped } = walk(base, excluded);
 		if (skipped.length) notes.push(`${root.name}: skipped ${skipped.length} symlink(s), e.g. ${skipped[0]}`);
+		for (const rel of [...files.keys()])
+			if (rel.split("/").some((s) => WIN_BAD.test(s))) (files.delete(rel), notes.push(`${root.name}:${rel} not synced: Windows cannot hold that name (rename it)`));
 		const rootChanges = [];
 		await pool([...files], PAR, async ([rel, abs]) => {
 			const k = keyOf(root.name, rel);
@@ -778,10 +827,13 @@ async function localChanges(state, roots, { allowMassDelete = false } = {}) {
 		const deletes = known.filter(([k, f]) => f.sha && !files.has(splitKey(k)[1]) && !excluded(splitKey(k)[1]) && !state.conflicts[k]);
 		if (deletes.length > 20 && deletes.length > known.length / 2 && !allowMassDelete) {
 			notes.push(`${root.name}: ${deletes.length} of ${known.length} files are gone locally; refusing to delete them everywhere (use --allow-mass-delete if intended)`);
+		} else if (auto && deletes.length > 5) {
+			// after-turn pushes never spread a big deletion on their own: one `vf push` confirms it
+			held.push(`${root.name}: ${deletes.length} deleted files not deleted everywhere yet; if intended run: node scripts/vf.mjs push`);
 		} else for (const [k, f] of deletes) rootChanges.push({ root: root.name, path: splitKey(k)[1], sha: null, prev: f.sha });
 		changes.push(...rootChanges.sort((a, b) => a.path.localeCompare(b.path)));
 	}
-	return { changes, notes };
+	return { changes, notes, held };
 }
 
 // ---------------------------------------------------------------- push
@@ -790,9 +842,9 @@ async function push(state, opts = {}) {
 	const tracked = opts.only ? [] : await autoTrack(state);
 	const roots = new Map(state.roots.map((x) => [x.name, x]));
 	if (opts.only) for (const n of [...roots.keys()]) if (n !== opts.only) roots.delete(n);
-	const { changes, notes } = await localChanges(state, roots, opts);
+	const { changes, notes, held } = await localChanges(state, roots, opts);
 	notes.unshift(...tracked);
-	const report = { pull: pr, uploaded: 0, bytes: 0, committed: 0, notes, conflicts: [], errors: [] };
+	const report = { pull: pr, uploaded: 0, bytes: 0, committed: 0, notes, conflicts: [], errors: [...held] };
 	if (!changes.length) return saveState(state), report;
 	const assets = assetIndex(state);
 	const need = [...new Map(changes.filter((c) => c.sha && !assets.has(c.sha)).map((c) => [c.sha, c])).values()];
@@ -907,13 +959,15 @@ async function commitChanges(state, changes, assets, report) {
 			const r = await api("POST", "/sync/commit", { changes: chunk });
 			if (r.status === 400) throw new Error(`commit rejected: ${r.json.error}`);
 			const lost = new Map((r.json.conflicts ?? []).map((x) => [keyOf(x.root, x.path), x.current]));
+			const where = new Map((r.json.conflicts ?? []).map((x) => [keyOf(x.root, x.path), x]));
 			const applied = r.status === 200 || r.json.applied != null;
 			for (const c of chunk) {
 				const k = keyOf(c.root, c.path);
 				// the server already has exactly this content (our state had missed it): nothing to settle
 				if (lost.has(k) && lost.get(k) !== c.sha) (state.conflicts[k] = lost.get(k) ?? "deleted"), report.conflicts.push(`${c.root}:${c.path}`);
 				else if (applied || lost.has(k)) {
-					if (c.sha) state.files[k] = { sha: c.sha, size: c.size, mode: c.mode, asset: c.asset, off: c.off ?? null };
+					const srv = lost.has(k) && where.get(k).asset != null ? where.get(k) : c; // the server's copy of these bytes, when it says
+					if (c.sha) state.files[k] = { sha: c.sha, size: c.size, mode: c.mode, asset: srv.asset, off: srv.off ?? null };
 					else delete state.files[k];
 					report.committed++;
 				}
@@ -1090,7 +1144,7 @@ function connectMcp() {
 	run(claude, ["mcp", "add", "--transport", "http", "--scope", "user", "video-factory", `${CFG.api}/mcp`, ...(key ? ["--header", `Authorization: Bearer ${key}`] : [])], { stdio: "ignore", timeout: 60_000 });
 	return key ? "added (signed in with your access key)" : "added (Claude asks you to sign in with GitHub the first time it uses it; type /mcp if needed)";
 }
-async function setup(state) {
+async function setup(state, release = () => {}) {
 	const bad = [];
 	const step = async (what, fn) => {
 		try {
@@ -1121,6 +1175,7 @@ async function setup(state) {
 
 	say(noSync ? "\nsync skipped (--no-sync)" : "\nsyncing files (skills + style kits)...");
 	const rep = noSync ? null : await step("sync", () => pull(state));
+	release(); // the rest (npm, browsers, models) can take long: let sessions sync meanwhile
 	if (rep) {
 		say(`  ${rep.git}; ${rep.downloaded} file(s) downloaded (${fmtB(rep.bytes)})`);
 		for (const e of rep.errors) bad.push(`sync: ${e}`);
@@ -1251,6 +1306,8 @@ async function hookSessionStart() {
 			`SYNC CONFLICTS (${nc}; both sides changed these; run \`node scripts/vf.mjs resolve <root:path> --keep local|remote\`, or \`resolve --all --keep ...\`): ` +
 				last.conflicts.slice(0, 10).join(", ") + (nc > 10 ? `, and ${nc - 10} more (node scripts/vf.mjs status)` : ""),
 		);
+	if (accessKey())
+		lines.push("This machine uses a team access key: it cannot push to git. Do not commit to the repo here; share new styles as skills (they sync by themselves) and preferences with `vf pref add`.");
 	if (last.errors?.length) lines.push(`Sync errors (${last.errors.length}; details: node scripts/vf.mjs status): ${last.errors.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}`);
 	try {
 		const prefs = await fetchPrefs();
@@ -1351,11 +1408,12 @@ async function main() {
 	} catch {}
 	if (!release) {
 		process.exitCode = 1;
+		noteFailure("another vf sync held the lock too long; it will run again after the next turn");
 		return console.error("another vf sync is running; try again shortly");
 	}
 	const state = loadState();
 	try {
-		if (cmd === "setup") return await setup(state);
+		if (cmd === "setup") return await setup(state, release);
 		if (cmd === "pull") {
 			const r = await pull(state);
 			writeJson(LAST_F, { at: Date.now(), kind: "pull", ...summary(state, r) });
@@ -1365,7 +1423,7 @@ async function main() {
 			return;
 		}
 		if (cmd === "push") {
-			const r = await push(state, { allowMassDelete: flag("--allow-mass-delete"), only: opt("--root") });
+			const r = await push(state, { allowMassDelete: flag("--allow-mass-delete"), only: opt("--root"), auto: flag("--auto") });
 			say(`${r.pull.git}\nuploaded ${r.uploaded} (${fmtB(r.bytes)}), committed ${r.committed} change(s); files at version ${state.ver}`);
 			for (const n of r.notes) warn(`note: ${n}`);
 			if (r.conflicts.length) warn(`conflicts (run vf resolve): ${r.conflicts.join(", ")}`);
@@ -1461,7 +1519,7 @@ async function main() {
 			await uploadAll(need, assets, report, total);
 			await commitChanges(state, items.filter((c) => assets.has(c.sha)), assets, report);
 			saveState(state);
-			say(`repacked ${report.committed} file(s) into packs; run \`vf gc --days 0 --yes\` later to delete the old single-file copies`);
+			say(`repacked ${report.committed} file(s) into packs; run \`vf gc --days 2 --yes\` later to delete the old single-file copies`);
 			if (report.errors.length) (warn(`errors:\n  ${report.errors.slice(0, 20).join("\n  ")}`), (process.exitCode = 1));
 			return;
 		}
@@ -1529,8 +1587,12 @@ async function main() {
 	}
 }
 
+function noteFailure(msg) {
+	if (argv[0] === "pull" || argv[0] === "push") writeJson(LAST_F, { ...readJson(LAST_F, {}), at: Date.now(), kind: argv[0], errors: [`${argv[0]} failed: ${msg}`] });
+}
 if (!process.env.VF_NO_MAIN) // set only by tests that import the path helpers
 	main().catch((e) => {
+		noteFailure(e.message);
 		warn(`vf: ${e.message}`);
 		process.exitCode = 1;
 	});

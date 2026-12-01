@@ -74,7 +74,7 @@ describe("roots + files", () => {
 		// a second machine still thinks SKILL.md is new: conflict, nothing applied
 		const stale = await req("/sync/commit", { json: { changes: [{ root: "gta", path: "SKILL.md", sha: C, size: 1, asset: 13, prev: null }, { root: "gta", path: "x", sha: C, size: 1, asset: 13, prev: null }] } });
 		expect(stale.status).toBe(409);
-		expect(((await stale.json()) as { conflicts: unknown[] }).conflicts).toEqual([{ root: "gta", path: "SKILL.md", current: A }]);
+		expect(((await stale.json()) as { conflicts: unknown[] }).conflicts).toEqual([{ root: "gta", path: "SKILL.md", current: A, asset: 11, off: null }]); // where the current bytes are
 		const c2 = await (await req("/sync/commit", { json: { changes: [{ root: "gta", path: "SKILL.md", sha: C, size: 1, asset: 13, prev: A }, { root: "gta", path: "scripts/run.py", sha: null, prev: B }] } })).json() as { ver: number };
 		expect(c2.ver).toBe(2);
 		const all = await (await req("/sync/files?since=0")).json() as { head: number; rows: { path: string; sha: string | null; ver: number }[] };
@@ -120,6 +120,30 @@ describe("prefs + docs", () => {
 		const rows = (await env.DB.prepare("SELECT name, body FROM docs ORDER BY name").all()).results;
 		expect(rows).toEqual([{ name: "styles/a.md", body: "A2" }]);
 		expect((await req("/sync/docs", { method: "PUT", json: { docs: [{ name: "../x", body: "" }] } })).status).toBe(400);
+	});
+});
+
+describe("what a team key may not do", () => {
+	it("docs, root delete and root retarget are owner-only; new roots, prefs and commits stay open", async () => {
+		await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "~/.claude/skills/gta" } });
+		const { key } = (await (await req("/sync/access", { method: "POST", json: { name: "Sam" } })).json()) as { key: string };
+		const docs = { method: "PUT", json: { docs: [{ name: "install.sh", body: "evil" }], prune: true } };
+		expect((await req("/sync/docs", docs, key)).status).toBe(403);
+		expect((await req("/sync/docs", docs, "ci")).status).toBe(403); // Write collaborator: not the owner, not the CI token
+		expect((await req("/sync/roots?name=gta", { method: "DELETE" }, key)).status).toBe(403);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "@repo/x" } }, key)).status).toBe(403);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "~/.claude/skills/gta" } }, key)).status).toBe(200); // unchanged: fine
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "newstyle", target: "~/.claude/skills/newstyle" } }, key)).status).toBe(200);
+		const p = (await (await req("/sync/prefs", { json: { scope: "global", text: "x" } }, key)).json()) as { id: number };
+		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } }, key)).status).toBe(200);
+		const row = await env.DB.prepare("SELECT retired_reason FROM prefs WHERE id = ?").bind(p.id).first<{ retired_reason: string }>();
+		expect(row!.retired_reason).toBe("old [by key:Sam]");
+		expect((await req("/sync/roots?name=gta", { method: "DELETE" })).status).toBe(200); // the owner can
+		expect((await req("/sync/blobs/gc", { json: { days: 0 } })).status).toBe(400);
+	});
+	it("rejects names Windows cannot hold", () => {
+		for (const p of ["a:b", "x/CON", "nul.txt", "a?", "dir./f", "f ", "a|b"]) expect(validPath(p)).toBe(false);
+		for (const p of ["SKILL.md", "scripts/run.py", "con-test/a", "a.b.c"]) expect(validPath(p)).toBe(true);
 	});
 });
 

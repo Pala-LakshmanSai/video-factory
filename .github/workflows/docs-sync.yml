@@ -9,6 +9,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# one publish at a time, newest wins: an older run finishing last would put back old installers (prune: true)
+concurrency:
+  group: docs-sync
+  cancel-in-progress: true
 jobs:
   publish:
     runs-on: ubuntu-24.04
