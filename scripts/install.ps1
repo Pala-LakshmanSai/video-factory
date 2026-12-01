@@ -15,7 +15,8 @@ function Install-VideoFactory {
 	$ErrorActionPreference = 'Continue' # native tools report by exit code; 'Stop' turns their stderr into errors on PS 5.1
 	$ProgressPreference = 'SilentlyContinue' # PS 5.1's progress bar makes downloads many times slower
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-	$dir = if ($env:VF_DIR) { $env:VF_DIR } else { Join-Path $HOME 'video-factory' }
+	try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} # tools print UTF-8 (progress bars, check marks): PS 5.1 shows them garbled otherwise
+	$dir =if ($env:VF_DIR) { $env:VF_DIR } else { Join-Path $HOME 'video-factory' }
 	$repo = 'Pala-LakshmanSai/video-factory'
 	$env:GIT_TERMINAL_PROMPT = '0' # git fails with a message instead of waiting for a password nobody sees
 	$env:GCM_INTERACTIVE = 'never' # same for Git Credential Manager's pop-up

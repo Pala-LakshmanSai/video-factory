@@ -1082,6 +1082,20 @@ function have(cmd, args = ["--version"]) {
 	}
 }
 const run = (cmd, args, o = {}) => exec(cmd, args, { stdio: QUIET ? "ignore" : ["ignore", "inherit", "inherit"], killSignal: "SIGKILL", ...o });
+/** Run a command; after `ms`, kill it and everything it started (Windows: taskkill /T; elsewhere: its process group). */
+function runKillable(cmd, args, cwd, ms) {
+	return new Promise((res, rej) => {
+		const p = spawn(cmd, args, { cwd, stdio: QUIET ? "ignore" : ["ignore", "inherit", "inherit"], windowsHide: true, detached: !WIN });
+		const t = setTimeout(() => {
+			try {
+				if (WIN) execFileSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+				else process.kill(-p.pid, "SIGKILL");
+			} catch {}
+		}, ms);
+		p.on("error", (e) => (clearTimeout(t), rej(e)));
+		p.on("exit", (code, sig) => (clearTimeout(t), code === 0 ? res() : rej(new Error(sig || code === null ? `stopped after ${ms / 60_000} min` : `exit ${code}`))));
+	});
+}
 // node_modules is current when npm's own record of the install is newer than the lockfile (catches half-done installs).
 function depsCurrent(dir) {
 	const rec = join(dir, "node_modules", ".package-lock.json");
@@ -1207,14 +1221,17 @@ async function setup(state, release = () => {}) {
 
 	say("\ninstalling dependencies...");
 	for (const d of ["renderer", "control-plane"]) if (!depsCurrent(join(REPO, d))) await step(`npm ci ${d}`, () => npmCi(join(REPO, d)));
-	// Playwright's unzip can stall on some machines: cap each try at 5 min, retry once.
+	// Playwright's unzip can stall (seen on a fresh Windows PC: forever at "100%"). Run its CLI with node itself (through
+	// npx/cmd.exe a timeout kills only the shell and setup hangs), kill the whole process tree after 5 min, retry once.
+	// It is optional: renders run on RunPod, and a local fallback render uses the installed Google Chrome without it.
 	await step("render browser (playwright)", async () => {
-		for (let i = 1; ; i++)
+		for (let i = 1; i <= 2; i++)
 			try {
-				return run("npx", ["--no-install", "playwright", "install", "chromium-headless-shell"], { cwd: join(REPO, "renderer"), timeout: 300_000 });
+				return await runKillable(process.execPath, [join(REPO, "renderer", "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], join(REPO, "renderer"), 300_000);
 			} catch (e) {
-				if (i >= 2) throw e;
+				warn(`  render browser try ${i}: ${e.message}`);
 			}
+		say("  (skipped: local fallback renders will use Google Chrome; setup tries again next time)");
 	});
 	for (const root of state.roots) {
 		const base = resolveTarget(root.target);

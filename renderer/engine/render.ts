@@ -178,13 +178,20 @@ export function finalEncoder(probed: Encoder, parallel: number): Encoder {
 }
 const NVENC_SESSIONS = 4;
 
-const launch = () =>
-	chromium.launch({
-		args: [
-			"--disable-gpu", "--font-render-hinting=none", "--force-color-profile=srgb", "--disable-lcd-text", "--hide-scrollbars",
-			"--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-networking",
-		],
-	});
+const LAUNCH_ARGS = [
+	"--disable-gpu", "--font-render-hinting=none", "--force-color-profile=srgb", "--disable-lcd-text", "--hide-scrollbars",
+	"--host-resolver-rules=MAP * ~NOTFOUND", "--disable-background-networking",
+];
+// Pods always have Playwright's own build. On a PC where setup could not unpack it (a Windows unzip stall), a local
+// fallback render uses the installed Google Chrome instead of failing.
+const launch = async () => {
+	try {
+		return await chromium.launch({ args: LAUNCH_ARGS });
+	} catch (e) {
+		if (!/Executable doesn't exist|playwright install/i.test(String(e))) throw e;
+		return chromium.launch({ args: LAUNCH_ARGS, channel: "chrome" });
+	}
+};
 
 /** 3 key frames per scene, 1280 px on the long side, JPEG < 500 KB. Returns {"scene-n-idx": jpeg}. */
 export async function renderPreviews(inp: RenderInput, onlyScenes?: number[]): Promise<Map<string, Buffer>> {
