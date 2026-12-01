@@ -136,3 +136,4 @@ e912a593 adds agent-flappy to the footage summaries. Log: style-kits/_refine/age
 Round 6 (2026-12-01): cast redrawn flatter (felt-tip doodle prompt in PROMPTS.md), job j_48cb9b434e0a47de $0.012,
 Kie 228 credits; Kie balance after: ~9,497 credits.
 Round 7 (2026-12-01): thicker lines (scripts/thicken.mjs) and automatic arm poses (toon.js), job j_c7f1a32450a34651 $0.019.
+Round 8 (2026-12-01): grey veil grade, luma/contrast match the reference; job j_e8a2ec081c82420a $0.016.
