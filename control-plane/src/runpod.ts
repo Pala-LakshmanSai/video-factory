@@ -122,6 +122,9 @@ async function createNoReplay(env: Env, url: string, payload: unknown, name: str
 	try {
 		res = await rp(env, url, { method: "POST", body: JSON.stringify(payload) }, false);
 	} catch (e) {
+		// The Worker runtime refuses a fetch past its per-invocation subrequest cap BEFORE sending it: nothing reached
+		// RunPod, so this is "not sent" (the selector steps back like a rate limit), never an unknown create.
+		if (/too many subrequests/i.test(String((e as Error).message))) return { ok: false, status: 429, body: "Worker subrequest limit: create not sent" };
 		return ambiguous(env, name, exclude, 0, `network error: ${redact((e as Error).message).slice(0, 120)}`);
 	}
 	// Cloudflare 530 "error code: 1016" = origin DNS failure: the request never reached RunPod, so nothing was

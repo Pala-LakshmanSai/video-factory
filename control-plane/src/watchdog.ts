@@ -28,6 +28,9 @@ async function each<T extends { id: string }>(items: T[], what: string, fn: (x: 
 	}
 }
 
+/** Selector runs (admissions + queue promotions) per watchdog tick. */
+export const ADMISSIONS_PER_TICK = 6;
+
 export async function watchdog(env: Env, db: D1Database) {
 	const t = now();
 
@@ -105,17 +108,20 @@ export async function watchdog(env: Env, db: D1Database) {
 	const stuck = (
 		await db
 			.prepare(
-				"SELECT id FROM jobs WHERE state IN ('provisioning','retrying') AND (create_claim IS NOT NULL OR COALESCE(admission_at, created_at) < ?)",
+				"SELECT id FROM jobs WHERE state IN ('provisioning','retrying') AND (create_claim IS NOT NULL OR COALESCE(admission_at, created_at) < ?) ORDER BY COALESCE(admission_at, created_at) LIMIT ?",
 			)
-			.bind(t - 90_000)
+			.bind(t - 90_000, ADMISSIONS_PER_TICK)
 			.all<{ id: string }>()
 	).results;
+	// Capped per tick, oldest first: each selection makes several RunPod calls, and one Worker run has a subrequest
+	// cap (16 jobs at once overran it). The rest wait a minute; every job keeps getting its turn.
 	await each(stuck, "admission", (j) => selectAndCreate(env, db, j.id));
+	let budget = ADMISSIONS_PER_TICK - stuck.length;
 
 	// 4. Queue: promote oldest queued jobs while there are free slots.
 	const queued = (await db.prepare("SELECT * FROM jobs WHERE state = 'queued' ORDER BY created_at").all<JobRow>()).results;
 	for (const job of queued) {
-		if ((await busySlots(db)) >= MAX_PODS_AT_ONCE) break;
+		if (budget-- <= 0 || (await busySlots(db)) >= MAX_PODS_AT_ONCE) break;
 		try {
 			await transition(db, job, "provisioning", { reason: "slot_free" });
 			await selectAndCreate(env, db, job.id);

@@ -401,3 +401,20 @@ describe("CPU first, no hourly cap on CPU pods", () => {
 		expect(bodies[0]).toMatchObject({ computeType: "CPU", cpuFlavorIds: ["cpu5c"], vcpuCount: 32 });
 	});
 });
+
+describe("Worker subrequest cap", () => {
+	it("a create the runtime refused to send is 'not sent' (step back), never an unknown create that holds the job", async () => {
+		const env = makeEnv();
+		deps.v1Denied = false;
+		await gpuFirst(env.DB);
+		await env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, created_at, updated_at) VALUES ('j1','k','provisioning','t','explainer','{\"text\":\"hi\"}',0,0)").run();
+		mockFetch(
+			(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "EU-RO-1": { [RTX4090]: "HIGH" } })) : undefined),
+			(u, i) => {
+				if (i.method === "POST" && u.includes("runpod")) throw new Error("Too many subrequests by single Worker invocation.");
+			},
+		);
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("skipped");
+		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "provisioning", create_claim: null, create_posting: 0 });
+	});
+});
