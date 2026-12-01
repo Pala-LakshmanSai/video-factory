@@ -847,19 +847,13 @@ async function accessCmd(sub, name) {
 Send ${name} this message:
 ----------------------------------------------------------------
 Video Factory setup
-
-Windows: open Windows PowerShell and paste this line, then press Enter:
-irm "${CFG.api}/install.ps1?key=${k}" | iex
-
-Mac: open Terminal and paste this line, then press Enter:
-curl -fsSL "${CFG.api}/install?key=${k}" | bash
-
-Click Yes on the pop-ups, sign in to Claude when the browser opens, and wait for "Done".
-Then open the Claude app, go to the Code tab, open the video-factory folder it names, click Trust, and type: which styles can you make?
-
-Optional, claude.ai on any device: Settings > Connectors > Add custom connector,
-URL ${CFG.api}/mcp , then paste this key on its sign-in page: ${k}
-----------------------------------------------------------------`);
+1. Paste this line and press Enter.
+   Windows (PowerShell): irm "${CFG.api}/install.ps1?key=${k}" | iex
+   Mac (Terminal): curl -fsSL "${CFG.api}/install?key=${k}" | bash
+2. Click Yes and sign in to Claude when asked. Wait for "Done".
+3. Claude app > Code tab > open the video-factory folder > Trust.
+----------------------------------------------------------------
+claude.ai too (only if they want it): Settings > Connectors > Add custom connector, URL ${CFG.api}/mcp , key ${k}`);
 }
 
 // ---------------------------------------------------------------- setup (new machine / new account)
