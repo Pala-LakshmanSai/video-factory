@@ -1,0 +1,17 @@
+{
+ "whisper-model": {
+  "sha": "d1719725743a7319a4a235baa54c228f07bec10cb1c0427e1c73a55e058a3a82",
+  "files": 1,
+  "bytes": 1624555275
+ },
+ "voice-models": {
+  "sha": "807e6810ccd91738607f23c96174034b7b558a32aa9b84fb7a6b47d448ef8bb2",
+  "files": 2,
+  "bytes": 353746785
+ },
+ "sound-library": {
+  "sha": "8f0d4ab80d6b8cb4b60bf23ecebc61004d10c0395a6bc85e31700d9ce8c2d7f8",
+  "files": 1785,
+  "bytes": 1404886741
+ }
+}

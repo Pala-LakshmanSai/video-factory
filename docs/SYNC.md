@@ -27,6 +27,7 @@ can read it, and revoking a key does not take back a copy already downloaded.
 | `pull` | Fast-forward git, then download every synced file that changed elsewhere. |
 | `push` | Upload local changes in skills/kits and commit them to the index (also runs automatically after each Claude Code turn). |
 | `status` | Local changes not pushed yet, conflicts, tracked roots. |
+| `assets get\|publish <whisper-model\|sound-library\|voice-models>` | Big shared files (models, the 1.3 GB sound library). The owner publishes each once to object storage (manifest named in `.vf/assets.json`, git); setup fetches them 8 at a time, every file sha256-checked, marker file last, and falls back to the original sources if that fails. Re-publish after changing the library. |
 | `prefs` | List live preferences. `pref add <global\|style-id> "<rule>"`, `pref retire <id> "<why>"`. |
 | `track <name> <~/.claude/skills/x \| @repo/dir> [--exclude a,b]` | Start syncing a new skill or folder (for every machine). A new style skill needs no command: any `~/.claude/skills/<id>` whose SKILL.md has the "Live owner preferences come first" step is registered on the next push. `untrack <name>` stops (files stay; remove that step first, or it is registered again). |
 | `resolve <root:path> --keep local\|remote` (or `--all`) | Settle a conflict (both machines changed the same file). The remote copy waits in `.vf/local/conflicts/`. |

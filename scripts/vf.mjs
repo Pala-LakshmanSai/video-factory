@@ -7,7 +7,7 @@
 //   GitHub release assets   file bytes of skills + style kits (content-addressed)      -> this tool
 // One credential everywhere: your GitHub login (gh auth login). No other secrets.
 //
-// Commands: setup [--no-models] [--no-sync] | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> |
+// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> |
 //   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs | pref add|retire | docs publish | hook session-start|stop
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -1060,6 +1060,85 @@ Video Factory setup
 claude.ai too (only if they want it): Settings > Connectors > Add custom connector, URL ${CFG.api}/mcp , key ${k}`);
 }
 
+// ---------------------------------------------------------------- shared big assets (models, sound library)
+// Large files every machine needs but git should not carry. The owner publishes each once (`vf assets publish <name>`):
+// its files go to object storage as footage/<sha256> plus a manifest, and .vf/assets.json (git) names the manifest.
+// A machine fetches them (`vf assets get <name>`, and setup) 8 at a time at full speed, every file checked against its
+// sha256 and moved into place only when complete; the marker file (e.g. library.json) lands last, so a cut-off fetch
+// is resumed, never mistaken for a finished one. Setup falls back to the original sources if this fails.
+const ASSETS_F = join(REPO, ".vf", "assets.json");
+const ASSET_DIRS = {
+	"whisper-model": () => (process.env.WHISPER_MODEL ? dirname(process.env.WHISPER_MODEL) : join(homedir(), ".whisper-models")),
+	"sound-library": () => process.env.SOUND_LIB ?? join(homedir(), "AviationSoundLibrary"),
+	"voice-models": () => process.env.KOKORO_DIR ?? join(homedir(), ".cache", "kokoro"),
+};
+const ASSET_MARKER = { "sound-library": "library.json" };
+async function fetchFootage(sha, dest) {
+	mkdirSync(dirname(dest), { recursive: true });
+	const tmp = `${dest}.vf-tmp-${process.pid}`;
+	try {
+		await retry(async () => {
+			const r = await fetch(`${CFG.api}/sync/footage/${sha}`, { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+			if (r.status === 401) throw Object.assign(new Error("the factory refused your access: ask the owner for a new install line"), { noRetry: true });
+			if (r.status !== 302) throw new Error(`download link for ${sha}: ${r.status}`);
+			const body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(30 * 60_000) });
+			if (body.status !== 200) throw new Error(`download ${sha}: ${body.status}`);
+			await pipeline(Readable.fromWeb(body.body), createWriteStream(tmp));
+			if ((await hashFile(tmp)) !== sha) throw new Error(`checksum mismatch for ${dest}`);
+		}, "download");
+		renameSync(tmp, dest);
+	} finally {
+		rmSync(tmp, { force: true });
+	}
+}
+async function getAsset(name) {
+	const a = readJson(ASSETS_F, {})[name];
+	if (!a?.sha || !ASSET_DIRS[name]) throw new Error(`asset ${name} is not published`);
+	const base = ASSET_DIRS[name]();
+	const mf = join(LOCAL, "assets", `${a.sha}.json`);
+	if (!existsSync(mf)) await fetchFootage(a.sha, mf);
+	const files = Object.entries(readJson(mf, {}).files ?? {});
+	const todo = [];
+	for (const [rel, f] of files) if ((await shaOf(diskPath(base, rel))) !== f.sha) todo.push([rel, f]);
+	const marker = ASSET_MARKER[name];
+	let bytes = 0;
+	const fetchAll = async (list) => {
+		const errs = await pool(list, PAR, async ([rel, f]) => (await fetchFootage(f.sha, diskPath(base, rel)), (bytes += f.size)));
+		if (errs.length) throw new Error(`${errs.length} file(s) of ${name} failed, e.g. ${errs[0][0][0]}: ${errs[0][1].message}`);
+	};
+	await fetchAll(todo.filter(([rel]) => rel !== marker));
+	await fetchAll(todo.filter(([rel]) => rel === marker));
+	writeJson(CACHE_F, CACHE);
+	return `${name}: ${todo.length} of ${files.length} file(s) fetched (${fmtB(bytes)})`;
+}
+async function publishAsset(name) {
+	if (!ASSET_DIRS[name]) throw new Error(`unknown asset ${name} (known: ${Object.keys(ASSET_DIRS).join(", ")})`);
+	const base = realpathSync(ASSET_DIRS[name]());
+	const { files } = walk(base, excluder({}));
+	const out = {};
+	let bytes = 0, done = 0;
+	const errs = await pool([...files], PAR, async ([rel, abs]) => {
+		if (rel.split("/").some((s) => WIN_BAD.test(s))) return void warn(`skipped (Windows cannot hold the name): ${rel}`);
+		const sha = await shaOf(abs);
+		await uploadFootage(abs, sha);
+		out[rel] = { sha, size: statSync(abs).size };
+		bytes += out[rel].size;
+		if (++done % 200 === 0) say(`  ${done}/${files.size}`);
+	});
+	if (errs.length) throw new Error(`${errs.length} upload(s) failed (run again to resume): ${errs[0][1].message}`);
+	if (ASSET_MARKER[name] && !out[ASSET_MARKER[name]]) throw new Error(`${name} has no ${ASSET_MARKER[name]}: not a finished copy`);
+	const mf = join(LOCAL, "assets", `publish-${name}.json`);
+	mkdirSync(dirname(mf), { recursive: true });
+	writeFileSync(mf, JSON.stringify({ v: 1, name, files: out }));
+	const sha = await hashFile(mf);
+	await uploadFootage(mf, sha);
+	const all = readJson(ASSETS_F, {});
+	all[name] = { sha, files: Object.keys(out).length, bytes };
+	writeFileSync(ASSETS_F, JSON.stringify(all, null, 1) + "\n");
+	writeJson(CACHE_F, CACHE);
+	return `${name}: ${Object.keys(out).length} file(s), ${fmtB(bytes)}, manifest ${sha.slice(0, 12)}; commit .vf/assets.json`;
+}
+
 // ---------------------------------------------------------------- setup (new machine / new account)
 // Never hangs (every step has a timeout), never stops halfway (each step's failure is collected), safe to re-run
 // (finished work is skipped), and ends with "setup complete" or a "still to fix" list (exit code 1).
@@ -1082,10 +1161,17 @@ function have(cmd, args = ["--version"]) {
 	}
 }
 const run = (cmd, args, o = {}) => exec(cmd, args, { stdio: QUIET ? "ignore" : ["ignore", "inherit", "inherit"], killSignal: "SIGKILL", ...o });
-/** Run a command; after `ms`, kill it and everything it started (Windows: taskkill /T; elsewhere: its process group). */
-function runKillable(cmd, args, cwd, ms) {
+/** Run a command without blocking Node (other setup work and downloads go on meanwhile); after `ms`, kill it and everything
+ *  it started (Windows: taskkill /T; elsewhere: its process group). capture: resolve with its stdout. shell: for npm's
+ *  .cmd shim on Windows (arguments must be plain words). */
+function runKillable(cmd, args, { cwd, ms = 900_000, env, shell = false, capture = false } = {}) {
 	return new Promise((res, rej) => {
-		const p = spawn(cmd, args, { cwd, stdio: QUIET ? "ignore" : ["ignore", "inherit", "inherit"], windowsHide: true, detached: !WIN });
+		if (shell && args.some((a) => /[\s"&|<>^%]/.test(a))) return rej(new Error(`${cmd}: argument needs shell quoting: ${args.join(" ")}`));
+		const pipe = capture || QUIET;
+		const p = spawn(cmd, args, { cwd, env, shell, stdio: pipe ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"], windowsHide: true, detached: !WIN });
+		let out = "", err = "";
+		p.stdout?.on("data", (d) => (out += d));
+		p.stderr?.on("data", (d) => (err = (err + d).slice(-4000)));
 		const t = setTimeout(() => {
 			try {
 				if (WIN) execFileSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
@@ -1093,17 +1179,18 @@ function runKillable(cmd, args, cwd, ms) {
 			} catch {}
 		}, ms);
 		p.on("error", (e) => (clearTimeout(t), rej(e)));
-		p.on("exit", (code, sig) => (clearTimeout(t), code === 0 ? res() : rej(new Error(sig || code === null ? `stopped after ${ms / 60_000} min` : `exit ${code}`))));
+		p.on("close", (code, sig) => {
+			clearTimeout(t);
+			if (code === 0) return res(out);
+			const why = sig || code === null ? `stopped after ${Math.round(ms / 60_000)} min` : `exit ${code}`;
+			rej(Object.assign(new Error(`${why}${err.trim() ? `: ${err.trim().split("\n").at(-1).slice(0, 300)}` : ""}`), { stdout: out }));
+		});
 	});
 }
 // node_modules is current when npm's own record of the install is newer than the lockfile (catches half-done installs).
 function depsCurrent(dir) {
 	const rec = join(dir, "node_modules", ".package-lock.json");
 	return existsSync(rec) && statSync(rec).mtimeMs >= statSync(join(dir, "package-lock.json")).mtimeMs;
-}
-function npmCi(dir) {
-	say(`  npm ci in ${dir}`);
-	run("npm", ["ci", "--no-audit", "--no-fund", ...(dir.endsWith("control-plane") ? ["--legacy-peer-deps"] : [])], { cwd: dir, timeout: 900_000 });
 }
 // Big per-machine downloads the skills need (public and large, so not synced). Resumes a partial download.
 function fetchTo(url, dest, minBytes) {
@@ -1219,83 +1306,104 @@ async function setup(state, release = () => {}) {
 		for (const c of rep.conflicts ?? []) bad.push(`sync conflict: ${c} (scripts/vf resolve)`);
 	}
 
-	say("\ninstalling dependencies...");
-	for (const d of ["renderer", "control-plane"]) if (!depsCurrent(join(REPO, d))) await step(`npm ci ${d}`, () => npmCi(join(REPO, d)));
-	// Playwright's unzip can stall (seen on a fresh Windows PC: forever at "100%"). Run its CLI with node itself (through
-	// npx/cmd.exe a timeout kills only the shell and setup hangs), kill the whole process tree after 3 min (a normal unzip
-	// takes under one), retry once.
-	// It is optional: renders run on RunPod, and a local fallback render uses the installed Google Chrome without it.
-	await step("render browser (playwright)", async () => {
-		// Playwright < 1.60 hangs unzipping on Node >= 24.16 (yauzl; microsoft/playwright#41133): don't wait 6 min for it
-		const pw = (readJson(join(REPO, "renderer", "node_modules", "playwright-core", "package.json"), {}).version ?? "0.0").split(".").map(Number);
-		const [nmaj, nmin] = process.versions.node.split(".").map(Number);
-		if ((pw[0] === 1 && pw[1] < 60) && (nmaj > 24 || (nmaj === 24 && nmin >= 16)))
-			return say(`  skipped: Playwright ${pw.join(".")} cannot unpack on Node ${process.versions.node}; local fallback renders use Google Chrome (renders run on RunPod)`);
-		for (let i = 1; i <= 2; i++)
-			try {
-				return await runKillable(process.execPath, [join(REPO, "renderer", "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], join(REPO, "renderer"), 180_000);
-			} catch (e) {
-				warn(`  render browser try ${i}: ${e.message}`);
-			}
-		say("  (skipped: local fallback renders will use Google Chrome; setup tries again next time)");
-	});
+	const skills = state.roots.filter((r) => r.target.startsWith("~/.claude/skills/")).map((r) => resolveTarget(r.target));
+	const names = new Set(skills.map((s) => s.split(sep).at(-1)));
+	say(`\nskills synced: ${[...names].join(", ") || "(none)"}`);
+
+	// Everything below overlaps: npm installs (3 at a time), the render browser, the big downloads (network) and the
+	// paper-style voice venv run at once, and none of it blocks Node, so a download never waits for an install.
+	say("\ninstalling dependencies, render browser and models (all at once)...");
+	const t0 = Date.now();
+	const secs = () => `${Math.round((Date.now() - t0) / 1000)} s`;
+	const npm = (d) =>
+		step(`npm ci ${d}`, async () => {
+			await runKillable("npm", ["ci", "--no-audit", "--no-fund", ...(d.endsWith("control-plane") ? ["--legacy-peer-deps"] : [])], { cwd: d, shell: WIN, capture: true });
+			say(`  packages ready: ${d} (${secs()})`);
+		});
+	const renderer = join(REPO, "renderer"), cp = join(REPO, "control-plane");
+	const npmDirs = depsCurrent(cp) ? [] : [cp];
 	for (const root of state.roots) {
 		const base = resolveTarget(root.target);
 		if (!existsSync(base)) continue;
-		for (const rel of walk(base, excluder(root)).files.keys())
-			if (rel.endsWith("package-lock.json") && !depsCurrent(join(base, dirname(rel)))) await step(`npm ci ${root.name}/${dirname(rel)}`, () => npmCi(join(base, dirname(rel))));
+		for (const rel of walk(base, excluder(root)).files.keys()) if (rel.endsWith("package-lock.json") && !depsCurrent(join(base, dirname(rel)))) npmDirs.push(join(base, dirname(rel)));
 	}
-
-	const skills = state.roots.filter((r) => r.target.startsWith("~/.claude/skills/")).map((r) => resolveTarget(r.target));
+	// Playwright's unzip can stall (seen on a fresh Windows PC: forever at "100%"). Its CLI runs with node itself (through
+	// npx/cmd.exe a timeout kills only the shell), the whole process tree is killed after 3 min (a normal unzip takes
+	// under one), one retry. Optional: renders run on RunPod, and a local fallback render uses Google Chrome without it.
+	const renderBrowser = async () => {
+		// Playwright < 1.60 hangs unzipping on Node >= 24.16 (yauzl; microsoft/playwright#41133): don't wait for it
+		const pw = (readJson(join(renderer, "node_modules", "playwright-core", "package.json"), {}).version ?? "0.0").split(".").map(Number);
+		const [nmaj, nmin] = process.versions.node.split(".").map(Number);
+		if (pw[0] === 1 && pw[1] < 60 && (nmaj > 24 || (nmaj === 24 && nmin >= 16)))
+			return say(`  render browser skipped: Playwright ${pw.join(".")} cannot unpack on Node ${process.versions.node}; local fallback renders use Google Chrome (renders run on RunPod)`);
+		for (let i = 1; i <= 2; i++)
+			try {
+				await runKillable(process.execPath, [join(renderer, "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], { cwd: renderer, ms: 180_000, capture: true });
+				return say(`  render browser ready (${secs()})`);
+			} catch (e) {
+				warn(`  render browser try ${i}: ${e.message}`);
+			}
+		say("  render browser skipped: local fallback renders will use Google Chrome; setup tries again next time");
+	};
+	const models = async () => {
+		// Published copies first, all at once (about a minute); the original sources stay the fallback below.
+		const model = process.env.WHISPER_MODEL ?? join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin");
+		const lib = process.env.SOUND_LIB ?? join(homedir(), "AviationSoundLibrary");
+		const kok = process.env.KOKORO_DIR ?? join(homedir(), ".cache", "kokoro");
+		const wanted = [
+			names.size && !existsSync(model) && "whisper-model",
+			names.has("aviation") && !existsSync(join(lib, "library.json")) && "sound-library",
+			names.has("paper-style") && !(existsSync(join(kok, "kokoro-v1.0.onnx")) && existsSync(join(kok, "voices-v1.0.bin"))) && "voice-models",
+		].filter((n) => n && readJson(ASSETS_F, {})[n]);
+		for (const r of await Promise.allSettled(wanted.map((n) => getAsset(n))))
+			say(r.status === "fulfilled" ? `  ${r.value} (${secs()})` : `  (published copy failed, using the original source: ${r.reason.message})`);
+		if (names.size) await step("whisper model", () => fetchTo("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin", model, 1_000_000_000));
+		// the shared sound library (aviation's fetcher; fathom mixes from it too)
+		const fetchLib = skills.find((s) => s.endsWith(`${sep}aviation`));
+		if (fetchLib && !existsSync(join(lib, "library.json")))
+			await step("sound library", () => runKillable(py, [...pyArgs, join(fetchLib, "scripts", "sound", "fetch_library.py")], { ms: 1_800_000 }));
+		// atrium adds trains, crowds, footsteps, doors and room tone to the same library
+		const atrium = skills.find((s) => s.endsWith(`${sep}atrium`));
+		if (fetchLib && atrium && !existsSync(join(lib, "sfx", "train")))
+			await step("atrium effects", () => runKillable(py, [...pyArgs, join(atrium, "scripts", "fetch_sfx.py")], { ms: 900_000 }));
+		const paper = skills.find((s) => s.endsWith(`${sep}paper-style`));
+		if (paper) {
+			const rel = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0";
+			await step("voice model", () => fetchTo(`${rel}/kokoro-v1.0.onnx`, join(kok, "kokoro-v1.0.onnx"), 300_000_000));
+			await step("voice list", () => fetchTo(`${rel}/voices-v1.0.bin`, join(kok, "voices-v1.0.bin"), 20_000_000));
+		}
+	};
+	const paperVenv = async () => {
+		const paper = skills.find((s) => s.endsWith(`${sep}paper-style`));
+		const venv = paper && join(paper, "audio", ".venv");
+		if (!paper || have(join(venv, WIN ? "Scripts/python.exe" : "bin/python"), ["-c", "import kokoro_onnx, soundfile"])) return;
+		await step("paper-style audio venv", async () => {
+			await runKillable("uv", ["venv", "--allow-existing", "--python", "3.12", venv], { ms: 300_000, capture: true });
+			await runKillable("uv", ["pip", "install", "kokoro-onnx", "soundfile"], { env: { ...process.env, VIRTUAL_ENV: venv }, capture: true });
+			say(`  paper-style audio venv ready (${secs()})`);
+		});
+	};
+	await Promise.all([
+		(async () => (depsCurrent(renderer) || (await npm(renderer)), await step("render browser (playwright)", renderBrowser)))(),
+		pool(npmDirs, 3, npm),
+		flag("--no-models") ? null : models(),
+		flag("--no-models") ? null : paperVenv(),
+	]);
 	// skills whose scripts/ use the engine's packages (oversimplified, toyautopsy) share them through a link (not synced)
 	for (const s of skills) {
 		const nm = join(s, "engine", "node_modules"), link = join(s, "scripts", "node_modules");
 		if (existsSync(nm) && existsSync(join(s, "scripts")) && !existsSync(link)) await step(`link ${s.split(sep).at(-1)}/scripts/node_modules`, () => symlinkSync(nm, link, WIN ? "junction" : "dir"));
 	}
-	const names = new Set(skills.map((s) => s.split(sep).at(-1)));
-	say(`\nskills synced: ${[...names].join(", ") || "(none)"}`);
-	if (!flag("--no-models")) {
-		if (names.size)
-			await step("whisper model", () => fetchTo("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin", process.env.WHISPER_MODEL ?? join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin"), 1_000_000_000));
-		// the shared sound library (aviation's fetcher; fathom mixes from it too)
-		const lib = process.env.SOUND_LIB ?? join(homedir(), "AviationSoundLibrary");
-		const fetchLib = skills.find((s) => s.endsWith(`${sep}aviation`));
-		if (fetchLib && !existsSync(join(lib, "library.json")))
-			await step("sound library", () => run(py, [...pyArgs, join(fetchLib, "scripts", "sound", "fetch_library.py")], { timeout: 1_800_000 }));
-		// atrium adds trains, crowds, footsteps, doors and room tone to the same library
-		const atrium = skills.find((s) => s.endsWith(`${sep}atrium`));
-		if (fetchLib && atrium && !existsSync(join(lib, "sfx", "train")))
-			await step("atrium effects", () => run(py, [...pyArgs, join(atrium, "scripts", "fetch_sfx.py")], { timeout: 900_000 }));
-		const paper = skills.find((s) => s.endsWith(`${sep}paper-style`));
-		if (paper) {
-			const kok = process.env.KOKORO_DIR ?? join(homedir(), ".cache", "kokoro");
-			const rel = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0";
-			await step("voice model", () => fetchTo(`${rel}/kokoro-v1.0.onnx`, join(kok, "kokoro-v1.0.onnx"), 300_000_000));
-			await step("voice list", () => fetchTo(`${rel}/voices-v1.0.bin`, join(kok, "voices-v1.0.bin"), 20_000_000));
-			const venv = join(paper, "audio", ".venv");
-			if (!have(join(venv, WIN ? "Scripts/python.exe" : "bin/python"), ["-c", "import kokoro_onnx, soundfile"]))
-				await step("paper-style audio venv", () => {
-					say("  making paper-style audio venv...");
-					run("uv", ["venv", "--allow-existing", "--python", "3.12", venv], { timeout: 300_000 });
-					run("uv", ["pip", "install", "kokoro-onnx", "soundfile"], { env: { ...process.env, VIRTUAL_ENV: venv }, timeout: 900_000 });
-				});
-		}
-	}
+	say(`  all installed (${secs()})`);
 
 	say("\nchecking each skill...");
 	const seen = new Set();
-	for (const s of skills.filter((s) => existsSync(join(s, "scripts", "check_setup.py")))) {
+	const checked = skills.filter((s) => existsSync(join(s, "scripts", "check_setup.py")));
+	const outs = await Promise.all(checked.map((s) => runKillable(py, [...pyArgs, join(s, "scripts", "check_setup.py")], { ms: 120_000, capture: true }).catch((e) => e.stdout ?? "")));
+	checked.forEach((s, i) => {
 		const name = s.split(sep).at(-1);
-		let out;
-		try {
-			out = exec(py, [...pyArgs, join(s, "scripts", "check_setup.py")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL" });
-		} catch (e) {
-			out = `${e.stdout ?? ""}`;
-		}
-		if (!/ALL GOOD|to fix:/.test(out)) {
-			bad.push(`${name}: its setup check did not run (${[py, ...pyArgs].join(" ")} ${join(s, "scripts", "check_setup.py")})`);
-			continue;
-		}
+		const out = outs[i];
+		if (!/ALL GOOD|to fix:/.test(out)) return void bad.push(`${name}: its setup check did not run (${[py, ...pyArgs].join(" ")} ${join(s, "scripts", "check_setup.py")})`);
 		const left = out.split("\n").filter((l) => l.startsWith("MISSING")).map((l) => l.replace(/^MISSING\s+/, ""));
 		say(`  ${name}: ${left.length ? `${left.length} missing` : "all good"}`);
 		for (const l of left) {
@@ -1303,7 +1411,7 @@ async function setup(state, release = () => {}) {
 			if (process.env.VF_CI && /^claude sign-in/i.test(l)) { say(`  ${name}: ${l.split("  ")[0]} skipped in CI`); continue; }
 			if (!seen.has(l)) seen.add(l), bad.push(`${name}: ${l}`);
 		}
-	}
+	});
 
 	const uh = await step("Claude Code hooks for job folders", userHooks);
 	if (uh) say(`\njob-folder sync: ${uh}`);
@@ -1448,6 +1556,8 @@ async function main() {
 	}
 	if (cmd === "docs" && sub === "publish") return console.log(`published ${await publishDocs()} doc(s)`);
 	if (cmd === "footage") return footageCmd();
+	if (cmd === "assets" && (sub === "get" || sub === "publish") && argv[2]) return console.log(await (sub === "get" ? getAsset : publishAsset)(argv[2]));
+	if (cmd === "assets") return console.log(`usage: vf assets get|publish <${Object.keys(ASSET_DIRS).join("|")}>\npublished: ${JSON.stringify(readJson(ASSETS_F, {}))}`);
 	if (cmd === "stage") return stageCmd();
 
 	const auto = flag("--auto"); // the Stop hook's push: mark it queued while it waits (up to 30 min) behind a running sync
