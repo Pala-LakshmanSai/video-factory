@@ -146,7 +146,7 @@ Renders through the `footage` job kind (`skill: born-in-lore`). 3:15 sample over
 j_7b15154c93f342a2, j_ae96327128984750, j_10c9e252a1d849c0, j_0d975a5b76f64c7b, j_5ff5b2e6ff794db1,
 j_163b471deb8340ee; RunPod $0.13 total, Kie 780 credits (~$3.9; balance 9,245 after). Luma/contrast/sat, LUFS/LRA,
 bed level and cuts within ~2 points (28.3 vs 28.0 changes/min). Prefs #33-34. Worker ba983d00 adds born-in-lore to the
-footage summaries. Round 6 (rigged limbs: arm cut-outs from armless edits, scripts/rig.mjs + toon.js rigDraw) j_9247bbbe79854c58 $0.031, Kie 78 credits. Log: style-kits/_refine/born-in-lore/2026-12-01/.
+footage summaries. Round 6 (rigged limbs: arm cut-outs from armless edits, scripts/rig.mjs + toon.js rigDraw) j_9247bbbe79854c58 $0.031, Kie 78 credits. Rounds 7-10 restyle (chibi childhood cast, airbrushed puppets, relit by sets, busts, signs, pills; every Kie/key/rig/mix/compare step as a vf stage): r7 j_bcdbf96596be4a2f, r8 j_65d417fbc8394efd, r9 j_b1ecc1f461b34d21, r10 j_6341e7f12239463a (~$0.19 renders + ~$0.47 stages), Kie 690 credits (balance 8,555); r10 luma 74.3 vs 74.3, sat 13.4 vs 13.0, contrast 81.2 vs 78.6. Pref #37. Log: style-kits/_refine/born-in-lore/2026-12-01/.
 
 **Pod stages, all compute on RunPod (2026-12-01):** owner pref #35 (replaces #13): every compute stage of every skill
 style runs on a pod, the Mac only orchestrates, so 10+ videos in one chat never slow it. Registry style `stage` +
