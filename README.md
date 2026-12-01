@@ -105,7 +105,8 @@ That's all. Everything else (instructions, style guides, preferences) comes from
 | Where it renders | Styles |
 |---|---|
 | Cloud (RunPod GPU), from claude.ai or the Claude app | Explainer, Bold Shorts, Documentary, Stickman Explainer, Flatglow, POV Escalation, Blockworld, Discovery Documentary, Custom kit package |
-| Your computer (Claude app), from skills | gta, aviation, paper-style, doomsday, plus Premiere Pro helpers (align-images, cut-silences) and youtube-video-style-analyze |
+| Cloud (RunPod), driven from Claude Code with the skills | fathom, atrium, oversimplified, tactical-genius, agent-flappy, toyautopsy, born-in-lore, gta, aviation, paper-style, doomsday: every compute step (voice timing, pictures, keying, sound, renders) runs on pods through `vf stage` / `vf footage`; your computer only orchestrates (docs/KIT_WORKFLOW.md "Pod stages") |
+| Your computer, from skills | Premiere Pro helpers (align-images, cut-silences) and youtube-video-style-analyze |
 
 Style kits (references and design bibles for building styles) are in `style-kits/`.
 

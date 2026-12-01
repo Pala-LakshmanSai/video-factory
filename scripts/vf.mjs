@@ -164,7 +164,7 @@ async function stageCmd() {
 		const b = argv[1] === "voice"
 			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
 			: check
-			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile; print(\"python ok\")"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
+			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({

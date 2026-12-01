@@ -159,3 +159,13 @@ machine without the model can still run voice stages. Renderer image adds whispe
 (node JS runtime), uv 0.13.10, soundfile, `CHROME`. gta/aviation/paper-style sealed runs write `render.sh` and call
 `render_on_pod.py` (copied into each run by new_run.py): the part's full render runs on a pod, local only if the pod
 fails. Every SKILL.md has a "Where each step runs" section with the exact pod commands.
+Verified 2026-12-01 (image 4913acf6, Worker f42aaf4a), ~$0.35 RunPod in all: `vf stage check` j_574c90a8b4014010
+($0.008, tools present); born-in-lore sample (copy of born-in-lore-work/s1 as podtest/) with every stage on pods, run
+in parallel: voice + demucs j_173d3cd0ed82468c (6 min, $0.075), keying j_4b5e149ac11242ba (79/79 sprites
+bit-identical to the Mac), Kie j_eb719195c44c48b3 and Suno j_73bc46d1927b4744 (existing outputs skipped, no credits),
+stills j_dbd2fdc8b6384843, sound j_673b25bce5994360 (mix nulls against the Mac mix at -91 dB), full render
+j_609137c68dd845b4 (3.8 min, $0.056, Drive). Whisper on the pod vs the Mac on the same voice.wav: 514/515 words,
+mean 0.04 s; demucs on pod CPU vs Mac MPS separates slightly differently (timings drift up to ~2 s on a music bed).
+gta part render on a pod (j_2b9aace097b84333, 2.2 min, $0.04): 2604 = 2604 frames, mean SSIM 0.959, footage shots a
+few frames apart (Linux vs Mac ffmpeg frame extraction). At test time RunPod had no CPU pods anywhere for a while, so
+the selector fell back to RTX 4090 secure pods (EU-RO-1, $0.89/h, 7-14 vCPU quota) and later got US CPU pods.
