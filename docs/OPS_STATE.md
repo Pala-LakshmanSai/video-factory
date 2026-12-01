@@ -200,3 +200,14 @@ stages (demucs x3, Kie x2) j_8a345807c6a54e06, j_380a349cfda24910, j_8fb263fbdfc
 j_742f2b33ea3844e3 ≈ $0.34. Kie 236 credits. Log: style-kits/_refine/meidastouch/2026-12-01/. Found and fixed in
 meidastouch + fathom `engine/lib/media.js`: `-t` after `-i` cut slowed clips (`speed < 1`) short so they froze; the
 other canvas skills' media.js copies still have it (only matters when a shot uses `speed < 1`).
+
+critical-latitude (faceless clone of Critical Latitude, prefs #44-#46; skill `~/.claude/skills/critical-latitude`,
+synced) built 2026-12-01 over the first 3:15 of the reference's most-viewed video (their voice, internal test only):
+renders j_be915b942e39494b $0.036, j_0e61fb48ff41499d $0.098, j_7d7f2560394340fd $0.033; stages (demucs, Kie x3,
+sound x3) ≈ $0.30; Kie ≈ 370 credits. Log: style-kits/_refine/critical-latitude/2026-12-01/. Worker redeployed at
+4ca7ee5 (version 99cabd27, only the footage style summary changed). **Blocker 2026-12-01 ~14:30 IST: Google Drive
+storage quota exceeded** — `/upload-session` returns 500 (Worker log: "drive session 403: The user's Drive storage
+quota has been exceeded"), so every final render fails at upload after 3 tries (round 3 j_c640c1512d5742dc and
+j_3e9aa94fadfa41cc, another session's j_6fb46c840ff64a3a). Free space in the factory's Drive, then re-run round 3
+from bundle 6bda42b0a3ccd20c3dc3f49c8812ad91cd06bd3c23f555c6ed9b8e435b44dd0d. The skill's media.js now has the
+slowed-clip `-t` fix (copied from fathom).
