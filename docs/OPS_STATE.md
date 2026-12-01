@@ -237,6 +237,7 @@ Drive switched 2026-12-01 ~15:40 IST (owner pref #51): Worker secrets GOOGLE_CLI
 DRIVE_FOLDER_ID now belong to demo9gss@gmail.com (Cloud project video-factory-drive-516410, OAuth app "Video Factory"
 in Testing with demo9gss as test user, Desktop client; folder "Video Factory" 1rEfm09ieavdlDGCxED8PZm9LqNMleLjz;
 5.5 TB quota). Smoketest passed (resumable upload, md5 verify, share). critical-latitude round 3 delivered through it
-(j_074c923f87ac4da2). The old lahari4gss Drive is full and no longer used. Testing-mode refresh tokens of an External
-app can expire after 7 days: publish the app (Audience > Publish app) or re-run `scripts/google_oauth.py auth` if
-uploads start failing with drive_auth.
+(j_074c923f87ac4da2). The old lahari4gss Drive is full and no longer used. The OAuth app is published (In production,
+unverified, drive.file only; branding links = Worker /about, /privacy, /terms on lakshmansai121.workers.dev), so the
+refresh token does not expire after 7 days. If uploads ever fail with drive_auth, re-run `scripts/google_oauth.py auth`
+(client file scripts/client_secret.json, git-ignored) and put GOOGLE_REFRESH_TOKEN again.
