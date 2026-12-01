@@ -231,3 +231,10 @@ style-kits/_refine/consumer-exposed/2026-12-01/. Worker redeployed at 6f5a532 (v
 summary changed). Workaround while Drive is full: `vf stage --job <job>-cloud --skill <id> --no-skill --cmd
 '["bash","run.sh"]' --get final.mp4` renders a canvas skill's bundle on a pod without the Drive upload. The sound stage
 now ships edit.js too (cues read cut marks from it). This skill's media.js has the slowed-clip `-t` fix.
+Drive switched 2026-12-01 ~15:40 IST (owner pref #51): Worker secrets GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN and
+DRIVE_FOLDER_ID now belong to demo9gss@gmail.com (Cloud project video-factory-drive-516410, OAuth app "Video Factory"
+in Testing with demo9gss as test user, Desktop client; folder "Video Factory" 1rEfm09ieavdlDGCxED8PZm9LqNMleLjz;
+5.5 TB quota). Smoketest passed (resumable upload, md5 verify, share). critical-latitude round 3 delivered through it
+(j_074c923f87ac4da2). The old lahari4gss Drive is full and no longer used. Testing-mode refresh tokens of an External
+app can expire after 7 days: publish the app (Audience > Publish app) or re-run `scripts/google_oauth.py auth` if
+uploads start failing with drive_auth.
