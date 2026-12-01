@@ -1222,12 +1222,13 @@ async function setup(state, release = () => {}) {
 	say("\ninstalling dependencies...");
 	for (const d of ["renderer", "control-plane"]) if (!depsCurrent(join(REPO, d))) await step(`npm ci ${d}`, () => npmCi(join(REPO, d)));
 	// Playwright's unzip can stall (seen on a fresh Windows PC: forever at "100%"). Run its CLI with node itself (through
-	// npx/cmd.exe a timeout kills only the shell and setup hangs), kill the whole process tree after 5 min, retry once.
+	// npx/cmd.exe a timeout kills only the shell and setup hangs), kill the whole process tree after 3 min (a normal unzip
+	// takes under one), retry once.
 	// It is optional: renders run on RunPod, and a local fallback render uses the installed Google Chrome without it.
 	await step("render browser (playwright)", async () => {
 		for (let i = 1; i <= 2; i++)
 			try {
-				return await runKillable(process.execPath, [join(REPO, "renderer", "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], join(REPO, "renderer"), 300_000);
+				return await runKillable(process.execPath, [join(REPO, "renderer", "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], join(REPO, "renderer"), 180_000);
 			} catch (e) {
 				warn(`  render browser try ${i}: ${e.message}`);
 			}
