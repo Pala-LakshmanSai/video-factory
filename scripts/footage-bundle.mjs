@@ -102,7 +102,7 @@ export const footagePlan = (bundleSha, skill, seconds) => ({
 
 // ---------------------------------------------------------------- pod stages (`vf stage`, style "stage")
 const SKIP = ["node_modules", ".git", "__pycache__", ".venv", "venv", ".DS_Store"];
-const walkSkip = (base) => (statSync(base).isFile() ? [base] : walk(base).filter((p) => !relative(base, p).split(sep).some((s) => SKIP.includes(s))));
+const walkSkip = (base, skip = SKIP) => (statSync(base).isFile() ? [base] : walk(base).filter((p) => !relative(base, p).split(sep).some((s) => skip.includes(s))));
 
 /**
  * A stage bundle: job/ (the job folder, only the --only paths in it, or nothing when only is null), skill/ (the skill folder without node_modules,
@@ -111,15 +111,18 @@ const walkSkip = (base) => (statSync(base).isFile() ? [base] : walk(base).filter
  * `returns` (job-relative files or folders) come back into the job folder. `npm`: install skill/engine's packages
  * first (@napi-rs/canvas for key.mjs, sound.js, render.js) and link skill/scripts/node_modules to them.
  */
-export function stageBundle({ job, only = [], skillDir = null, withs = [], cmd, returns, npm = false, skill }) {
+export function stageBundle({ job, only = [], exclude = [], skillDir = null, withs = [], cmd, returns, npm = false, skill }) {
 	const base = resolve(job), files = new Map();
 	if (!Array.isArray(cmd) || !cmd.length || !cmd.every((a) => typeof a === "string")) throw new Error("--cmd must be a JSON argv array, e.g. '[\"node\",\"../skill/scripts/kie.mjs\",\"batch\",\"img.json\"]'");
 	if (!returns?.length) throw new Error("--get: the job-relative files or folders to bring back (comma separated)");
 	for (const r of returns) if (isAbsolute(r) || r.split(/[\\/]/).includes("..")) throw new Error(`--get paths are relative to the job folder: ${r}`);
 	for (const p of only === null ? [] : only.length ? only.map((o) => resolve(base, o)) : [base]) { // null: no job files
 		if (!inside(base, p) && p !== base) throw new Error(`--only paths must be inside the job folder: ${p}`);
-		if (!existsSync(p)) throw new Error(`--only path missing: ${p}`);
-		for (const f of walkSkip(p)) files.set(`job/${inside(base, f)}`, f);
+		if (!existsSync(p)) {
+			console.warn(`--only: ${p} does not exist yet, skipped`); // e.g. audio/music before the first Suno run
+			continue;
+		}
+		for (const f of walkSkip(p, [...SKIP, ...exclude])) files.set(`job/${inside(base, f)}`, f); // --exclude: names skipped at any depth
 	}
 	if (skillDir) for (const f of walkSkip(resolve(skillDir))) files.set(`skill/${inside(resolve(skillDir), f)}`, f);
 	for (const w of withs) {
@@ -148,7 +151,8 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 	const mjs = existsSync(join(skillDir, "scripts/prepare_voice.mjs"));
 	if (!mjs && !existsSync(join(skillDir, "scripts/prepare_voice.py"))) throw new Error(`${skillDir}/scripts has no prepare_voice.mjs or .py`);
 	const model = WHISPER();
-	const withs = [`${model}=models/${basename(model)}`, `${resolve(audio)}=in/${basename(audio)}`];
+	const withs = [`${resolve(audio)}=in/${basename(audio)}`];
+	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
 	const extra = args.map((a) => {
 		if (!a.startsWith("-") && existsSync(resolve(a)) && statSync(resolve(a)).isFile()) {
 			withs.push(`${resolve(a)}=in/${basename(a)}`);
@@ -163,11 +167,16 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 	const returns = mjs
 		? ["voice.wav", "v16.wav", "w.json", "words.json", "lines.txt", "pauses.txt", "mixed.wav", "sep"]
 		: ["voiceover.wav", "analysis", "parts", "parts.json"];
-	return stageBundle({
+	const b = stageBundle({
 		job, only: null, skillDir, withs, skill, returns,
 		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; ${run}`],
 	});
+	// No local model (a fresh machine needs none): the factory's stored copy, by its published sha256.
+	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
+	return b;
 }
+/** ggml-large-v3-turbo.bin (huggingface ggerganov/whisper.cpp), stored in R2 footage/ by the first voice stage. */
+const TURBO = { sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", size: 1624555275 };
 
 /**
  * `vf stage sound --job <dir> --skill <id>`: the skill's engine/sound.js over <job>/cues.js and voice.wav on a pod ->

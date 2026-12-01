@@ -63,3 +63,39 @@ test("a failing command reports its exit code and output tail; what it wrote is 
 	assert.match(r.tail, /kie: 402/);
 	assert.deepEqual([...(await collectReturns(join(dir, "job"), ["out"])).keys()], ["out/1.png"]);
 });
+
+test("vf stage bundles: --only/--exclude/--with layout, missing --only skipped, npm wrap, voice preset without a local model", async () => {
+	// @ts-expect-error plain .mjs helper shared with scripts/vf.mjs
+	const { stageBundle, voiceStage } = await import("../../scripts/footage-bundle.mjs");
+	const job = mkdtempSync(join(tmpdir(), "vf-job-"));
+	mkdirSync(join(job, "assets/cast"), { recursive: true });
+	mkdirSync(join(job, "assets/cast/node_modules"), { recursive: true });
+	writeFileSync(join(job, "assets/cast/a.png"), "a");
+	writeFileSync(join(job, "assets/cast/node_modules/x.js"), "x");
+	writeFileSync(join(job, "assets/cast/build"), "generated");
+	const extra = join(job, "..", `lib-${Date.now()}`);
+	mkdirSync(join(extra, "sfx"), { recursive: true });
+	writeFileSync(join(extra, "sfx/boom.wav"), "b");
+	const b = stageBundle({ job, skill: "demo", only: ["assets/cast", "audio/music"], exclude: ["build"], withs: [`${extra}=home/lib`], cmd: ["node", "x.mjs"], returns: ["assets/cut"], npm: true });
+	assert.deepEqual([...b.files.keys()].sort(), ["job/assets/cast/a.png", "with/home/lib/sfx/boom.wav"]);
+	assert.equal(b.manifest.cwd, "job");
+	assert.deepEqual(b.manifest.cmd.slice(0, 2), ["bash", "-c"]);
+	assert.deepEqual(b.manifest.cmd.slice(-2), ["node", "x.mjs"]);
+	assert.throws(() => stageBundle({ job, skill: "demo", cmd: ["true"], returns: ["../up"] }), /relative to the job folder/);
+	const audio = join(job, "vo.mp3");
+	writeFileSync(audio, "v");
+	const old = process.env.WHISPER_MODEL;
+	process.env.WHISPER_MODEL = "/nonexistent/ggml-large-v3-turbo.bin";
+	try {
+		const skills = mkdtempSync(join(tmpdir(), "vf-skills-"));
+		mkdirSync(join(skills, "gta/scripts"), { recursive: true });
+		writeFileSync(join(skills, "gta/scripts/prepare_voice.py"), "");
+		const v = voiceStage({ audio, job, skill: "doomsday", skillsRoot: skills, args: ["--script", audio] });
+		assert.deepEqual(v.files.get("with/models/ggml-large-v3-turbo.bin"), { sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", size: 1624555275 });
+		assert.ok(v.files.has("skill/scripts/prepare_voice.py")); // doomsday uses gta's script
+		assert.match(v.manifest.cmd[2], /prepare_voice\.py "\$VF_BUNDLE\/with\/in\/vo\.mp3" --job \. '--script' "\$VF_BUNDLE\/with\/in\/vo\.mp3"/);
+		assert.deepEqual(v.manifest.returns, ["voiceover.wav", "analysis", "parts", "parts.json"]);
+	} finally {
+		process.env.WHISPER_MODEL = old;
+	}
+});

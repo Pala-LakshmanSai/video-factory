@@ -111,6 +111,11 @@ async function uploadBundle(entries, base) {
 	const files = {};
 	let total = 0, sent = 0, sentB = 0, done = 0;
 	for (const [rel, abs] of entries) {
+		if (typeof abs === "object") { // already in storage, no local copy (e.g. the whisper model on a fresh machine)
+			files[rel] = abs;
+			total += abs.size;
+			continue;
+		}
 		const size = statSync(abs).size;
 		const sha256 = await shaOf(abs);
 		if (!sha256) throw new Error(`cannot read ${abs} (changed or removed while packing?); run the command again`);
@@ -121,7 +126,10 @@ async function uploadBundle(entries, base) {
 	say(`footage bundle: ${entries.length} files, ${fmtB(total)}; uploading what the factory does not have yet`);
 	const bySha = new Map(entries.map(([rel, abs]) => [files[rel].sha256, [abs, files[rel].size]]));
 	const errs = await pool([...bySha], PAR, async ([sha, [abs, size]]) => {
-		if (await uploadFootage(abs, sha)) (sent++, (sentB += size));
+		if (typeof abs === "object") {
+			const r = await api("POST", `/sync/footage/${sha}/upload`);
+			if (!r.json.exists) throw new Error(`stored file ${sha} is missing from the factory: run \`vf setup\` on a machine that has it`);
+		} else if (await uploadFootage(abs, sha)) (sent++, (sentB += size));
 		if (++done % 20 === 0 || done === bySha.size) say(`  ${done}/${bySha.size} checked, ${sent} uploaded (${fmtB(sentB)})`);
 	});
 	if (errs.length) throw new Error(`${errs.length} uploads failed (run the same command again to resume): ${errs[0][1].message}`);
@@ -134,34 +142,38 @@ async function uploadBundle(entries, base) {
 }
 
 // ---------------------------------------------------------------- pod stages (style "stage", docs/KIT_WORKFLOW.md "Pod stages")
-// vf stage --job <dir> --skill <id> --cmd '<argv json>' --get a,b [--only a,b] [--with path[=name]]... [--npm]
+// vf stage --job <dir> --skill <id> --cmd '<argv json>' --get a,b [--only a,b] [--exclude name,name] [--with path[=name]]... [--npm]
 //          [--compute gpu] [--minutes 30] [--title t] [--no-wait]
 // vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
 // vf stage sound --job <dir> --skill <id> [--env NAME=value]...
+// vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
 async function stageCmd() {
 	const need = (msg) => {
 		throw new Error(msg);
 	};
-	const job = resolve(opt("--job") ?? need("--job <folder> is required (the returned files land there)"));
+	const check = argv[1] === "check"; // vf stage check: a ~1 cent pod round trip that proves this machine's RunPod path
+	const job = resolve(opt("--job") ?? (check ? join(LOCAL, "podcheck") : need("--job <folder> is required (the returned files land there)")));
 	mkdirSync(job, { recursive: true });
 	let id = opt("--resume");
 	if (!id) {
-		const skill = opt("--skill") ?? need("--skill <id> is required (e.g. fathom, gta)");
+		const skill = opt("--skill") ?? (check ? "check" : need("--skill <id> is required (e.g. fathom, gta)"));
 		const skillDir = opt("--skill-dir", join(homedir(), ".claude/skills", skill === "doomsday" ? "gta" : skill));
 		const dash = argv.indexOf("--");
 		const b = argv[1] === "voice"
 			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
+			: check
+			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile; print(\"python ok\")"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({
 				job, skill, skillDir: flag("--no-skill") ? null : skillDir, cmd: JSON.parse(opt("--cmd", "null")), returns: (opt("--get") ?? "").split(",").filter(Boolean),
-				only: opt("--only") ? opt("--only").split(",") : [], npm: flag("--npm"), withs: argv.flatMap((a, i) => (a === "--with" ? [argv[i + 1]] : [])),
+				only: opt("--only") ? opt("--only").split(",") : [], exclude: opt("--exclude") ? opt("--exclude").split(",") : [], npm: flag("--npm"), withs: argv.flatMap((a, i) => (a === "--with" ? [argv[i + 1]] : [])),
 			});
-		const entries = [...b.files].map(([rel, abs]) => [rel, realpathSync(abs)]);
+		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
 		const { msha } = await uploadBundle(entries, b.manifest);
-		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
+		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
@@ -186,6 +198,7 @@ async function stageCmd() {
 			const got = await fetchStageFiles(job, s.result?.files ?? {});
 			console.log(`${id} ${s.state}: ${got} file(s) in ${job}; pod time ${s.result?.seconds ?? "?"} s, cost $${s.cost_usd ?? "?"}`);
 			if (s.error) console.error(s.error);
+			if (check && s.state === "done") console.log(readFileSync(join(job, "check.txt"), "utf8") + "RunPod path OK from this machine.");
 			if (s.state !== "done") process.exitCode = 1;
 			return;
 		}
