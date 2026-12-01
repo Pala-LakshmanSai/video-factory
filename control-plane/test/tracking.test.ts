@@ -52,6 +52,7 @@ describe("create claim is taken before any POST", () => {
 
 	it("a claim left by a crashed run (no pod row) -> held, lookup only, no POST", async () => {
 		await job("j1", "provisioning", `create_claim='c_dead'`);
+		await env.DB.prepare("UPDATE jobs SET create_posting = 1 WHERE id = 'j1'").run(); // crashed during a POST
 		const calls = mockFetch((u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([])) : undefined));
 		expect(await selectAndCreate(env, env.DB, "j1")).toBe("held");
 		expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
@@ -61,6 +62,7 @@ describe("create claim is taken before any POST", () => {
 describe("watchdog", () => {
 	it("scans a held job every minute even though updated_at is fresh", async () => {
 		await job("j1", "provisioning", `create_claim='c_dead'`);
+		await env.DB.prepare("UPDATE jobs SET create_posting = 1 WHERE id = 'j1'").run(); // crashed during a POST
 		const calls = mockFetch((u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([v2pod({ id: "late", name: "vf-j1", gpu: { id: RTX4090 } })])) : undefined));
 		await watchdog(env, env.DB);
 		expect(calls.some((c) => c.url.startsWith("https://api.runpod.io/v2/pods?"))).toBe(true);

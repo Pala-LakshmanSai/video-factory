@@ -105,17 +105,45 @@ describe("selectAndCreate against a fake RunPod", () => {
 		expect((await getJob(env.DB, "j1"))!.gpu_label).toBe("RTX 4090 · AP-IN-1");
 	});
 
-	it("429 retried with backoff (never processed), then no capacity anywhere -> failed_no_capacity", async () => {
+	it("429 after the retries = rate limited, not 'no capacity': claim released, job waits for the watchdog", async () => {
 		let posts = 0;
 		mockFetch(
 			(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "EU-RO-1": { [RTX4090]: "HIGH" } })) : undefined),
 			(u, i) => (i.method === "POST" && u.includes("runpod") ? (posts++, json({ error: "busy" }, 429)) : undefined),
 		);
-		expect(await selectAndCreate(env, env.DB, "j1")).toBe("no_capacity");
-		expect(posts).toBe(3 * 4); // 3 attempts (SECURE, COMMUNITY, CPU) x (1 + 3 retries)
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("skipped");
+		expect(posts).toBe(4); // one attempt (1 + 3 retries), then it steps back instead of hammering the next tiers
 		const job = (await getJob(env.DB, "j1"))!;
-		expect(job.state).toBe("failed");
-		expect(JSON.parse(job.error_json!).code).toBe("failed_no_capacity");
+		expect(job).toMatchObject({ state: "provisioning", create_claim: null, create_posting: 0 });
+		expect(await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'rate_limited'").first()).toEqual({ n: 1 });
+	});
+
+	it("no capacity for a NEW job -> retried by the watchdog (skipped), not failed; an old one fails", async () => {
+		mockFetch(
+			(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "EU-RO-1": { [RTX4090]: "HIGH" } })) : undefined),
+			(u, i) => (i.method === "POST" && u.includes("runpod") ? json({ error: "There are no longer any instances available" }, 400) : undefined),
+		);
+		await env.DB.prepare("UPDATE jobs SET created_at = ? WHERE id = 'j1'").bind(Date.now() - 60_000).run();
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("skipped");
+		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "provisioning", create_claim: null });
+		await env.DB.prepare("UPDATE jobs SET created_at = ? WHERE id = 'j1'").bind(Date.now() - 11 * 60_000).run();
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("no_capacity");
+		expect((await getJob(env.DB, "j1"))!.state).toBe("failed");
+	});
+
+	it("a claim left with no POST in flight (run cut off between POSTs): held while fresh, released after 90 s idle", async () => {
+		await env.DB.prepare("UPDATE jobs SET create_claim = 'c_cut', create_posting = 0, create_uncertain_at = ? WHERE id = 'j1'").bind(Date.now() - 30_000).run();
+		let posts = 0;
+		mockFetch(
+			(u) => (u.includes("/v2/catalog/datacenters") ? json(cat) : undefined),
+			(u, i) => (u === "https://rest.runpod.io/v1/pods" && i.method === "POST" ? (posts++, json({ id: "fresh", costPerHr: 0.6, machine: { gpuTypeId: RTX4090, dataCenterId: "AP-IN-1" } }, 201)) : undefined),
+		);
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("held"); // maybe a live run between two POSTs
+		expect(posts).toBe(0);
+		await env.DB.prepare("UPDATE jobs SET create_uncertain_at = ? WHERE id = 'j1'").bind(Date.now() - 120_000).run();
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("created");
+		expect(posts).toBe(1);
+		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "booting", create_claim: null, create_posting: 0 });
 	});
 
 	it("create 5xx is never replayed blindly: the pod RunPod made anyway is found by name and adopted", async () => {
@@ -181,7 +209,8 @@ describe("selectAndCreate against a fake RunPod", () => {
 	});
 
 	describe("held job, re-checked by the watchdog", () => {
-		const hold = (msAgo: number) => env.DB.prepare("UPDATE jobs SET create_claim = 'c_crashed', create_uncertain_at = ? WHERE id = 'j1'").bind(Date.now() - msAgo).run();
+		// crashed DURING a POST (create_posting = 1): the outcome is unknown, so the job is held
+		const hold = (msAgo: number) => env.DB.prepare("UPDATE jobs SET create_claim = 'c_crashed', create_posting = 1, create_uncertain_at = ? WHERE id = 'j1'").bind(Date.now() - msAgo).run();
 
 		it("pod shows up in the list -> adopted with the token already stored, no new POST", async () => {
 			await hold(60_000);

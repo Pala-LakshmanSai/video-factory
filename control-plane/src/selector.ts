@@ -114,6 +114,10 @@ const shortGpu = (id: string | null) => (id ?? "CPU").replace(/^NVIDIA (GeForce 
 
 /** A held (ambiguous) create unresolved for this long fails the job. It is never replayed automatically. */
 export const UNCERTAIN_GIVE_UP_MS = 15 * 60_000;
+/** A claim with no POST in flight, idle this long, belongs to a run that stopped between POSTs: released. */
+export const IDLE_CLAIM_MS = 90_000;
+/** No capacity anywhere: a job this young is retried by the watchdog (every 90 s) instead of failing. */
+export const NO_CAPACITY_GRACE_MS = 10 * 60_000;
 
 /**
  * `jobs.create_claim` is a unique token: only the selector run holding it may POST a create for the job.
@@ -128,17 +132,21 @@ async function takeClaim(db: D1Database, jobId: string): Promise<string | null> 
 	const c = randomId("c_");
 	const r = await db
 		.prepare(
-			`UPDATE jobs SET create_claim = ?, create_uncertain_at = ? WHERE id = ? AND state IN ('provisioning','retrying') AND create_claim IS NULL
+			`UPDATE jobs SET create_claim = ?, create_uncertain_at = ?, create_posting = 0 WHERE id = ? AND state IN ('provisioning','retrying') AND create_claim IS NULL
 			 AND NOT EXISTS (SELECT 1 FROM pods WHERE job_id = ? AND deleted_at IS NULL)`,
 		)
 		.bind(c, now(), jobId, jobId)
 		.run();
 	return r.meta.changes === 1 ? c : null;
 }
-const holdsClaim = async (db: D1Database, jobId: string, c: string) =>
-	(await db.prepare("SELECT create_claim FROM jobs WHERE id = ?").bind(jobId).first<{ create_claim: string | null }>())?.create_claim === c;
+/** The fence before every create POST: still our claim? Then mark a POST in flight (one statement, so atomic). */
+const startPost = async (db: D1Database, jobId: string, c: string) =>
+	(await db.prepare("UPDATE jobs SET create_posting = 1, create_uncertain_at = ? WHERE id = ? AND create_claim = ?").bind(now(), jobId, c).run()).meta.changes === 1;
+/** A definite answer came back (nothing was made): no POST in flight any more, the claim is idle from now. */
+const endPost = (db: D1Database, jobId: string, c: string) =>
+	db.prepare("UPDATE jobs SET create_posting = 0, create_uncertain_at = ? WHERE id = ? AND create_claim = ?").bind(now(), jobId, c).run();
 const releaseClaimStmt = (db: D1Database, jobId: string, c: string) =>
-	db.prepare("UPDATE jobs SET create_claim = NULL, create_uncertain_at = NULL WHERE id = ? AND create_claim = ?").bind(jobId, c);
+	db.prepare("UPDATE jobs SET create_claim = NULL, create_uncertain_at = NULL, create_posting = 0 WHERE id = ? AND create_claim = ?").bind(jobId, c);
 export const releaseClaim = (db: D1Database, jobId: string, c: string) => releaseClaimStmt(db, jobId, c).run();
 
 /**
@@ -169,6 +177,18 @@ export async function selectAndCreate(
 	const known = pods.map((r) => r.id);
 	const undeleted = pods.filter((r) => r.deleted_at === null).length; // delete-pending pods of this job
 
+	if (job.create_claim && !job.create_posting) {
+		// No POST was in flight under this claim, so nothing can have been created: its run stopped between POSTs (the
+		// Worker cuts long selections off, seen under RunPod rate limits with 16 jobs at once) or is still choosing.
+		// Idle long enough -> released (fenced on the same claim, still idle), and this run selects afresh.
+		const idle = now() - (job.create_uncertain_at ?? 0);
+		if (idle < IDLE_CLAIM_MS) return "held";
+		const r = await db.prepare("UPDATE jobs SET create_claim = NULL, create_uncertain_at = NULL WHERE id = ? AND create_claim = ? AND create_posting = 0").bind(job.id, job.create_claim).run();
+		if (r.meta.changes !== 1) return "held";
+		await logEvent(db, job.id, "idle_claim_released", { idle_s: Math.round(idle / 1000) });
+		job.create_claim = null;
+		job.create_uncertain_at = null;
+	}
 	if (job.create_claim) {
 		if (!job.create_uncertain_at) {
 			// Claim without a clock (should not happen): start it now rather than give up immediately.
@@ -243,7 +263,7 @@ export async function selectAndCreate(
 
 	for (const a of attempts) {
 		// Fence: re-checked immediately before EVERY provider POST (v2 makes one POST per GPU type).
-		const res = await createPod(env, podBody(env, job, a, token), known, () => holdsClaim(db, job.id, c));
+		const res = await createPod(env, podBody(env, job, a, token), known, () => startPost(db, job.id, c));
 		if (!res.ok && res.fenced) {
 			await logEvent(db, job.id, "claim_lost", { tier: a.computeTier });
 			return "held"; // someone else owns admission now; no more POSTs from this run
@@ -254,6 +274,14 @@ export async function selectAndCreate(
 			await logEvent(db, job.id, "create_uncertain", { tier: a.computeTier, dcs: a.dataCenterIds, status: res.status, detail: res.body });
 			await alert(env, db, "pod create outcome unknown: job held, no replacement until resolved", job.id);
 			return "held";
+		}
+		if (!res.ok) await endPost(db, job.id, c);
+		if (!res.ok && res.status === 429) {
+			// RunPod's per-minute create limit (dozens of videos starting at once): nothing was made. Step back and let
+			// the watchdog retry in 90 s; never call it "no capacity".
+			await releaseClaim(db, job.id, c);
+			await logEvent(db, job.id, "rate_limited", { tier: a.computeTier });
+			return "skipped";
 		}
 		if (!res.ok) {
 			await logEvent(db, job.id, "create_failed", { tier: a.computeTier, dcs: a.dataCenterIds, ...(a.vcpuCount ? { cpu: a.cpuFlavorIds, vcpu: a.vcpuCount } : {}), status: res.status, detail: res.body });
@@ -274,6 +302,11 @@ export async function selectAndCreate(
 	}
 
 	await releaseClaim(db, job.id, c);
+	if (job.dev_mode !== "bench" && job.state === "provisioning" && now() - job.created_at < NO_CAPACITY_GRACE_MS) {
+		// Short capacity gaps happen (many jobs at once, a busy region): a new job waits a few rounds before failing.
+		await logEvent(db, job.id, "no_capacity_retry", { attempts: attempts.length });
+		return "skipped";
+	}
 	if (job.dev_mode === "bench") {
 		await transition(db, job, "cancelled", { reason: "bench_no_capacity" });
 		return "no_capacity";
@@ -312,7 +345,7 @@ async function accept(env: Env, db: D1Database, job: JobRow, pod: CreatedPod, a:
 	// free but the job still looks admissible. The pod INSERT above is separate; selectAndCreate repairs that gap.
 	const from = job.state;
 	const done = await db
-		.prepare("UPDATE jobs SET state = 'booting', gpu_label = ?, create_claim = NULL, create_uncertain_at = NULL, updated_at = ? WHERE id = ? AND state = ? AND state IN ('provisioning','retrying') AND create_claim IS ?")
+		.prepare("UPDATE jobs SET state = 'booting', gpu_label = ?, create_claim = NULL, create_uncertain_at = NULL, create_posting = 0, updated_at = ? WHERE id = ? AND state = ? AND state IN ('provisioning','retrying') AND create_claim IS ?")
 		.bind(`${shortGpu(pod.gpuTypeId)} · ${pod.dataCenterId ?? a?.dataCenterIds[0] ?? "?"}`, now(), job.id, from, c)
 		.run();
 	if (done.meta.changes) {

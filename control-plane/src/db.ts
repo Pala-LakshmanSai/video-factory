@@ -17,6 +17,7 @@ export interface JobRow {
 	rerender_scene: number | null;
 	approved: number;
 	create_claim: string | null;
+	create_posting: number; // 1 while a create POST is in flight under create_claim (migration 0009)
 	create_uncertain_at: number | null;
 	admission_at: number | null;
 	pending_cmd: string | null;
