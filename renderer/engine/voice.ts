@@ -68,9 +68,10 @@ export async function tts(text: string, out: string) {
 	await must("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-ac", "1", "-ar", "48000", out]);
 }
 
-/** Windows: a just-downloaded model can be locked for a moment (antivirus scan), and onnxruntime then fails with
- * "system error number 13" (access denied). Retry those, 1+2+4+8 s; anything else throws at once. */
-export async function retryLocked<T>(fn: () => Promise<T>, waits = [1000, 2000, 4000, 8000]): Promise<T> {
+/** Windows: a just-downloaded model can be locked while antivirus scans it, and onnxruntime then fails with
+ * "system error number 13" (access denied). A fresh Windows machine's first scan outlasted 15 s (CI 2026-12-01), so
+ * retry for up to ~2 min; anything else throws at once. */
+export async function retryLocked<T>(fn: () => Promise<T>, waits = [1000, 2000, 4000, 8000, 15_000, 30_000, 60_000]): Promise<T> {
 	for (let i = 0; ; i++)
 		try {
 			return await fn();
