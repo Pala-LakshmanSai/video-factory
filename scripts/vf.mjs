@@ -956,6 +956,42 @@ function fetchTo(url, dest, minBytes) {
 	renameSync(`${dest}.part`, dest);
 }
 // Registers the factory's MCP connector for every Claude Code session of this user (sign-in happens on first use).
+// Claude Code sessions outside this folder (video job folders) get no project hooks, so setup adds two user-level ones
+// that call a small shim in ~/.video-factory: download skill updates when a session starts, upload skill edits after
+// each turn. The shim does nothing inside this project (its own hooks run there) or when the project is not reachable
+// (drive unplugged), so other projects see no output and no delay.
+const USER_HOOK = `// Video Factory: sync for Claude Code sessions outside the project folder. Written by \`vf setup\` (scripts/vf.mjs).
+import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
+let repo = "";
+try { repo = readFileSync(join(homedir(), ".video-factory", "repo"), "utf8").trim(); } catch {}
+const vf = join(repo, "scripts", "vf.mjs");
+const norm = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+const here = norm(resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
+if (repo && existsSync(vf) && here !== norm(repo) && !here.startsWith(norm(repo) + sep))
+	spawn(process.execPath, [vf, "hook", process.argv[2] === "stop" ? "stop" : "bg-pull"], { detached: true, stdio: "ignore", cwd: repo, windowsHide: true }).unref();
+`;
+function userHooks() {
+	const dir = join(homedir(), ".video-factory");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "repo"), MAIN);
+	const shim = join(dir, "hook.mjs");
+	writeFileSync(shim, USER_HOOK);
+	const f = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json");
+	let s = {};
+	if (existsSync(f)) s = JSON.parse(readFileSync(f, "utf8")); // unreadable settings: fail this step, never overwrite them
+	s.hooks ??= {};
+	for (const [event, arg] of [["SessionStart", "session-start"], ["Stop", "stop"]]) {
+		const keep = (s.hooks[event] ?? []).filter((g) => !JSON.stringify(g).includes(".video-factory/hook.mjs") && !JSON.stringify(g).includes(".video-factory\\\\hook.mjs"));
+		s.hooks[event] = [...keep, { hooks: [{ type: "command", command: `node "${shim.split(sep).join("/")}" ${arg}`, timeout: 10 }] }];
+	}
+	mkdirSync(dirname(f), { recursive: true });
+	writeFileSync(`${f}.tmp-${process.pid}`, JSON.stringify(s, null, 2) + "\n");
+	renameSync(`${f}.tmp-${process.pid}`, f);
+	return "added (skills stay in sync in video job folders too)";
+}
 function connectMcp() {
 	const claude = [join(homedir(), ".local", "bin", WIN ? "claude.exe" : "claude"), "claude"].find((c) => have(c));
 	if (!claude) throw new Error(`claude command not found (install: ${WIN ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash"})`);
@@ -1085,6 +1121,8 @@ async function setup(state) {
 		}
 	}
 
+	const uh = await step("Claude Code hooks for job folders", userHooks);
+	if (uh) say(`\njob-folder sync: ${uh}`);
 	const mcp = await step("Claude Code connector", connectMcp);
 	if (mcp) say(`\nconnector for Claude Code: ${mcp}`);
 	say(`\nlive owner preferences:\n${await prefsText().catch((e) => `(could not load: ${e.message})`)}`);
@@ -1203,6 +1241,8 @@ async function main() {
 	if (cmd === "hook" && sub === "session-start") return hookSessionStart();
 	if (cmd === "hook" && sub === "stop") return hookStop();
 	if (cmd === "hook" && sub === "prompt") return hookPrompt();
+	if (cmd === "hook" && sub === "bg-pull") return void spawnSelf(["pull", "--quiet", "--log"]);
+	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);
 	if (cmd === "prefs") return console.log(await prefsText());
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {

@@ -86,9 +86,12 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
 - Why not Backblaze: its free plan caps downloads at 1 GB/day (Caps & Alerts page, cap $0), and a fresh install
   pulls ~0.9 GB, so on 2026-11-25 downloads stopped with 403 `AccessDenied` "download bandwidth or transaction
   (Class B) cap exceeded". Moved to R2 the same day.
-- Skills edited from a Claude Code session started outside this repo (job folders) are pushed on the next `vf push` or
-  the next session in this repo. Such sessions get no hook output, so every style skill's SKILL.md starts with a
-  "Live owner preferences come first" step (the connector's `style_guide`, or `vf prefs`); new skills must keep it.
+- Sessions started outside this repo (video job folders): `vf setup` adds two user-level Claude Code hooks
+  (`~/.claude/settings.json` → `~/.video-factory/hook.mjs`) that pull skill updates at session start and push skill
+  edits after each turn, silently and in the background; they do nothing inside this repo or when it is unreachable.
+  Those sessions see no preference text, so every style skill's SKILL.md starts with a "Live owner preferences come
+  first" step (the connector's `style_guide`, or `vf prefs`); new skills must keep it. `vf hooks` re-installs them
+  (needed only if the repo folder moves).
 - An existing claude.ai Project created before 2026-11-18 should replace its instructions with the one-line bootstrap in
   `docs/prompts/NEW_ACCOUNT_SETUP.md` (part B) once. Even without it, the connector's server instructions tell
   Claude to call `project_brief` first, and `acquire_gpu` / `list_styles` point at the live `style_guide`.
