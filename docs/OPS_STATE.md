@@ -253,3 +253,7 @@ full screen or corner. `scripts/host.py` (check + compose; per-segment audio cro
 owner's Critical Latitude host-frequency file, CORNER.md = default until the owner gives corner rules). Pod test
 j_b1a1f7c88170460c ($0.13, 60 s sample, sync exact; first try j_91f1d94f8e334c05 failed on a Python 3.12-only
 f-string, fixed). Not yet run end to end with a real host video.
+Raw-take clean-up (2026-12-01, pref #54 replaces #52): `vf stage clean <raw> --job <dir> [--pacing tight|medium|loose]`
+-> host.mp4 + edl.json on a pod (pauses to 0.18/0.35/0.6 s, retakes cut keeping the last try; each speech chunk is
+whispered on its own because whole-take whisper writes a repeated line once). Pod test j_97a2d551f2ee444c ($0.015):
+25.9 s raw with 2 retakes -> 12.7 s clean, same as the Mac.

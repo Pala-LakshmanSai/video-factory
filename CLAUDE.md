@@ -30,7 +30,8 @@ plates automatically. Details: docs/ENGINE_FLAT2D.md "Layout and contrast".
 ## Starting a video (owner, 2026-12-01)
 When the owner says "start" or asks for a new video, ask in order (AskUserQuestion): 1) talking-head video or the
 usual voiceover/script, 2) which style (every ready registry style + every skill style, critical-latitude included),
-3) talking head only: full screen or corner. A talking-head video's own audio is the voiceover; the host goes over
+3) talking head only: full screen or corner, and pacing (tight/medium/loose, medium by default). The raw take is
+cleaned first (`vf stage clean`: pauses trimmed to the pacing, retakes cut keeping the last try); its audio is the voiceover; the host goes over
 the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, corner: docs/host/CORNER.md,
 `scripts/host.py check` before rendering, `vf footage --host`).
 

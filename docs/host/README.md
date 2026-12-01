@@ -8,10 +8,17 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
 1. Ask: talking-head video, or the usual (voiceover / script only)?
 2. Ask which style (every ready style: the registry list from `list_styles` plus the skill styles under
    `~/.claude/skills`, critical-latitude included).
-3. If talking head: ask full screen or corner. Then ask for the host video file if not uploaded yet.
+3. If talking head: ask full screen or corner, and the pacing (tight / medium / loose; medium when not given).
+   Then ask for the host video file if not uploaded yet.
 
 ## Pipeline (talking head)
-1. **Voice from the host video:** `vf stage voice <host.mp4> --job <job> --skill <id>` (ffmpeg takes the audio
+0. **Clean the raw take (pod):** `vf stage clean <raw video> --job <job>/host --pacing medium` -> `host.mp4` +
+   `edl.json`. Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
+   0.6 s); retakes are cut: when a line is said again after a pause, the first try goes and the last try stays (each
+   speech chunk is transcribed on its own, so both tries show). Read the printed retake list; if one is wrong, edit
+   `keep` in edl.json and run `python3 scripts/host.py cut <raw> edl.json host.mp4` on a pod. Limit: a stutter with
+   no pause ("the the") stays, whisper hides it. Everything below uses the clean `host.mp4`.
+1. **Voice from the host video:** `vf stage voice <job>/host/host.mp4 --job <job> --skill <id>` (ffmpeg takes the audio
    track; no `--separate` unless there is music under it). Never trim or retime the voice: the host picture must
    stay in sync (host.py also re-aligns each segment by audio, so a style that shifts the voice still syncs).
 2. **Host plan:** from `words.json` / `lines.txt` write `<job>/host/cuts.json` by the mode's rules; put the host

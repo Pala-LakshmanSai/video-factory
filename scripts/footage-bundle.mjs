@@ -175,6 +175,19 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;
 }
+/** Raw talking-head take -> clean host.mp4 (pauses to the pacing, retakes cut; repo scripts/host.py plan + cut). */
+export function cleanStage({ video, job, pacing = "medium", repo }) {
+	const model = WHISPER();
+	const withs = [`${resolve(video)}=in/${basename(video)}`, `${join(repo, "scripts", "host.py")}=host.py`];
+	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
+	const raw = `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	const b = stageBundle({
+		job, only: null, skillDir: null, withs, skill: "host", returns: ["host.mp4", "edl.json"],
+		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4`],
+	});
+	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
+	return b;
+}
 /** ggml-large-v3-turbo.bin (huggingface ggerganov/whisper.cpp), stored in R2 footage/ by the first voice stage. */
 const TURBO = { sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", size: 1624555275 };
 

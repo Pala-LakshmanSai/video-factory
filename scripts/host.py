@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Talking-head host over any style's video (docs/host/README.md).
 
+  python3 host.py plan <raw.mp4> <edl.json> [--pacing tight|medium|loose]   raw take -> what to cut (whisper)
+  python3 host.py cut <raw.mp4> <edl.json> <host.mp4>          render the cleaned host video (pod)
   python3 host.py check <cuts.json> [--length S]              cut sheet + pacing stats against the mode's rules
   python3 host.py compose <broll.mp4> <host.mp4> <cuts.json> <out.mp4>
 
@@ -9,6 +11,9 @@ cuts.json:
    "corner": {"pos": "br", "w": 0.30},                        # corner mode only (defaults shown)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to...",
                  "scales": [[12.3, 1.0], [15.6, 1.2]]}]}       # full mode: hard zoom cuts, [time, scale]
+Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
+retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
+and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
 Times are in the style video's timeline. The style video's own audio is kept; the host picture is lined up with it
 per segment by cross-correlating the host's audio against the style video's audio (numpy), so a style that shifts
 the voice (inserted pauses, a trimmed head) still lands lip-sync.
@@ -175,6 +180,129 @@ def compose(broll, host, cuts, out):
     subprocess.run(cmd, check=True)
     print(f"wrote {out}")
 
+# ---------------------------------------------------------------- raw take clean-up (pauses + retakes)
+PACING = {"tight": 0.18, "medium": 0.35, "loose": 0.6}  # longest pause kept, seconds
+
+
+def silences(path, d=0.12, noise=-38):
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-map", "0:a:0", "-af", f"silencedetect=n={noise}dB:d={d}",
+                          "-f", "null", "-"], capture_output=True, text=True).stderr
+    st = [float(x) for x in __import__("re").findall(r"silence_start: ([\d.]+)", err)]
+    en = [float(x) for x in __import__("re").findall(r"silence_end: ([\d.]+)", err)]
+    return list(zip(st, en + [probe_dur(path)] * (len(st) - len(en))))
+
+
+def probe_dur(path):
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                                capture_output=True, text=True, check=True).stdout)
+
+
+def norm(w):
+    return "".join(ch for ch in w.lower() if ch.isalnum() or ch == "'")
+
+
+def transcribe_chunks(raw, chunks, work):
+    """Whisper each speech chunk on its own (one model load), so every take gets its own text: on a whole take
+    whisper writes a repeated line once and smears the word times over both tries."""
+    import wave
+    v16 = os.path.join(work, "v16.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", raw, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", v16], check=True)
+    src = wave.open(v16)
+    files = []
+    for n, (a, b) in enumerate(chunks):
+        src.setpos(int(a * 16000))
+        f = os.path.join(work, f"c{n:04d}.wav")
+        with wave.open(f, "w") as o:
+            o.setnchannels(1), o.setsampwidth(2), o.setframerate(16000)
+            o.writeframes(src.readframes(int((b - a + 0.1) * 16000)) + b"\0\0" * 3200)  # 0.2 s tail of silence
+        files.append(f)
+    model = os.environ.get("WHISPER_MODEL") or os.path.expanduser("~/.whisper-models/ggml-large-v3-turbo.bin")
+    args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-t", os.environ.get("VF_THREADS", "8")]
+    for f in files:
+        args += ["-f", f]
+    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return [" ".join(seg["text"].strip() for seg in json.load(open(f + ".json"))["transcription"]).strip() for f in files]
+
+
+def plan(raw, edl, pacing="medium"):
+    keep_pause = PACING[pacing]
+    dur, sil = probe_dur(raw), silences(raw)
+    # speech chunks = the stretches between pauses of >= 0.25 s (a retake almost always starts after one)
+    edges, t = [], 0.0
+    for s, e in sil:
+        if e - s >= 0.25:
+            if s - t >= 0.2:
+                edges.append([t, s])
+            t = e
+    if dur - t >= 0.2:
+        edges.append([t, dur])
+    work = edl + ".chunks"
+    os.makedirs(work, exist_ok=True)
+    texts = transcribe_chunks(raw, edges, work)
+    ws = [[norm(x) for x in tx.split() if norm(x)] for tx in texts]
+    cuts, log, n = [], [], 0
+    while n < len(edges):  # retake: a later chunk (within 20 s, <= 4 chunks on) starts with this chunk's first words
+        hit = None
+        for m in range(n + 1, min(n + 5, len(edges))):
+            if edges[m][0] - edges[n][1] > 20:
+                break
+            k = min(3, len(ws[n]))
+            if k and ws[m][:k] == ws[n][:k]:
+                hit = m
+                break
+        if hit is None:
+            n += 1
+            continue
+        cuts.append([edges[n][0], edges[hit][0]])
+        log.append({"cut": [round(edges[n][0], 2), round(edges[hit][0], 2)], "dropped": " / ".join(texts[n:hit]), "kept": texts[hit]})
+        n = hit  # the kept take may itself be retried again
+    for s, e in sil:  # pauses: keep at most keep_pause (head/tail of the take trimmed too)
+        if s <= 0.05:
+            cuts.append([0.0, max(0.0, e - 0.15)])
+        elif e >= dur - 0.05:
+            cuts.append([s + 0.4, dur])
+        elif e - s > keep_pause:
+            cuts.append([s + keep_pause / 2, e - keep_pause / 2])
+    cuts = sorted(c for c in cuts if c[1] - c[0] > 0.02)
+    merged = []
+    for a, b in cuts:
+        if merged and a <= merged[-1][1] + 0.08:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    keep, t = [], 0.0
+    for a, b in merged:
+        if a - t > 0.08:
+            keep.append([round(t, 3), round(a, 3)])
+        t = max(t, b)
+    if dur - t > 0.08:
+        keep.append([round(t, 3), round(dur, 3)])
+    json.dump({"pacing": pacing, "keep": keep, "retakes": log, "chunks": [[round(a, 2), round(b, 2), tx] for (a, b), tx in zip(edges, texts)]},
+              open(edl, "w"), indent=1)
+    new = sum(b - a for a, b in keep)
+    print(f"pacing {pacing} (pauses <= {keep_pause} s): {dur:.1f} s raw -> {new:.1f} s clean, {len(keep)} pieces, {len(log)} retakes")
+    for r in log:
+        print(f"  cut {r['cut'][0]:.2f}-{r['cut'][1]:.2f}  dropped: {r['dropped'][:70]}  | kept: {r['kept'][:50]}")
+    print(f"wrote {edl} (check the retakes; edit 'keep' if one is wrong, then: host.py cut)")
+
+
+def cut(raw, edl, out):
+    keep = json.load(open(edl))["keep"]
+    fg, cat = [], ""
+    for n, (a, b) in enumerate(keep):
+        f = min(0.006, (b - a) / 4)  # tiny audio fades: no clicks at the joins
+        fg.append(f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps={FPS}[v{n}];"
+                  f"[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d={f},afade=t=out:st={b - a - f:.4f}:d={f}[a{n}]")
+        cat += f"[v{n}][a{n}]"
+    script = ";".join(fg) + f";{cat}concat=n={len(keep)}:v=1:a=1[v][a]"
+    fgf = out + ".filter.txt"
+    open(fgf, "w").write(script)
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", "[v]", "-map", "[a]",
+                    "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p",
+                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", out], check=True)
+    os.remove(fgf)
+    print(f"wrote {out} ({probe_dur(out):.1f} s)")
+
 
 if __name__ == "__main__":
     a = sys.argv[1:]
@@ -183,6 +311,10 @@ if __name__ == "__main__":
         problems = check(load(a[1]), length)
         print("\n" + ("rules OK" if not problems else "RULE BREAKS:\n- " + "\n- ".join(problems)))
         sys.exit(1 if problems else 0)
+    elif a[:1] == ["plan"] and len(a) >= 3:
+        plan(a[1], a[2], a[a.index("--pacing") + 1] if "--pacing" in a else "medium")
+    elif a[:1] == ["cut"] and len(a) == 4:
+        cut(*a[1:])
     elif a[:1] == ["compose"] and len(a) == 5:
         compose(*a[1:])
     else:

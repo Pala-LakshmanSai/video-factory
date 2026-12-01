@@ -21,7 +21,7 @@ import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { doomsdayBundle, folderBundle, footagePlan, soundStage, stageBundle, voiceStage } from "./footage-bundle.mjs";
+import { cleanStage, doomsdayBundle, folderBundle, footagePlan, soundStage, stageBundle, voiceStage } from "./footage-bundle.mjs";
 
 const WIN = process.platform === "win32";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -154,6 +154,7 @@ async function uploadBundle(entries, base) {
 //          [--compute gpu] [--minutes 30] [--title t] [--no-wait]
 // vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
 // vf stage sound --job <dir> --skill <id> [--env NAME=value]...
+// vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose]   pauses + retakes -> host.mp4
 // vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
@@ -166,13 +167,15 @@ async function stageCmd() {
 	mkdirSync(job, { recursive: true });
 	let id = opt("--resume");
 	if (!id) {
-		const skill = opt("--skill") ?? (check ? "check" : need("--skill <id> is required (e.g. fathom, gta)"));
+		const skill = opt("--skill") ?? (check ? "check" : argv[1] === "clean" ? "host" : need("--skill <id> is required (e.g. fathom, gta)"));
 		const skillDir = opt("--skill-dir", join(homedir(), ".claude/skills", skill === "doomsday" ? "gta" : skill));
 		const dash = argv.indexOf("--");
 		const b = argv[1] === "voice"
 			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
 			: check
 			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
+			: argv[1] === "clean" // raw talking-head take -> host.mp4 + edl.json (docs/host/README.md)
+			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose]"), job, pacing: opt("--pacing", "medium"), repo: REPO })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({
@@ -181,7 +184,7 @@ async function stageCmd() {
 			});
 		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
 		const { msha } = await uploadBundle(entries, b.manifest);
-		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
+		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
