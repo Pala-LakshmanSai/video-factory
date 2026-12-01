@@ -133,3 +133,5 @@ reference voice in six rounds: j_7235a90708a84cb3, j_a3ff2d7b7a264759, j_8d6258d
 j_d57bc4881d8b4653, j_2c1d9bf646914d0c; RunPod $0.12 total, Kie 384 credits (~$1.9; balance 43 left, top-up needed for
 new videos). Luma/contrast/sat, LUFS/LRA and mix bands within ~1 point; 15.7 vs 16.9 cuts/min. Prefs #27-28. Worker
 e912a593 adds agent-flappy to the footage summaries. Log: style-kits/_refine/agent-flappy/2026-11-30/.
+Round 6 (2026-12-01): cast redrawn flatter (felt-tip doodle prompt in PROMPTS.md), job j_48cb9b434e0a47de $0.012,
+Kie 228 credits; Kie balance after: ~9,497 credits.
