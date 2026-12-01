@@ -9,7 +9,7 @@ preferences and instructions, kept current automatically. One credential: the ow
 | What | Source of truth | How it reaches every account |
 |---|---|---|
 | Code, registry styles (`renderer/styles/`), engines, docs, `CLAUDE.md`, prompts | git (`main` on GitHub) | Claude Code: SessionStart hook fast-forwards `main`. claude.ai: CI publishes `docs/**` live (below). |
-| Owner preferences ("flatglow: captions never cover characters") | D1 table `prefs` in the control plane | Claude Code: printed into every session by the SessionStart hook. claude.ai: `project_brief` / `style_guide` MCP tools. Changes are instant. |
+| Owner preferences ("flatglow: captions never cover characters") | D1 table `prefs` in the control plane | Claude Code: printed into every session by the SessionStart hook, and a preference added or retired from any account while a session is open is announced with the next prompt (UserPromptSubmit hook). claude.ai: `project_brief` / `style_guide` MCP tools. Changes are instant. |
 | Skills (every `~/.claude/skills/<name>` listed under "server roots" by `vf status`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start, pushes after every turn (background). |
 | Live instructions for claude.ai Projects (`docs/PROJECT_INSTRUCTIONS.md`), style docs (`docs/styles/*.md`), prompts | git, published to D1 table `docs` by `.github/workflows/docs-sync.yml` | `project_brief`, `style_guide` |
 | Ops facts about the live factory | `docs/OPS_STATE.md` (git) | git |
@@ -28,7 +28,7 @@ can read it, and revoking a key does not take back a copy already downloaded.
 | `push` | Upload local changes in skills/kits and commit them to the index (also runs automatically after each Claude Code turn). |
 | `status` | Local changes not pushed yet, conflicts, tracked roots. |
 | `prefs` | List live preferences. `pref add <global\|style-id> "<rule>"`, `pref retire <id> "<why>"`. |
-| `track <name> <~/.claude/skills/x \| @repo/dir> [--exclude a,b]` | Start syncing a new skill or folder (for every machine). `untrack <name>` stops (files stay). |
+| `track <name> <~/.claude/skills/x \| @repo/dir> [--exclude a,b]` | Start syncing a new skill or folder (for every machine). A new style skill needs no command: any `~/.claude/skills/<id>` whose SKILL.md has the "Live owner preferences come first" step is registered on the next push. `untrack <name>` stops (files stay; remove that step first, or it is registered again). |
 | `resolve <root:path> --keep local\|remote` (or `--all`) | Settle a conflict (both machines changed the same file). The remote copy waits in `.vf/local/conflicts/`. |
 | `docs publish` | Publish docs to claude.ai now (CI does this on every push to `main`). |
 | `gc [--days 30] [--yes]` | Delete stored file versions nothing uses any more (keeps storage small). |
@@ -60,6 +60,9 @@ can read it, and revoking a key does not take back a copy already downloaded.
 - **State is per machine.** `.vf/local/state-<id>.json`, with the id in `~/.video-factory/machine-id`: the checkout
   may sit on a drive that moves between Macs, but `~/.claude/skills` does not move with it. A machine with no record of
   a file never overwrites or resurrects anything: a differing local copy becomes a conflict.
+- **Git keeps flowing.** A machine with local commits it cannot push (team members have no Write access) gets them
+  rebased onto new upstream commits automatically; if that does not apply cleanly, nothing changes and the session-start
+  line says so.
 - **Stale commits never block.** A change the server refuses (someone changed the file first) is marked as a conflict
   at once and the rest of the batch is sent again; content the server already has is simply recorded.
 

@@ -35,8 +35,8 @@ qualification) or needs a sign-in. Never reduce render parallelism.
    - Kit/skill style: per-video drawn art and code (like paper-style); only when every video needs its own cast,
      sets or heavy custom animation. Build it as a skill in ~/.claude/skills/<id>/ (SKILL.md + scripts + style
      assets, modelled on ~/.claude/skills/paper-style; SKILL.md opens with the "Live owner preferences come first"
-     paragraph from ~/.claude/skills/paper-style/SKILL.md, id changed) and run
-     `scripts/vf track <id> ~/.claude/skills/<id>` so every machine gets it.
+     paragraph from ~/.claude/skills/paper-style/SKILL.md, id changed); that step makes the next push sync it to every
+     machine (no `vf track` needed).
 
 3. Build (registry style):
    - renderer/styles/<id>/: tokens.json, one HTML file per template (4-7 templates that cover title, main visual

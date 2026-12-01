@@ -539,7 +539,19 @@ function gitFastForward() {
 		const behind = Number(git("rev-list", "--count", "HEAD..@{u}"));
 		const ahead = Number(git("rev-list", "--count", "@{u}..HEAD"));
 		if (!behind) return ahead ? `git: ${ahead} local commit(s) not pushed` : "git: up to date";
-		if (ahead) return `git: diverged (${ahead} ahead, ${behind} behind): merge or rebase by hand`;
+		if (ahead) {
+			// Local commits (a team machine cannot push them) must not stop this machine from getting updates: replay them
+			// on top. Anything that does not apply cleanly (or uncommitted edits in the way) is left exactly as it was.
+			try {
+				git("rebase", "-q", "@{u}");
+				return `git: rebased ${ahead} local commit(s) onto ${behind} new one(s)`;
+			} catch {
+				try {
+					git("rebase", "--abort");
+				} catch {}
+				return `git: diverged (${ahead} ahead, ${behind} behind) and could not rebase cleanly: merge or rebase by hand`;
+			}
+		}
 		git("merge", "--ff-only", "-q", "@{u}");
 		return `git: fast-forwarded ${behind} commit(s)`;
 	} catch (e) {
@@ -692,9 +704,11 @@ async function localChanges(state, roots, { allowMassDelete = false } = {}) {
 // ---------------------------------------------------------------- push
 async function push(state, opts = {}) {
 	const pr = await pull(state);
+	const tracked = opts.only ? [] : await autoTrack(state);
 	const roots = new Map(state.roots.map((x) => [x.name, x]));
 	if (opts.only) for (const n of [...roots.keys()]) if (n !== opts.only) roots.delete(n);
 	const { changes, notes } = await localChanges(state, roots, opts);
+	notes.unshift(...tracked);
 	const report = { pull: pr, uploaded: 0, bytes: 0, committed: 0, notes, conflicts: [], errors: [] };
 	if (!changes.length) return saveState(state), report;
 	const assets = assetIndex(state);
@@ -709,6 +723,40 @@ async function push(state, opts = {}) {
 	}
 	writeJson(LAST_F, { at: Date.now(), kind: "push", ...summary(state, report) });
 	return report;
+}
+
+// A new style skill reaches every machine without anyone running `vf track`: a folder in ~/.claude/skills whose SKILL.md
+// has the live-preferences step every factory style opens with (docs/prompts) is registered on the next push. Skills
+// without it (personal ones) are never uploaded. To stop syncing one, remove that step, then `vf untrack` it.
+const STYLE_MARK = "Live owner preferences come first";
+async function autoTrack(state) {
+	const dir = join(homedir(), ".claude", "skills");
+	const notes = [];
+	let ents = [];
+	try {
+		ents = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return notes;
+	}
+	for (const d of ents) {
+		const target = `~/.claude/skills/${d.name}`;
+		if (!d.isDirectory() || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(d.name) || state.roots.some((r) => r.name === d.name || r.target === target)) continue;
+		let md = "";
+		try {
+			md = readFileSync(join(dir, d.name, "SKILL.md"), "utf8");
+		} catch {
+			continue;
+		}
+		if (!md.includes(STYLE_MARK)) continue;
+		const r = await api("PUT", "/sync/roots", { name: d.name, target, exclude: [] });
+		if (r.status !== 200) {
+			notes.push(`could not start syncing new skill ${d.name}: ${r.json.error ?? r.status}`);
+			continue;
+		}
+		state.roots.push({ name: d.name, target, exclude: [] });
+		notes.push(`new style skill ${d.name}: now syncing to every machine`);
+	}
+	return notes;
 }
 
 /** Upload file bytes: big files one asset each, small files packed into ~64 MB assets (GitHub limits uploads per hour). */
@@ -799,11 +847,17 @@ function summary(state, rep) {
 }
 
 // ---------------------------------------------------------------- preferences + docs
-async function prefsText() {
-	const r = await api("GET", "/sync/prefs");
+async function fetchPrefs(fast = false) {
+	const r = fast // prompt hook: one quick try, never hold up the user's message
+		? await fetch(CFG.api + "/sync/prefs", { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, signal: AbortSignal.timeout(4000) }).then(async (x) => ({ status: x.status, json: await x.json() }))
+		: await api("GET", "/sync/prefs");
 	if (r.status !== 200) throw new Error(`prefs: ${r.status}`);
+	return r.json.prefs;
+}
+async function prefsText(prefs) {
+	prefs ??= await fetchPrefs();
 	const by = {};
-	for (const p of r.json.prefs) (by[p.scope] ??= []).push(p);
+	for (const p of prefs) (by[p.scope] ??= []).push(p);
 	const scopes = Object.keys(by).sort((a, b) => (a === "global" ? -1 : b === "global" ? 1 : a.localeCompare(b)));
 	if (!scopes.length) return "(no owner preferences saved yet)";
 	return scopes.map((s) => `${s}:\n` + by[s].map((p) => `  #${p.id} ${p.text}`).join("\n")).join("\n");
@@ -981,12 +1035,12 @@ async function setup(state) {
 	const names = new Set(skills.map((s) => s.split(sep).at(-1)));
 	say(`\nskills synced: ${[...names].join(", ") || "(none)"}`);
 	if (!flag("--no-models")) {
-		if (["gta", "aviation", "paper-style", "fathom", "oversimplified", "toyautopsy", "atrium", "tactical-genius", "agent-flappy"].some((n) => names.has(n)))
+		if (names.size)
 			await step("whisper model", () => fetchTo("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin", process.env.WHISPER_MODEL ?? join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin"), 1_000_000_000));
 		// the shared sound library (aviation's fetcher; fathom mixes from it too)
 		const lib = process.env.SOUND_LIB ?? join(homedir(), "AviationSoundLibrary");
 		const fetchLib = skills.find((s) => s.endsWith(`${sep}aviation`));
-		if (fetchLib && ["aviation", "fathom", "toyautopsy", "atrium", "tactical-genius", "agent-flappy"].some((n) => names.has(n)) && !existsSync(join(lib, "library.json")))
+		if (fetchLib && !existsSync(join(lib, "library.json")))
 			await step("sound library", () => run(py, [...pyArgs, join(fetchLib, "scripts", "sound", "fetch_library.py")], { timeout: 1_800_000 }));
 		// atrium adds trains, crowds, footsteps, doors and room tone to the same library
 		const atrium = skills.find((s) => s.endsWith(`${sep}atrium`));
@@ -1078,16 +1132,58 @@ async function hookSessionStart() {
 		);
 	if (last.errors?.length) lines.push(`Sync errors (${last.errors.length}; details: node scripts/vf.mjs status): ${last.errors.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}`);
 	try {
+		const prefs = await fetchPrefs();
+		rememberPrefs(hookSessionId(), prefs);
 		lines.push(
 			"Owner preferences (LIVE, shared by every Claude account; they override older notes). Save new lasting ones with " +
 				'`node scripts/vf.mjs pref add <global|style-id> "<rule>"`, never in local memory:\n' +
-				(await prefsText()),
+				(await prefsText(prefs)),
 		);
 	} catch (e) {
 		lines.push(`(could not load live preferences: ${e.message})`);
 	}
 	console.log(lines.join("\n"));
 }
+// Preferences saved from any account reach sessions that are already open: each prompt compares the live list with what
+// this session was shown and prints only what changed (one 4 s request; silent if offline or unchanged).
+const SEEN_D = join(LOCAL, "prefs-seen");
+function hookSessionId() {
+	try {
+		const id = JSON.parse(process.stdin.isTTY ? "{}" : readFileSync(0, "utf8")).session_id ?? "";
+		return /^[\w-]{1,100}$/.test(id) ? id : "";
+	} catch {
+		return "";
+	}
+}
+function rememberPrefs(sid, prefs) {
+	if (!sid) return;
+	mkdirSync(SEEN_D, { recursive: true });
+	writeJson(join(SEEN_D, `${sid}.json`), prefs.map((p) => p.id));
+	for (const f of readdirSync(SEEN_D)) if (Date.now() - (statOrNull(join(SEEN_D, f))?.mtimeMs ?? Date.now()) > 14 * 86400_000) rmSync(join(SEEN_D, f), { force: true });
+}
+async function hookPrompt() {
+	const sid = hookSessionId();
+	if (!sid) return;
+	let prefs;
+	try {
+		prefs = await fetchPrefs(true);
+	} catch {
+		return;
+	}
+	const seen = readJson(join(SEEN_D, `${sid}.json`), null);
+	rememberPrefs(sid, prefs);
+	if (!seen) return; // a session from before this hook: start tracking now
+	const live = new Set(prefs.map((p) => p.id));
+	const added = prefs.filter((p) => !seen.includes(p.id));
+	const gone = seen.filter((id) => !live.has(id));
+	if (!added.length && !gone.length) return;
+	console.log(
+		"[Video Factory] Owner preferences changed since this session started (live from another account; follow them now):" +
+			added.map((p) => `\n  new #${p.id} (${p.scope}) ${p.text}`).join("") +
+			(gone.length ? `\n  retired, no longer apply: ${gone.map((id) => `#${id}`).join(", ")}` : ""),
+	);
+}
+
 // Every turn's edits get pushed: at most one push runs and one more waits behind it for the lock. The waiting one walks
 // the folders only once it holds the lock, so it carries every edit made meanwhile; further Stops see it queued and
 // add nothing. (The old "at most every 90 s, skip while busy" rule left a session's last edits unpushed.)
@@ -1106,6 +1202,7 @@ async function main() {
 	if (log) console.log(`--- ${new Date().toISOString()} ${argv.join(" ")}`);
 	if (cmd === "hook" && sub === "session-start") return hookSessionStart();
 	if (cmd === "hook" && sub === "stop") return hookStop();
+	if (cmd === "hook" && sub === "prompt") return hookPrompt();
 	if (cmd === "prefs") return console.log(await prefsText());
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {

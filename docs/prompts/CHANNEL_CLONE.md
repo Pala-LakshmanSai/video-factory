@@ -67,7 +67,7 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
      - SKILL.md opens (right under its title) with the "Live owner preferences come first" paragraph copied from
        ~/.claude/skills/fathom/SKILL.md with the id changed: job sessions run outside this repo and only see the live
        preferences through it.
-     - Register it: `node scripts/vf.mjs track <id> ~/.claude/skills/<id>`, so every machine and account gets it.
+     - That step also registers it: the next push syncs it to every machine and account (no `vf track` needed).
    - A registry style (renderer/styles/<id>/, docs/prompts/STYLE_CREATION.md) only if the channel is pure fixed
      templates (text, charts, stock cards).
 
