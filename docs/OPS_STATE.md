@@ -175,9 +175,13 @@ the selector fell back to RTX 4090 secure pods (EU-RO-1, $0.89/h, 7-14 vCPU quot
   8 parallel files, 8 byte ranges per big file, sha256-checked, original sources as fallback); npm installs, render
   browser, downloads and venv run concurrently; no npm for reference code under skill `style/`. Fresh Windows (GitHub
   runner, team key): 22 min -> 6.1 min (assets 269 s at the runner's ~13 MB/s); Vagon re-run with all assets: ~2 min.
-- Playwright < 1.60 hangs unzipping on Node >= 24.16 (microsoft/playwright#41133; the Windows installer gets Node 26):
-  setup skips it there and local fallback renders launch the installed Google Chrome. Bump Playwright (and requalify
-  the pod image) to remove this.
+- Playwright 1.55.0 -> 1.65.1 (2026-12-01, 4cc27f3): unzip works on Node >= 24.16 (Node 26.14 tested: 27 s), so setup
+  installs the render browser again (Windows CI: 18-39 s). Image a2ebd70d… (Chrome for Testing 159, 1262 MB compressed)
+  pinned in Worker 51126f5f (4d7e170); qualify-image 46623510589 passed (custom final, POV WebGL, blockworld score);
+  pod `vf stage check` j_0cf5e8a38af64e6b ($0.0099) and flatglow final j_a3b9ff827b344e5a (0.8 GPU min, $0.011) OK.
+  Skill renders on Chrome 159 match the Chromium 140 runs: paper-style part 1 j_d371e375a23141ec ($0.025, 76 s pod,
+  2649 frames, SSIM 0.998), aviation-dev/v1 j_58286b2b41514945 ($0.061, 4998 frames, -27.2 LUFS, SSIM 0.996), doomsday
+  3-min sample j_8aec087516b146a6 ($0.112, 5400 frames, captions/cards/quote crisp). Total requalification ~$0.23.
 - Parallel jobs: a 16-stage-job load test from one Mac found (1) RunPod 429s and (2) the Worker's per-invocation
   subrequest cap stranding create claims -> 15-min holds -> failed jobs. Fixed in Worker 4b5104d7 (migration 0009
   `jobs.create_posting`: idle claims released after 90 s; 429 / refused-by-runtime = "not sent", retry in 90 s; no
