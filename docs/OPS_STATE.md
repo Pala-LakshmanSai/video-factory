@@ -169,3 +169,18 @@ mean 0.04 s; demucs on pod CPU vs Mac MPS separates slightly differently (timing
 gta part render on a pod (j_2b9aace097b84333, 2.2 min, $0.04): 2604 = 2604 frames, mean SSIM 0.959, footage shots a
 few frames apart (Linux vs Mac ffmpeg frame extraction). At test time RunPod had no CPU pods anywhere for a while, so
 the selector fell back to RTX 4090 secure pods (EU-RO-1, $0.89/h, 7-14 vCPU quota) and later got US CPU pods.
+
+**Setup and parallel-render hardening (2026-12-01):**
+- Setup: big files (whisper model, voice models, sound library; 3.4 GB) come from R2 via `vf assets` (.vf/assets.json,
+  8 parallel files, 8 byte ranges per big file, sha256-checked, original sources as fallback); npm installs, render
+  browser, downloads and venv run concurrently; no npm for reference code under skill `style/`. Fresh Windows (GitHub
+  runner, team key): 22 min -> 6.1 min (assets 269 s at the runner's ~13 MB/s); Vagon re-run with all assets: ~2 min.
+- Playwright < 1.60 hangs unzipping on Node >= 24.16 (microsoft/playwright#41133; the Windows installer gets Node 26):
+  setup skips it there and local fallback renders launch the installed Google Chrome. Bump Playwright (and requalify
+  the pod image) to remove this.
+- Parallel jobs: a 16-stage-job load test from one Mac found (1) RunPod 429s and (2) the Worker's per-invocation
+  subrequest cap stranding create claims -> 15-min holds -> failed jobs. Fixed in Worker 4b5104d7 (migration 0009
+  `jobs.create_posting`: idle claims released after 90 s; 429 / refused-by-runtime = "not sent", retry in 90 s; no
+  capacity retried for 10 min; watchdog runs <= 6 selections per tick). Re-test: 16/16 done, first 50 s, median ~7 min,
+  last ~17 min (6 admissions/min + RunPod CPU scarcity).
+- Vagon (Windows 11, demo9's Vagon) used for a real-PC install test 2026-12-01; shut down afterwards.
