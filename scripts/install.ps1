@@ -110,7 +110,8 @@ function Install-VideoFactory {
 		$dest = Join-Path $env:LOCALAPPDATA 'whisper-cpp'
 		$zip = Join-Path $env:TEMP 'whisper-bin-x64.zip'
 		Write-Host "downloading $url"
-		Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -ErrorAction Stop
+		# GitHub's signed download links sometimes fail once (seen: 618 jwt:expired); each try gets a fresh link
+		for ($i = 1; ; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -ErrorAction Stop; break } catch { if ($i -ge 4) { throw }; Write-Host "download failed ($($_.Exception.Message)); retrying"; Start-Sleep -Seconds (5 * $i) } }
 		Expand-Archive $zip $dest -Force -ErrorAction Stop
 		Remove-Item $zip
 		$exe = Get-ChildItem $dest -Recurse -Filter whisper-cli.exe | Select-Object -First 1

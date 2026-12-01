@@ -26,6 +26,21 @@ jobs:
           VF_SETUP_ARGS: --no-sync --no-models
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip # TTS runs on CPU; upstream CUDA binary URL 404s
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
+      - name: Claude Code hooks run on Windows (Git Bash, the way Claude Code runs them)
+        shell: bash
+        env:
+          CLAUDE_PROJECT_DIR: ${{ runner.temp }}\video-factory
+        run: |
+          set -euo pipefail
+          # no sync access here (CI token): the hooks must still run, print their line and never fail the session
+          out=$(echo '{"session_id":"ci-hooks"}' | node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook session-start)
+          echo "$out" | head -3
+          echo "$out" | grep -q '\[Video Factory sync\]'
+          echo '{"session_id":"ci-hooks"}' | node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook prompt
+          node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook stop
+          test -f "$HOME/.video-factory/hook.mjs" && grep -q 'video-factory/hook.mjs' "$HOME/.claude/settings.json"
+          (cd "$RUNNER_TEMP" && CLAUDE_PROJECT_DIR="$RUNNER_TEMP" node "$HOME/.video-factory/hook.mjs" session-start)
+          echo "hooks OK"
       - name: Sample render (flatglow example plan)
         shell: pwsh
         working-directory: ${{ runner.temp }}\video-factory
