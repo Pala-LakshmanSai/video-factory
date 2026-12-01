@@ -192,3 +192,11 @@ because run code reads `reference/geo`: render_on_pod.py now ships reference/ (w
 back to the Mac when render.sh itself fails on the pod (it returns the log); it retries once, then renders locally only
 when RunPod is unavailable. GPU fallback pods keep minVCPUPerGPU 8 (a 16-vCPU first attempt would double v2 create
 calls per region; reliability first).
+
+meidastouch (faceless clone of MeidasTouch, owner pref #39; skill `~/.claude/skills/meidastouch`, synced) built
+2026-12-01 in 4 rounds over the first 3:15 of the reference's most-viewed video (their voice, internal test only):
+renders j_831e2a0917284928 $0.047, j_7b20b0024b264322 $0.040, j_336b18ca938448f3 $0.050, j_deb46ea15111460b $0.069;
+stages (demucs x3, Kie x2) j_8a345807c6a54e06, j_380a349cfda24910, j_8fb263fbdfc04196, j_26d710c966c047dd,
+j_742f2b33ea3844e3 ≈ $0.34. Kie 236 credits. Log: style-kits/_refine/meidastouch/2026-12-01/. Found and fixed in
+meidastouch + fathom `engine/lib/media.js`: `-t` after `-i` cut slowed clips (`speed < 1`) short so they froze; the
+other canvas skills' media.js copies still have it (only matters when a shot uses `speed < 1`).
