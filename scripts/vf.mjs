@@ -73,7 +73,7 @@ const CHUNK = 100; // changes per commit (each is one row write on the server)
 // dropped connection resumes where it stopped), then the manifest, and writes the scene_plan for submit_job.
 async function uploadFootage(abs, sha) {
 	return retry(async () => {
-		const r = await api("POST", `/sync/footage/${sha}/upload`);
+		const r = await api("POST", `/sync/footage/${sha}/upload?checksum=1`);
 		if (r.status !== 200) throw new Error(`upload link for ${sha}: ${r.status} ${r.json.error ?? ""}`);
 		if (r.json.exists) return false;
 		const headers = r.json.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};

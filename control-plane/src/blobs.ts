@@ -66,7 +66,9 @@ export async function blobRoute(req: Request, s: Store | null, parts: string[], 
 		const head = await s.client.fetch(`${s.base}/${prefix}/${sha}`, { method: "HEAD" });
 		if (head.status === 200) return Response.json({ exists: true, asset: `b2:${sha}`, size: Number(head.headers.get("Content-Length") ?? 0) });
 		if (head.status !== 404) return bad(`storage check failed (${head.status})`, 502);
-		const checksum = true; // R2 rejects bytes that do not hash to the name: a file changed mid-upload never lands under the old hash
+		// R2 rejects bytes that do not hash to the name, so a file changed mid-upload never lands under the old hash.
+		// Footage clients opt in (?checksum=1): an older vf.mjs sends no checksum header and must keep working.
+		const checksum = prefix === "blobs" || new URL(req.url).searchParams.get("checksum") === "1";
 		return Response.json({ exists: false, asset: `b2:${sha}`, url: await link(s, "PUT", sha, prefix, checksum), ...(checksum ? { checksum: true } : {}) });
 	}
 	return bad("not found", 404);
