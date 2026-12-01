@@ -90,6 +90,10 @@ main() {
 		fi
 	fi
 
+	step "Claude app"
+	# The desktop app is where the person works: install it here so the setup message needs no extra step.
+	if [ -d "/Applications/Claude.app" ]; then echo "present"; else brew install --cask claude || echo "(Claude app did not install; get it from claude.ai/download. Continuing.)"; fi
+
 	step "Claude Code command"
 	if ! command -v claude >/dev/null && [ ! -x "$HOME/.local/bin/claude" ]; then
 		curl -fsSL https://claude.ai/install.sh | bash || echo "(Claude Code command did not install; the desktop app still works. Continuing.)"
@@ -108,8 +112,7 @@ main() {
 
 	cat <<EOF
 
-Done. Open Claude Code in $DIR (desktop app: Code tab > choose that folder, or in a new terminal window: cd "$DIR" && claude).
-Say yes when it asks to trust the folder: that turns on the automatic sync.
+Done. Open the Claude app > Code tab > open the folder $DIR > Trust, then type: which styles can you make?
 EOF
 }
 

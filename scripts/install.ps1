@@ -137,6 +137,12 @@ function Install-VideoFactory {
 		}
 	}
 
+	Step 'Claude app'
+	# The desktop app is where the person works: install it here so the setup message needs no extra step.
+	if (-not $env:VF_CI -and -not (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") -and -not (winget list -e --id Anthropic.Claude 2>$null | Select-String 'Anthropic.Claude')) {
+		Install-Pkg 'Anthropic.Claude'
+		if ($LASTEXITCODE -ne 0) { Write-Host '(Claude app did not install; get it from claude.ai/download. Continuing.)' }
+	} else { Write-Host 'present' }
 	Step 'Claude Code command'
 	$bin = Join-Path $HOME '.local\bin'
 	if (-not (Has claude) -and -not (Test-Path "$bin\claude.exe")) {
@@ -157,8 +163,7 @@ function Install-VideoFactory {
 	try { $null | node scripts/vf.mjs setup @setupArgs | Out-Host } finally { Pop-Location } # stdin from nothing: never waits
 	if ($LASTEXITCODE -ne 0) { throw 'Setup is not finished yet: see what still needs fixing above.' }
 
-	Write-Host "`nDone. Open the Claude app > Code tab > choose the video-factory folder ($dir), and say yes to trust the folder." -ForegroundColor Green
-	Write-Host 'That turns on the automatic sync.'
+	Write-Host "`nDone. Open the Claude app > Code tab > open the folder $dir > Trust, then type: which styles can you make?" -ForegroundColor Green
 }
 
 try { Install-VideoFactory } catch {

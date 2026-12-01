@@ -840,18 +840,24 @@ async function accessCmd(sub, name) {
 	if (r.status !== 200) throw new Error(r.json.error ?? `access ${sub}: ${r.status}`);
 	if (sub === "remove") return console.log(`removed ${name}'s access: their key stops working everywhere now`);
 	const k = r.json.key;
+	// Kept this short on purpose (owner): the installer does everything else (Claude app, tools, sync, checks) and only
+	// prints "Done" when setup is complete.
 	console.log(`Access for ${name} is ready. Keep this private: anyone with it gets in (until you run: node scripts/vf.mjs access remove "${name}").
 
 Send ${name} this message:
 ----------------------------------------------------------------
-Video Factory setup (about 30 minutes, mostly downloads):
-1. Install the Claude app from claude.ai/download and sign in.
-2. Windows: open PowerShell and paste this line, then press Enter:
-   irm "${CFG.api}/install.ps1?key=${k}" | iex
-   Mac: open Terminal and paste this line, then press Enter:
-   curl -fsSL "${CFG.api}/install?key=${k}" | bash
-3. When it says Done: Claude app > Code tab > choose the video-factory folder > Yes to trust it.
-Optional, for claude.ai on any device: Settings > Connectors > Add custom connector,
+Video Factory setup
+
+Windows: open Windows PowerShell and paste this line, then press Enter:
+irm "${CFG.api}/install.ps1?key=${k}" | iex
+
+Mac: open Terminal and paste this line, then press Enter:
+curl -fsSL "${CFG.api}/install?key=${k}" | bash
+
+Click Yes on the pop-ups, sign in to Claude when the browser opens, and wait for "Done".
+Then open the Claude app, go to the Code tab, open the video-factory folder it names, click Trust, and type: which styles can you make?
+
+Optional, claude.ai on any device: Settings > Connectors > Add custom connector,
 URL ${CFG.api}/mcp , then paste this key on its sign-in page: ${k}
 ----------------------------------------------------------------`);
 }
