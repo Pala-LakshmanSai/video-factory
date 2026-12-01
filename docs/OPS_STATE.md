@@ -146,4 +146,16 @@ Renders through the `footage` job kind (`skill: born-in-lore`). 3:15 sample over
 j_7b15154c93f342a2, j_ae96327128984750, j_10c9e252a1d849c0, j_0d975a5b76f64c7b, j_5ff5b2e6ff794db1,
 j_163b471deb8340ee; RunPod $0.13 total, Kie 780 credits (~$3.9; balance 9,245 after). Luma/contrast/sat, LUFS/LRA,
 bed level and cuts within ~2 points (28.3 vs 28.0 changes/min). Prefs #33-34. Worker ba983d00 adds born-in-lore to the
-footage summaries. Log: style-kits/_refine/born-in-lore/2026-12-01/.
+footage summaries. Round 6 (rigged limbs: arm cut-outs from armless edits, scripts/rig.mjs + toon.js rigDraw) j_9247bbbe79854c58 $0.031, Kie 78 credits. Log: style-kits/_refine/born-in-lore/2026-12-01/.
+
+**Pod stages, all compute on RunPod (2026-12-01):** owner pref #35 (replaces #13): every compute stage of every skill
+style runs on a pod, the Mac only orchestrates, so 10+ videos in one chat never slow it. Registry style `stage` +
+`vf stage` (docs/KIT_WORKFLOW.md "Pod stages"): one pod job runs one command over an uploaded bundle and returns files
+into the job folder (no preview/approve/Drive). Worker 315eca98 (D1 migration 0008 `jobs.result_json`; routes
+`/sync/stage`, `/agent/<job>/output`, `/agent/<job>/result`). Presets `vf stage voice` (prepare_voice.mjs / .py, demucs
+via uv on the pod) and `vf stage sound` (engine/sound.js; the sound library and paper-style sfx ship as with/home/...,
+HOME points there). The whisper model (sha 1fc70f77…, 1.6 GB) and the sound library are stored in R2 `footage/`, so a
+machine without the model can still run voice stages. Renderer image adds whisper-cli 1.8.4, yt-dlp 2026.11.23
+(node JS runtime), uv 0.13.10, soundfile, `CHROME`. gta/aviation/paper-style sealed runs write `render.sh` and call
+`render_on_pod.py` (copied into each run by new_run.py): the part's full render runs on a pod, local only if the pod
+fails. Every SKILL.md has a "Where each step runs" section with the exact pod commands.
