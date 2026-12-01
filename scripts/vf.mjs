@@ -7,7 +7,7 @@
 //   GitHub release assets   file bytes of skills + style kits (content-addressed)      -> this tool
 // One credential everywhere: your GitHub login (gh auth login). No other secrets.
 //
-// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> |
+// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>] |
 //   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs | pref add|retire | docs publish | hook session-start|stop
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -90,6 +90,13 @@ async function footageCmd() {
 	const work = join(LOCAL, "footage");
 	mkdirSync(work, { recursive: true });
 	const entries = [...b.files].map(([rel, abs]) => [rel, realpathSync(abs)]); // job clips are often links to another job's footage
+	if (opt("--host")) { // talking-head host over the style video (docs/host/README.md): composited on the pod after the style's render
+		const hd = resolve(opt("--host"));
+		for (const f of ["host.mp4", "cuts.json"]) if (!existsSync(join(hd, f))) throw new Error(`--host folder needs ${f}: ${hd}`);
+		entries.push(["host/host.mp4", realpathSync(join(hd, "host.mp4"))], ["host/cuts.json", join(hd, "cuts.json")], ["host/host.py", join(REPO, "scripts", "host.py")]);
+		const out = path.posix.relative(b.manifest.cwd ?? ".", b.manifest.out), up = path.posix.relative(b.manifest.cwd ?? ".", "host");
+		b.manifest.cmd = ["bash", "-c", `set -e; "$@"; python3 ${up}/host.py compose "${out}" ${up}/host.mp4 ${up}/cuts.json "${out}.host.mp4"; mv "${out}.host.mp4" "${out}"`, "host", ...b.manifest.cmd];
+	}
 	if (b.edit) {
 		const f = join(work, `edit-${process.pid}.json`);
 		writeFileSync(f, JSON.stringify(b.edit.json, null, 1));

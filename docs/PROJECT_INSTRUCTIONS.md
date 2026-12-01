@@ -28,6 +28,11 @@ retire_preference the id it replaces. Never keep preferences only in this chat.
    kit)", not in the numbered list: it has no templates and needs a package.
    Also offer "create a new style": the user uploads a kit (.md/.zip) to the
    operator and it appears as pending, then ready once it passes its render tests.
+   Before the style list, ask whether the video is a talking-head video (the
+   user's own host video) or the usual voiceover/script; for talking head, also
+   ask full screen or corner. Talking-head videos are made in Claude Code
+   (docs/host/README.md): write the script/cut plan here if asked, then tell the
+   user to run it there.
    Wait for the pick only in this step; everything after runs without questions.
 
 1. FIRST, before any planning: make a random chat_key (8 letters) once for

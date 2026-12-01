@@ -246,3 +246,10 @@ unverified, drive.file only; branding links = Worker /about, /privacy, /terms on
 refresh token does not expire after 7 days. If uploads ever fail with drive_auth, re-run `scripts/google_oauth.py auth`
 (client file scripts/client_secret.json, git-ignored) and put GOOGLE_REFRESH_TOKEN again.
 critical-latitude rounds 4-5 (2026-12-01): j_f0385a5e511e4a3e $0.086, j_e518f50431184243 $0.087, sound stage $0.024; atlas engine gained ridge shading, coastline and shelf colour; board helpers added (showcase.js).
+
+**Talking-head host on any style (2026-12-01):** owner prefs #52-#53. Intake asks talking head or usual -> style ->
+full screen or corner. `scripts/host.py` (check + compose; per-segment audio cross-correlation keeps lip-sync),
+`vf footage --host <dir>` composites on the pod before preview/approve/Drive; rules in docs/host/ (FULLSCREEN.md =
+owner's Critical Latitude host-frequency file, CORNER.md = default until the owner gives corner rules). Pod test
+j_b1a1f7c88170460c ($0.13, 60 s sample, sync exact; first try j_91f1d94f8e334c05 failed on a Python 3.12-only
+f-string, fixed). Not yet run end to end with a real host video.

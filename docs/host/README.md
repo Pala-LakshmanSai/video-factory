@@ -1,0 +1,33 @@
+# Talking-head host on any style
+
+The owner can upload their own talking-head video and have it edited into any style (registry or skill). The host
+video's audio is the voiceover; the style video is made over that audio exactly as usual, then the host picture goes
+on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER.md).
+
+## Intake (when the owner says "start" or asks for a new video)
+1. Ask: talking-head video, or the usual (voiceover / script only)?
+2. Ask which style (every ready style: the registry list from `list_styles` plus the skill styles under
+   `~/.claude/skills`, critical-latitude included).
+3. If talking head: ask full screen or corner. Then ask for the host video file if not uploaded yet.
+
+## Pipeline (talking head)
+1. **Voice from the host video:** `vf stage voice <host.mp4> --job <job> --skill <id>` (ffmpeg takes the audio
+   track; no `--separate` unless there is music under it). Never trim or retime the voice: the host picture must
+   stay in sync (host.py also re-aligns each segment by audio, so a style that shifts the voice still syncs).
+2. **Host plan:** from `words.json` / `lines.txt` write `<job>/host/cuts.json` by the mode's rules; put the host
+   file at `<job>/host/host.mp4`. Check: `python3 scripts/host.py check <job>/host/cuts.json --length <s>` →
+   "rules OK" (full mode).
+3. **Style video:** make it over the voice as the style's SKILL.md / style doc says. Full mode: during host windows
+   the style video is hidden, so plan cheap holds there (no Kie spend) and never land a key graphic inside one.
+   Corner mode: keep the box area clear (CORNER.md).
+4. **Render with the host:**
+   - single-job skills (canvas skills, doomsday): `vf footage ... --host <job>/host` → the pod renders the style,
+     composites the host (`scripts/host.py compose`), then preview / approve / Drive as usual;
+   - part-rendered skills (gta, aviation, paper-style) and registry styles: when the final style mp4 is ready,
+     `vf stage --job <job>/host --skill <id> --no-skill --with <repo>/scripts/host.py=host.py
+     --cmd '["python3","../with/host.py","compose","broll.mp4","host.mp4","cuts.json","final.mp4"]' --get final.mp4`
+     (copy the style video to `<job>/host/broll.mp4` first).
+5. Final video to ~/Downloads under its title (owner pref #12).
+
+`cuts.json` format and options: `scripts/host.py` header. Faceless styles stay faceless (no AI presenter); the
+owner's own host video is the one exception, and only when they upload it.
