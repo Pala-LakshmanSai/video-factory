@@ -211,3 +211,12 @@ quota has been exceeded"), so every final render fails at upload after 3 tries (
 j_3e9aa94fadfa41cc, another session's j_6fb46c840ff64a3a). Free space in the factory's Drive, then re-run round 3
 from bundle 6bda42b0a3ccd20c3dc3f49c8812ad91cd06bd3c23f555c6ed9b8e435b44dd0d. The skill's media.js now has the
 slowed-clip `-t` fix (copied from fathom).
+
+**the-good-steward (faceless, skill, synced) built 2026-12-01** from The Good Steward channel (household-tips
+countdowns) over the first 3:15 of its most-viewed video (their voice, internal test only), 5 rounds (r0-r4): b-roll
+metrics within a point (luma 147.3 vs 146.8, contrast 107.6 vs 107.8, sat 11.1 vs 12.3, 16.5 vs 15.7 cuts/min,
+-21.1 LUFS both, LRA 2.6 vs 2.5). Renders j_be810f835672447d $0.071, j_0b6efeab11c148c7 $0.074, j_98170d71bf6b47b2
+$0.034; r3/r4 as stages j_89bcc66c4b5c48cd $0.040, j_178c125a731e4559 $0.040 because footage uploads fail on the full
+Drive (j_6fb46c840ff64a3a, j_84e41d90ec3549f7 failed at /upload-session). RunPod total ≈ $0.96, Kie ≈ 1,450 credits.
+Log: style-kits/_refine/the-good-steward/2026-12-01/. Workaround while Drive is full: render the footage bundle with
+`vf stage --no-skill --cmd '["bash","run.sh"]' --get final.mp4` (file returns through R2).
