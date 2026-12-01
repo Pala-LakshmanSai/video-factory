@@ -69,6 +69,6 @@ jobs:
         run: |
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
           if (-not (Test-Path "$HOME\.video-factory\key")) { throw 'key file missing' }
-          foreach ($s in 'gta', 'aviation', 'paper-style', 'doomsday', 'fathom', 'toyautopsy', 'atrium', 'tactical-genius', 'agent-flappy') { if (-not (Test-Path "$HOME\.claude\skills\$s\SKILL.md")) { throw "skill $s missing" } }
+          foreach ($s in 'gta', 'aviation', 'paper-style', 'doomsday', 'fathom', 'toyautopsy', 'atrium', 'tactical-genius', 'agent-flappy', 'born-in-lore') { if (-not (Test-Path "$HOME\.claude\skills\$s\SKILL.md")) { throw "skill $s missing" } }
           if (-not (Get-ChildItem style-kits -Recurse -File | Select-Object -First 1)) { throw 'style-kits empty' }
           node scripts/vf.mjs status

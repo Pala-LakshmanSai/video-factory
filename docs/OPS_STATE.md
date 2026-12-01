@@ -137,3 +137,13 @@ Round 6 (2026-12-01): cast redrawn flatter (felt-tip doodle prompt in PROMPTS.md
 Kie 228 credits; Kie balance after: ~9,497 credits.
 Round 7 (2026-12-01): thicker lines (scripts/thicken.mjs) and automatic arm poses (toon.js), job j_c7f1a32450a34651 $0.019.
 Round 8 (2026-12-01): grey veil grade, luma/contrast match the reference; job j_e8a2ec081c82420a $0.016.
+
+**Born in Lore style (2026-12-01):** skill `~/.claude/skills/born-in-lore` (synced: SKILL.md has the live-preferences
+step), cloned from the Born in Lore channel (six most-viewed + two newest long videos studied full length; the newest
+two moved to a 3D cel look, we follow the 2D top six). 2D vector motion comic on the oversimplified puppet engine plus
+`engine/lib/lore.js` (tape/name/bubble/series/chapter/stamp/Polaroid/paper/TV/parchment map/VHS rewind, all in code).
+Renders through the `footage` job kind (`skill: born-in-lore`). 3:15 sample over the reference voice in six rounds:
+j_7b15154c93f342a2, j_ae96327128984750, j_10c9e252a1d849c0, j_0d975a5b76f64c7b, j_5ff5b2e6ff794db1,
+j_163b471deb8340ee; RunPod $0.13 total, Kie 780 credits (~$3.9; balance 9,245 after). Luma/contrast/sat, LUFS/LRA,
+bed level and cuts within ~2 points (28.3 vs 28.0 changes/min). Prefs #33-34. Worker ba983d00 adds born-in-lore to the
+footage summaries. Log: style-kits/_refine/born-in-lore/2026-12-01/.

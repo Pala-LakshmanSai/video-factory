@@ -1,0 +1,39 @@
+# Style: `born-in-lore` (skill style)
+
+"Live this character's whole life" videos ("What if you were born as X", "X's whole life, but it's yours") told to the
+viewer in second person over a 2D vector motion comic, cloned from the Born in Lore channel (six most-viewed + two
+newest long videos studied full length) and refined over 6 rounds against its most-viewed video (2026-12-01:
+brightness, contrast, saturation, loudness and cuts after the hook within about a point of the reference).
+
+**Where it is made:** in Claude Code with the synced `born-in-lore` skill (`~/.claude/skills/born-in-lore`, SKILL.md has
+the steps). It renders on RunPod through the `footage` job kind (`style: "footage"`, `props.skill: "born-in-lore"`); a
+claude.ai chat cannot build the bundle itself. In a chat: write or check the script (second person, present tense,
+short lines; a hook listing the most dramatic moments of the whole life, then "But right now, you're a baby"), the
+cast list (each person: child and adult looks, one costume colour per era), the sets and the beat map in this style,
+then tell the user to run it in Claude Code ("make a born-in-lore video from this voiceover"). If they paste a footage
+job_id, follow it with wait_job as usual.
+
+## Look
+- **Puppets in sets:** Kie.ai vector cartoon people (bold dark outlines, hard two-tone cel shading; chibi children,
+  angular semi-realistic adults), keyed from green and placed by code in empty flat-vector sets with moody lamp, fire
+  or moon light; every pose is an edit of one base sprite per person. Wide -> waist-up -> close-up with the set
+  blurred; puppets pop, hop, slide, breathe and sway; slow camera pushes.
+- **Graphics in code:** white torn tape tags (places, years, ages, time skips), white name tags with a hand-drawn
+  arrow, white speech boxes, a dark series plate top-right on establishing shots, red rubber stamps, red marker
+  circles and X marks, Polaroids and typed files on a wooden desk, cork boards, parchment maps (Natural Earth) with red
+  pins, dashed routes and flags, black chapter cards (gold label, blackletter title) of ~1.8 s, an own subscribe card.
+- **Cold open:** the end of the life in quick flashes (0.2-1.4 s, white glitch frames), the hero's title card, a VHS
+  rewind to the birth. One sepia callback later ("Remember the snake?").
+- Grade: vector art as drawn, saturation x1.38, slight warm gain; keyframe luma ~76, contrast ~80, saturation ~13.
+
+## Pacing and sound
+- 2.2-2.5 s per shot (26-28 changes a minute; the hook faster). Narration ~130 wpm.
+- Voice -14.8 LUFS loud and dry, a steady music bed ~18 LU under it, mix -14.1 LUFS, LRA ~4. One Kie (Suno)
+  instrumental cue per chapter (melancholic piano/strings, driving percussion, a place-flavoured thriller cue), chapter
+  booms, quiet literal foley, pops/whooshes on tags, stamp thuds, camera shutters on Polaroids, a tape rewind.
+- Never copy the reference channel's logo, wax seal, watermark, title gag, comment-poll card, scripts, character designs
+  or music; every video designs its own cast and sets.
+
+## Costs
+About 1,000 Kie.ai credits (~$5) per 3 minutes (~80 stills at 6 credits + ~4 music cues at ~120); the RunPod render
+is about $0.02-0.03 per 3 minutes.
