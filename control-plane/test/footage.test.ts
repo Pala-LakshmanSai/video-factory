@@ -67,3 +67,12 @@ describe("style footage", () => {
 		expect((await get("/input/bundle")).status).toBe(404);
 	});
 });
+
+import { runMinFor } from "../src/mcp";
+import { it as it2, expect as expect2 } from "vitest";
+it2("footage renders get at least 2 h of pod lease; registry and stage leases are unchanged", () => {
+	expect2(runMinFor("footage", 195)).toBe(120); // a 3-min skill video (+ host composite) took 33 min
+	expect2(runMinFor("footage", 24 * 60)).toBe(3 * (30 + 10 * 21));
+	expect2(runMinFor("flatglow", 195)).toBe(40);
+	expect2(runMinFor("stage", 1200)).toBe(40);
+});

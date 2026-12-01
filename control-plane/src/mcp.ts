@@ -35,6 +35,15 @@ export async function busySlots(db: D1Database) {
 	return r?.n ?? 0;
 }
 
+/**
+ * Minutes a job's pod may run (token + reaper TTL). Registry styles render at about real time, so the video length
+ * sets it. A stage's duration_s is its own time limit. A footage (skill) render's time does not follow the video's
+ * length (yt-dlp, Blender, a talking-head composite): a 3-min one took 33 min and its 30 min lease expired mid-render
+ * (j_9f381ded1a4049ce). The job's budget cap still bounds a runaway pod.
+ */
+export const runMinFor = (style: string, seconds: number) =>
+	style === "stage" ? Math.ceil(seconds / 60) + 20 : style === "footage" ? Math.max(120, 3 * ttlMinFor(seconds)) : ttlMinFor(seconds);
+
 export async function acquireGpu(e: Env, db: D1Database, a: { style: string; title: string; voiceover: Voiceover; chat_key: string; compute?: "gpu" }, opts: { dev_mode?: string } = {}) {
 	const byKey = () => db.prepare("SELECT * FROM jobs WHERE chat_key = ?").bind(a.chat_key).first<JobRow>();
 	const existing = await byKey();
@@ -78,7 +87,7 @@ export async function submitJob(db: D1Database, jobId: string, scenePlan: unknow
 	// The reaper and the job token enforce it; the pod's own env timer is the max-length backstop (selector.ts).
 	const total = (scenePlan as ScenePlan).scenes.reduce((a, s) => a + s.duration_s, 0);
 	// Style "stage": duration_s is the command's time limit, not a video length; boot + download + upload get 20 min.
-	const runMin = job.style === "stage" ? Math.ceil(total / 60) + 20 : ttlMinFor(total);
+	const runMin = runMinFor(job.style, total);
 	const ttl = Math.ceil((now() - job.created_at) / 60_000) + runMin;
 	const tokenExp = now() + runMin * 60_000;
 	for (let cur = job; ; ) {
@@ -185,7 +194,7 @@ function b64(buf: ArrayBuffer | number[]) {
  */
 const LEASE = "ttl_min = MAX(ttl_min, ?), token_expires_at = CASE WHEN token_expires_at IS NULL THEN NULL ELSE MAX(token_expires_at, ?) END";
 function lease(job: JobRow): [number, number] {
-	const runMin = ttlMinFor((plan(job)?.scenes ?? []).reduce((a, s) => a + s.duration_s, 0));
+	const runMin = runMinFor(job.style, (plan(job)?.scenes ?? []).reduce((a, s) => a + s.duration_s, 0));
 	return [Math.ceil((now() - job.created_at) / 60_000) + runMin, now() + runMin * 60_000];
 }
 
