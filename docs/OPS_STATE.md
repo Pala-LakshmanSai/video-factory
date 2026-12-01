@@ -245,3 +245,4 @@ in Testing with demo9gss as test user, Desktop client; folder "Video Factory" 1r
 unverified, drive.file only; branding links = Worker /about, /privacy, /terms on lakshmansai121.workers.dev), so the
 refresh token does not expire after 7 days. If uploads ever fail with drive_auth, re-run `scripts/google_oauth.py auth`
 (client file scripts/client_secret.json, git-ignored) and put GOOGLE_REFRESH_TOKEN again.
+critical-latitude rounds 4-5 (2026-12-01): j_f0385a5e511e4a3e $0.086, j_e518f50431184243 $0.087, sound stage $0.024; atlas engine gained ridge shading, coastline and shelf colour; board helpers added (showcase.js).
