@@ -194,7 +194,7 @@ export function soundStage({ job, skill, skillsRoot = join(homedir(), ".claude/s
 	const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 	return stageBundle({
 		job, skill, skillDir: join(skillsRoot, skill), withs, npm: true, returns: ["audio"],
-		only: ["cues.js", "voice.wav", ...(existsSync(join(base, "audio")) ? ["audio"] : [])],
+		only: ["cues.js", "voice.wav", ...["audio", "edit.js"].filter((f) => existsSync(join(base, f)))], // cues often read the cut marks from edit.js
 		cmd: ["bash", "-c", `set -e; export HOME="$VF_BUNDLE/with/home" SOUND_LIB="$VF_BUNDLE/with/home/AviationSoundLibrary" ${env.map(q).join(" ")}; node ../skill/engine/sound.js cues.js voice.wav audio`],
 	});
 }
