@@ -94,7 +94,11 @@ async function footageCmd() {
 	if (opt("--host")) { // talking-head host over the style video (docs/host/README.md): composited on the pod after the style's render
 		const hd = resolve(opt("--host"));
 		for (const f of ["host.mp4", "cuts.json"]) if (!existsSync(join(hd, f))) throw new Error(`--host folder needs ${f}: ${hd}`);
-		entries.push(["host/host.mp4", realpathSync(join(hd, "host.mp4"))], ["host/cuts.json", join(hd, "cuts.json")], ["host/host.py", join(REPO, "scripts", "host.py")]);
+		// host.mp4, cuts.json and any overlay pictures cuts.json names (paths relative to it)
+		const ovs = (JSON.parse(readFileSync(join(hd, "cuts.json"), "utf8")).overlays ?? []).map((o) => o.png);
+		for (const f of ovs) if (!existsSync(join(hd, f))) throw new Error(`overlay ${f} named in cuts.json is missing in ${hd}`);
+		entries.push(["host/host.mp4", realpathSync(join(hd, "host.mp4"))], ["host/cuts.json", join(hd, "cuts.json")], ["host/host.py", join(REPO, "scripts", "host.py")],
+			...ovs.map((f) => [`host/${f}`, realpathSync(join(hd, f))]));
 		const out = path.posix.relative(b.manifest.cwd ?? ".", b.manifest.out), up = path.posix.relative(b.manifest.cwd ?? ".", "host");
 		b.manifest.cmd = ["bash", "-c", `set -e; "$@"; python3 ${up}/host.py compose "${out}" ${up}/host.mp4 ${up}/cuts.json "${out}.host.mp4"; mv "${out}.host.mp4" "${out}"`, "host", ...b.manifest.cmd];
 	}

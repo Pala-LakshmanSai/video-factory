@@ -289,3 +289,8 @@ Commits 411f921, 1e1b25e, 22b010c, ea087fb, 8799a58, 6a5cc74, dd166a6 and the fo
 - Known, accepted: a heartbeat reply lost after its write can leave a queued command unseen (TTL/budget bound it);
   team keys can retire prefs and approve/release jobs (teammates are trusted); the install line carries the key
   (shell history, Worker logs) — revoke with `vf access remove`.
+Host intro rule (2026-12-01, pref #55): talking-head videos open with ~30 s of host, overlays only when needed (`cuts.json`
+`overlays`, PNGs from a pod stage; `vf footage --host` ships them; `host.py check` enforces the intro). Host tests:
+2-min j_207329239cfe4c7c, 1-min with intro j_e2e4252ac4db4cad (footage) + stage backup. Footage job j_9f381ded1a4049ce
+hung at 0 % for 35+ min on an RTX PRO 4500 GPU-fallback pod (no events after `rendering`); the same bundle as a stage
+rendered in 2.5 min. Cause not found.

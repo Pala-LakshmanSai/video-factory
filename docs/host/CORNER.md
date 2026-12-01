@@ -14,4 +14,6 @@ their own corner rules (then replace this file).
   no title, label, counter, chart, card or arrow under it. In canvas skills, treat the box rectangle as a reserved
   area when placing items (with `pos: "br", w: 0.30`: x 1248-1824, y 660-984 at 1920x1080) and check stills with
   the box drawn in.
+- **Intro (pref #55):** the first ~30 s are the host full screen, same as full-screen mode (overlays only when
+  needed); the corner box starts after it.
 - Audio as in full-screen mode: the voice is the host video's own audio.

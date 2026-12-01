@@ -12,6 +12,14 @@ screen. Measured on Critical Latitude, used for **every** style when the owner u
 the table it prints is the Cut Sheet below. Section 4's subscribe card / anchor text overlays are optional extras
 drawn by the style's own edit, never over the host's face.
 
+## Owner rule first: the host intro (pref #55, 2026-12-01)
+Whatever the script, the host is on screen for the **intro, about the first 30 s** (one segment from 0 s, ending on a
+sentence end between 25 and 35 s). No b-roll cutaways inside it. Visual overlays over the host (cuts.json
+`overlays`, drawn in the style's own look, in clear space beside the host, never over the face) **only when
+needed**: a key number, a quote, a name or a date the viewer must see. Most intros need zero to two. Punch-in
+alternation still applies (no static hold over 10 s). This replaces the cold-open patterns A/B below. Everything
+after the intro follows the rules in this file; the pacing benchmarks are measured on the part after the intro.
+
 ## Purpose & Input Contract
 
 Use this skill whenever the user uploads:

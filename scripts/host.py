@@ -10,7 +10,9 @@ cuts.json:
   {"mode": "full" | "corner",
    "corner": {"pos": "br", "w": 0.30},                        # corner mode only (defaults shown)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to...",
-                 "scales": [[12.3, 1.0], [15.6, 1.2]]}]}       # full mode: hard zoom cuts, [time, scale]
+                 "scales": [[12.3, 1.0], [15.6, 1.2]]}],      # full mode: hard zoom cuts, [time, scale]
+   "overlays": [{"t0": 4.0, "t1": 9.0, "png": "ov/stat.png"}]}  # drawn OVER the host (full-frame transparent PNGs,
+                                                                  # path relative to cuts.json), 0.25 s fades
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
 retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
 and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
@@ -65,13 +67,23 @@ def check(c, length):
     print(f"\nlength {length:.1f} s, {len(segs)} host cuts, host {share:.0%} of runtime, {per_min:.2f} cuts/min, "
           f"median clip {statistics.median(durs):.1f} s, median gap {statistics.median(gaps) if gaps else 0:.1f} s, "
           f"longest b-roll run {max(gaps + edge):.1f} s")
+    first = segs[0]
+    if first["start"] > 0.5 or not 25 <= first["end"] <= 35:
+        bad.append(f"intro: the host must be on from 0 s for about 30 s (25-35 s), got {ts(first['start'])}-{ts(first['end'])} (pref #55)")
     if c["mode"] != "full":
         return bad
-    short = sum(d <= 4 for d in durs) / len(durs)
-    print(f"short <=4 s {short:.0%}, medium 5-12 s {sum(4 < d <= 12 for d in durs) / len(durs):.0%}, "
-          f"long >=15 s {sum(d >= 15 for d in durs) / len(durs):.0%}")
-    if not 0.13 <= share <= 0.28: bad.append(f"host share {share:.0%} (rule 15-26 %)")
-    if length >= 180 and not 1.2 <= per_min <= 2.1: bad.append(f"{per_min:.2f} host cuts/min (rule 1.4-1.9)")
+    # pacing benchmarks are measured after the intro
+    intro_end = first["end"] if first["start"] <= 0.5 else 0.0
+    rest = [s for s in segs if s["start"] >= intro_end - 0.01 and s is not first]
+    rlen = max(1.0, length - intro_end)
+    durs = [s["end"] - s["start"] for s in rest] or [0.0]
+    share, per_min = sum(durs) / rlen, len(rest) / (rlen / 60)
+    print(f"after the intro: host {share:.0%} of {rlen:.0f} s, {per_min:.2f} cuts/min")
+    short = sum(d <= 4 for d in durs) / max(1, len(durs))
+    print(f"short <=4 s {short:.0%}, medium 5-12 s {sum(4 < d <= 12 for d in durs) / max(1, len(durs)):.0%}, "
+          f"long >=15 s {sum(d >= 15 for d in durs) / max(1, len(durs)):.0%}")
+    if rlen >= 90 and not 0.13 <= share <= 0.28: bad.append(f"host share after the intro {share:.0%} (rule 15-26 %)")
+    if rlen >= 180 and not 1.2 <= per_min <= 2.1: bad.append(f"{per_min:.2f} host cuts/min (rule 1.4-1.9)")
     for a, b in zip(segs, segs[1:]):
         if b["start"] - a["end"] < 3: bad.append(f"b-roll gap {b['start'] - a['end']:.1f} s before {ts(b['start'])} (min 3 s)")
     runs = [(segs[0]["start"], 0.0)] + [(b["start"] - a["end"], a["end"]) for a, b in zip(segs, segs[1:])] + [(length - segs[-1]["end"], segs[-1]["end"])]
@@ -174,6 +186,13 @@ def compose(broll, host, cuts, out):
             fg.append(f"[{last}][l{i}_{j}]overlay={pos}:eof_action=pass:enable='{en}'[v{i}_{j}]")
             last = f"v{i}_{j}"
         i += 1
+    base = os.path.dirname(os.path.abspath(cuts))
+    for o in c.get("overlays", []):  # graphics over the host: full-frame transparent PNGs with short fades
+        args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{o['t1'] + 0.5:.3f}", "-i", os.path.join(base, o["png"])]
+        f = 0.25
+        fg.append(f"[{i}:v]format=rgba,fade=t=in:st={o['t0']:.3f}:d={f}:alpha=1,fade=t=out:st={o['t1'] - f:.3f}:d={f}:alpha=1[o{i}]")
+        fg.append(f"[{last}][o{i}]overlay=0:0:eof_action=pass:enable='between(t,{o['t0']:.3f},{o['t1']:.3f})'[w{i}]")
+        last, i = f"w{i}", i + 1
     threads = os.environ.get("VF_THREADS", "0")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-filter_complex", ";".join(fg), "-map", f"[{last}]", "-map", "0:a?",
            "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p", "-threads", threads, "-c:a", "copy", "-movflags", "+faststart", out]
