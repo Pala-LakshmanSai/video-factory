@@ -7,9 +7,9 @@ A="$(cd "$(dirname "$0")/.." && pwd)"
 M="$(cd "$(git -C "$A" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/.." 2>/dev/null && pwd)"; [ -d "$M/.vf" ] || M="$A"
 B="$(mktemp -d)"
 ROOT="selftest-$(date +%s)"
-DIR=".vf/local/$ROOT"
+DIR="vf-selftest-tmp/$ROOT" # no dot segment: sync refuses roots under .git, .claude, .vf ...
 fail() { echo "FAIL: $*"; node "$A/scripts/vf.mjs" untrack "$ROOT" >/dev/null 2>&1 || true; exit 1; }
-trap 'rm -rf "$B" "$M/$DIR" "$M/.vf/local/conflicts/$ROOT"' EXIT
+trap 'node "$A/scripts/vf.mjs" untrack "$ROOT" >/dev/null 2>&1 || true; rm -rf "$B" "$M/$DIR" "$M/.vf/local/conflicts/$ROOT"; rmdir "$M/vf-selftest-tmp" 2>/dev/null || true' EXIT
 mkdir -p "$B/scripts" "$B/.vf" && cp "$A"/scripts/*.mjs "$B/scripts/" && cp "$A/.vf/config.json" "$B/.vf/"
 vfA() { node "$A/scripts/vf.mjs" "$@"; }
 vfB() { node "$B/scripts/vf.mjs" "$@"; }
@@ -51,6 +51,12 @@ node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f));s.f
 echo c > "$B/$DIR/c.txt"; vfB push >/dev/null 2>&1 || true
 vfB status | grep -q CONFLICT && fail "false conflict for content the server already has"
 vfA pull >/dev/null; [ -f "$M/$DIR/c.txt" ] || fail "new file blocked by a stale entry in the same commit"
+
+# a rename that only changes letter case (one commit: add A.txt + delete a.txt) keeps the file on every machine
+mv "$M/$DIR/a.txt" "$M/$DIR/tmp.txt"; mv "$M/$DIR/tmp.txt" "$M/$DIR/A.txt"; vfA push >/dev/null; vfB pull >/dev/null
+[ "$(cat "$B/$DIR/A.txt")" = A2 ] || fail "case-only rename lost the file on B"
+ls "$B/$DIR" | grep -qx A.txt || fail "case-only rename: B kept the old name"
+vfB push >/dev/null 2>&1; vfA pull >/dev/null; [ "$(cat "$M/$DIR/A.txt")" = A2 ] || fail "case-only rename bounced back to A as a delete"
 
 mv "$M/$DIR" "$M/$DIR.away"; vfA push 2>&1 | grep -q "is missing" || { mv "$M/$DIR.away" "$M/$DIR"; fail "missing folder not guarded"; }
 mv "$M/$DIR.away" "$M/$DIR"

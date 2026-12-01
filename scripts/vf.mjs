@@ -503,7 +503,9 @@ function packFile(asset) {
 const packPath = (asset) => join(PACK_DIR, String(asset).replace(/[^0-9A-Za-z_-]/g, "_")); // "b2:<sha>" has a ':' Windows forbids
 const clearPacks = () => (PACKS.clear(), rmSync(PACK_DIR, { recursive: true, force: true }));
 
-async function downloadBlob(asset, sha, dest, mode, off = null, size = 0) {
+/** expectLocal (sha or null): what `dest` held when the pull decided to replace it. If it changed meanwhile (an edit saved
+ *  during the download), nothing is overwritten: the error leaves the version unsynced and the next pull sees a conflict. */
+async function downloadBlob(asset, sha, dest, mode, off = null, size = 0, expectLocal) {
 	mkdirSync(dirname(dest), { recursive: true });
 	const tmp = join(dirname(dest), `.vf-tmp-${randomBytes(6).toString("hex")}`);
 	try {
@@ -526,6 +528,7 @@ async function downloadBlob(asset, sha, dest, mode, off = null, size = 0) {
 			throw new Error(`checksum mismatch for ${dest} (asset ${asset})`);
 		}
 		chmodSync(tmp, mode & 0o111 ? 0o755 : 0o644);
+		if (expectLocal !== undefined && (await shaOf(dest)) !== expectLocal) throw new Error(`${dest} changed during the download; kept, will sync next time`);
 		renameSync(tmp, dest);
 	} finally {
 		if (existsSync(tmp)) unlinkSync(tmp);
@@ -569,7 +572,8 @@ function statOrNull(abs) {
 function resolveTarget(t) {
 	// Only two places can ever be written: the user's Claude skills folder and this repo (server enforces the same).
 	const m = /^(~\/\.claude\/skills|@repo)\/(.+)$/.exec(t);
-	if (!m || m[2].split("/").some((s) => !s || s === "." || s === "..")) throw new Error(`refusing root target ${t}`);
+	// no dot segments either: a root at @repo/.git/hooks would run a pushed file on the next git merge
+	if (!m || m[2].split("/").some((s) => !s || s.startsWith("."))) throw new Error(`refusing root target ${t}`);
 	const base = m[1] === "@repo" ? MAIN : join(homedir(), ".claude", "skills");
 	return join(base, m[2]);
 }
@@ -753,7 +757,14 @@ async function pull(state) {
 		after = `${last.ver}:${last.rid}`;
 	}
 	if ([...latest.values()].some((r) => !roots.has(r.root))) roots = await fetchRoots(state); // a root added meanwhile
-	const errs = await pool([...latest.values()], PAR, async (r) => {
+	// A rename that only changes letter case arrives as "add Foo.md" + "delete foo.md". On a case-insensitive disk (Mac,
+	// Windows) both name the same file: the delete must re-case it, never unlink it (that lost the file for everyone).
+	const added = new Map([...latest.values()].filter((r) => r.sha).map((r) => [keyOf(r.root, r.path).toLowerCase(), r]));
+	const twinOf = (r) => (r.sha ? null : added.get(keyOf(r.root, r.path).toLowerCase())) ?? null;
+	const rows = [...latest.values()];
+	// Twin deletes run after every add has landed, one phase later, so they can tell "same file" (inode) from "two files".
+	const errs = [];
+	for (const phase of [rows.filter((r) => !twinOf(r)), rows.filter((r) => twinOf(r))]) errs.push(...(await pool(phase, PAR, async (r) => {
 		const k = keyOf(r.root, r.path);
 		const root = roots.get(r.root);
 		if (!root) return; // root removed: leave local files alone
@@ -776,6 +787,13 @@ async function pull(state) {
 			return;
 		}
 		if (!remote) {
+			const twin = twinOf(r);
+			const twinAbs = twin && diskPath(base, twin.path);
+			if (local !== null && twinAbs && statSync(abs).ino === statOrNull(twinAbs)?.ino) {
+				renameSync(abs, twinAbs); // same file on a case-insensitive disk: give it the new case, keep it
+				delete CACHE[abs];
+				return set();
+			}
 			if (local !== null) {
 				unlinkSync(abs);
 				delete CACHE[abs];
@@ -784,12 +802,12 @@ async function pull(state) {
 			}
 			return set();
 		}
-		await downloadBlob(remote.asset, remote.sha, abs, remote.mode, remote.off, remote.size);
+		await downloadBlob(remote.asset, remote.sha, abs, remote.mode, remote.off, remote.size, local);
 		CACHE[abs] = { size: remote.size, mtime: statSync(abs).mtimeMs, sha: remote.sha };
 		report.downloaded++;
 		report.bytes += remote.size;
 		set();
-	});
+	})));
 	for (const [r, e] of errs) report.errors.push(`${r.root}:${r.path}: ${e.message}`);
 	if (!errs.length) state.ver = maxVer; // a failed file is retried on the next pull
 	clearPacks();
@@ -1006,8 +1024,9 @@ function summary(state, rep) {
 
 // ---------------------------------------------------------------- preferences + docs
 async function fetchPrefs(fast = false) {
-	const r = fast // prompt hook: one quick try, never hold up the user's message
-		? await fetch(CFG.api + "/sync/prefs", { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, signal: AbortSignal.timeout(4000) }).then(async (x) => ({ status: x.status, json: await x.json() }))
+	// fast: one try with a deadline (true = 4 s for the prompt hook, a number of ms for session start), never retries
+	const r = fast
+		? await fetch(CFG.api + "/sync/prefs", { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, signal: AbortSignal.timeout(fast === true ? 4000 : fast) }).then(async (x) => ({ status: x.status, json: await x.json() }))
 		: await api("GET", "/sync/prefs");
 	if (r.status !== 200) throw new Error(`prefs: ${r.status}`);
 	return r.json.prefs;
@@ -1474,7 +1493,7 @@ async function hookSessionStart() {
 			userHooks();
 		} catch {} // unreadable settings: left alone; `vf setup` reports it
 	const pid = spawnSelf(["pull", "--quiet", "--log"]);
-	const until = Date.now() + 40_000;
+	const until = Date.now() + 30_000; // + at most 15 s for prefs below: inside the hook's 60 s limit even on a hung network
 	for (;;) {
 		let alive = false;
 		try {
@@ -1499,7 +1518,7 @@ async function hookSessionStart() {
 		lines.push("This machine uses a team access key: it cannot push to git. Do not commit to the repo here; share new styles as skills (they sync by themselves) and preferences with `vf pref add`.");
 	if (last.errors?.length) lines.push(`Sync errors (${last.errors.length}; details: node scripts/vf.mjs status): ${last.errors.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}`);
 	try {
-		const prefs = await fetchPrefs();
+		const prefs = await fetchPrefs(15_000);
 		rememberPrefs(hookSessionId(), prefs);
 		lines.push(
 			"Owner preferences (LIVE, shared by every Claude account; they override older notes). Save new lasting ones with " +

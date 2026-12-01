@@ -19,3 +19,4 @@ renderer/audio/blockworld/samples.tar.gz
 
 # vf sync: per-machine state (docs/SYNC.md)
 .vf/local/
+vf-selftest-tmp/

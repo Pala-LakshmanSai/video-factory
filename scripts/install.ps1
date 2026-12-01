@@ -141,7 +141,7 @@ function Install-VideoFactory {
 
 	Step 'Claude app'
 	# The desktop app is where the person works: install it here so the setup message needs no extra step.
-	if (-not $env:VF_CI -and -not (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") -and -not (winget list -e --id Anthropic.Claude 2>$null | Select-String 'Anthropic.Claude')) {
+	if (-not $env:VF_CI -and -not (Test-Path "$env:LOCALAPPDATA\AnthropicClaude") -and -not (winget list -e --id Anthropic.Claude --accept-source-agreements 2>$null | Select-String 'Anthropic.Claude')) {
 		Install-Pkg 'Anthropic.Claude'
 		if ($LASTEXITCODE -ne 0) { Write-Host '(Claude app did not install; get it from claude.ai/download. Continuing.)' }
 	} else { Write-Host 'present' }
