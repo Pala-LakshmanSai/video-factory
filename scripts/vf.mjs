@@ -1123,13 +1123,23 @@ const here = norm(resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 if (repo && existsSync(vf) && here !== norm(repo) && !here.startsWith(norm(repo) + sep))
 	spawn(process.execPath, [vf, "hook", process.argv[2] === "stop" ? "stop" : "bg-pull"], { detached: true, stdio: "ignore", cwd: repo, windowsHide: true }).unref();
 `;
+const userSettingsFile = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json");
+/** Machines set up before these hooks existed (or after the repo moved) get them at the next session start, unasked. */
+function userHooksCurrent() {
+	try {
+		const dir = join(homedir(), ".video-factory");
+		return readFileSync(join(dir, "hook.mjs"), "utf8") === USER_HOOK && readFileSync(join(dir, "repo"), "utf8") === MAIN && readFileSync(userSettingsFile(), "utf8").includes("video-factory/hook.mjs");
+	} catch {
+		return false;
+	}
+}
 function userHooks() {
 	const dir = join(homedir(), ".video-factory");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, "repo"), MAIN);
 	const shim = join(dir, "hook.mjs");
 	writeFileSync(shim, USER_HOOK);
-	const f = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json");
+	const f = userSettingsFile();
 	let s = {};
 	if (existsSync(f)) s = JSON.parse(readFileSync(f, "utf8")); // unreadable settings: fail this step, never overwrite them
 	s.hooks ??= {};
@@ -1297,6 +1307,10 @@ async function hookSessionStart() {
 	// Never block or fail the session: pull in the background, wait up to 40 s, then print the live context.
 	// Always pull: if a push is still running, the pull waits for it (up to 2 min) instead of being skipped.
 	let note = "";
+	if (!userHooksCurrent())
+		try {
+			userHooks();
+		} catch {} // unreadable settings: left alone; `vf setup` reports it
 	const pid = spawnSelf(["pull", "--quiet", "--log"]);
 	const until = Date.now() + 40_000;
 	for (;;) {

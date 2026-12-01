@@ -72,3 +72,20 @@ jobs:
           foreach ($s in 'gta', 'aviation', 'paper-style', 'doomsday', 'fathom', 'toyautopsy', 'atrium', 'tactical-genius', 'agent-flappy', 'born-in-lore') { if (-not (Test-Path "$HOME\.claude\skills\$s\SKILL.md")) { throw "skill $s missing" } }
           if (-not (Get-ChildItem style-kits -Recurse -File | Select-Object -First 1)) { throw 'style-kits empty' }
           node scripts/vf.mjs status
+      - name: Claude Code hooks run on Windows (Git Bash, the way Claude Code runs them)
+        if: env.VF_KEY != ''
+        shell: bash
+        env:
+          CLAUDE_PROJECT_DIR: ${{ runner.temp }}\video-factory
+        run: |
+          set -euo pipefail
+          out=$(echo '{"session_id":"ci-hooks"}' | node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook session-start)
+          echo "$out" | head -3
+          echo "$out" | grep -q '\[Video Factory sync\]'
+          echo "$out" | grep -q 'Owner preferences (LIVE'
+          echo "$out" | grep -q 'team access key'
+          echo '{"session_id":"ci-hooks"}' | node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook prompt
+          node "$CLAUDE_PROJECT_DIR/scripts/vf.mjs" hook stop
+          test -f "$HOME/.video-factory/hook.mjs" && grep -q 'video-factory/hook.mjs' "$HOME/.claude/settings.json"
+          (cd "$RUNNER_TEMP" && CLAUDE_PROJECT_DIR="$RUNNER_TEMP" node "$HOME/.video-factory/hook.mjs" session-start)
+          echo "hooks OK"
