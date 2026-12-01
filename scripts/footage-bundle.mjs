@@ -180,10 +180,12 @@ export function cleanStage({ video, job, pacing = "medium", repo }) {
 	const model = WHISPER();
 	const withs = [`${resolve(video)}=in/${basename(video)}`, `${join(repo, "scripts", "host.py")}=host.py`];
 	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
+	const prev = join(resolve(job), "edl.json"); // a re-clean of the same take reuses its chunk transcripts
+	if (existsSync(prev)) withs.push(`${prev}=prev/edl.json`);
 	const raw = `"$VF_BUNDLE/with/in/${basename(video)}"`;
 	const b = stageBundle({
 		job, only: null, skillDir: null, withs, skill: "host", returns: ["host.mp4", "edl.json"],
-		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4`],
+		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4`],
 	});
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;

@@ -22,11 +22,12 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
    track; no `--separate` unless there is music under it). Never trim or retime the voice: the host picture must
    stay in sync (host.py also re-aligns each segment by audio, so a style that shifts the voice still syncs).
 2. **Host plan:** from `words.json` / `lines.txt` write `<job>/host/cuts.json` by the mode's rules — always starting
-   with the ~30 s host intro (pref #55; overlays only when needed: full-frame transparent PNGs in the style's look,
+   with the ~30 s host intro from frame 0 (pref #55, #56: the video always opens on the host; overlays only when needed: full-frame transparent PNGs in the style's look,
    drawn by a small script with the style's own helpers as a pod stage into `<job>/host/ov/`, listed in `overlays`,
    kept left/right of the host and off the face — example: style-kits/_host-test/2026-12-01/job2/overlays.js); put the host
    file at `<job>/host/host.mp4`. Check: `python3 scripts/host.py check <job>/host/cuts.json --length <s>` →
-   "rules OK" (full mode).
+   "rules OK". It also checks the clean stage's jump cuts (pref #57, no flicker): host edges near a join go exactly
+   on it (and the style video cuts on that same frame); compose adds the zoom toggles on joins by itself.
 3. **Style video:** make it over the voice as the style's SKILL.md / style doc says. Full mode: during host windows
    the style video is hidden, so plan cheap holds there (no Kie spend) and never land a key graphic inside one.
    Corner mode: keep the box area clear (CORNER.md).

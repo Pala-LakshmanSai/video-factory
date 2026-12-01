@@ -20,6 +20,17 @@ needed**: a key number, a quote, a name or a date the viewer must see. Most intr
 alternation still applies (no static hold over 10 s). This replaces the cold-open patterns A/B below. Everything
 after the intro follows the rules in this file; the pacing benchmarks are measured on the part after the intro.
 
+**The video always opens on the host (pref #56):** frame 0 is the host, never footage, b-roll, a title card or a cold
+open. A style whose normal edit opens on a cold open moves it after the intro.
+
+**No flicker, ever (pref #57).** The clean stage leaves jump cuts in host.mp4 (its join times are tagged in the file).
+`host.py check` and `compose` put a 100 % / 120 % zoom toggle exactly on every join inside a host window (a planned
+zoom within 0.5 s of a join moves onto it) and refuse any two picture cuts (host in/out, zoom, jump cut) closer than
+0.5 s. A host in/out point near a join must sit exactly on the join, and the style video's own cut on the same
+frame. The clean stage keeps no piece shorter than 0.8 s. compose then scans its own output and fails on any two
+picture cuts closer than 0.4 s around the host (`host.py scan <video> <cuts.json>` does the same on any render).
+Never render or deliver past a check or scan failure.
+
 ## Purpose & Input Contract
 
 Use this skill whenever the user uploads:

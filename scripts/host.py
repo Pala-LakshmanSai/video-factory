@@ -3,8 +3,9 @@
 
   python3 host.py plan <raw.mp4> <edl.json> [--pacing tight|medium|loose]   raw take -> what to cut (whisper)
   python3 host.py cut <raw.mp4> <edl.json> <host.mp4>          render the cleaned host video (pod)
-  python3 host.py check <cuts.json> [--length S]              cut sheet + pacing stats against the mode's rules
-  python3 host.py compose <broll.mp4> <host.mp4> <cuts.json> <out.mp4>
+  python3 host.py check <cuts.json> [--length S] [--host host.mp4]   cut sheet + rules (host.mp4 next to cuts.json by default)
+  python3 host.py compose <broll.mp4> <host.mp4> <cuts.json> <out.mp4>   (refuses flicker, scans its output)
+  python3 host.py scan <video.mp4> [cuts.json]                 flash check on a render (host windows only with cuts.json)
 
 cuts.json:
   {"mode": "full" | "corner",
@@ -16,6 +17,9 @@ cuts.json:
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
 retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
 and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
+Jump cuts: cut() tags host.mp4 with its join times; check and compose put a 100/120 % zoom toggle on every join inside a
+host window (planned zoom changes within 0.5 s of one move onto it) and refuse any two picture cuts closer than 0.5 s,
+so a join never flickers next to a zoom or a host in/out cut. Plan keeps no piece under 0.8 s between two joins.
 Times are in the style video's timeline. The style video's own audio is kept; the host picture is lined up with it
 per segment by cross-correlating the host's audio against the style video's audio (numpy), so a style that shifts
 the voice (inserted pauses, a trimmed head) still lands lip-sync.
@@ -24,6 +28,8 @@ import json, os, statistics, subprocess, sys
 
 W, H, FPS = 1920, 1080, 30
 SAFE = 96  # owner layout rule: everything >= 96 px inside the frame
+GAP = 0.5  # no two visible picture cuts (host in/out, zoom change, jump cut at a clean join) closer than this: flicker
+MIN_PIECE = 0.8  # clean stage: no kept piece shorter than this between two joins (two jump cuts in a row)
 
 
 def load(path):
@@ -39,6 +45,58 @@ def load(path):
         assert b["start"] >= a["end"], f"segments overlap at {b['start']}"
     c["segments"] = segs
     return c
+
+
+def joins_of(host):
+    """Jump-cut times in the clean host video (host timeline): from the 'vf_joins' tag cut() writes, else edl.json
+    next to the (real) host file."""
+    try:
+        tag = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags=comment", "-of", "json", host],
+                                        capture_output=True, text=True).stdout or "{}").get("format", {}).get("tags", {}).get("comment", "")
+        if tag.startswith("vf_joins:"):
+            return [float(x) for x in tag[9:].split(",") if x]
+    except (OSError, ValueError):
+        pass
+    edl = os.path.join(os.path.dirname(os.path.realpath(host)), "edl.json")
+    if os.path.exists(edl):
+        return keep_joins(json.load(open(edl))["keep"])
+    return None
+
+
+def keep_joins(keep):
+    n, out = 0, []  # in whole frames: cut() renders each piece as round(dur * FPS) frames
+    for a, b in keep[:-1]:
+        n += round((b - a) * FPS)
+        out.append(n / FPS)
+    return out
+
+
+def picture(c, joins, offs=None):
+    """Full mode: put a zoom toggle (100 % <-> 120 %) on every jump cut inside a host window, so each one reads as a
+    punch-in, and drop planned zoom changes that sit within GAP of one. Then list what still flickers: visible cuts
+    closer than GAP (a join near a host in/out point, two joins close together)."""
+    bad, F = [], lambda t: round(t * FPS)  # compared in whole frames
+    for n, s in enumerate(c["segments"]):
+        off = offs[n] if offs else 0.0
+        js = [j - off for j in joins or [] if s["start"] - GAP < j - off < s["end"] + GAP]
+        inner = [j for j in js if F(s["start"]) < F(j) < F(s["end"])]
+        for j in inner:  # exactly at a host in/out frame the cut to/from b-roll hides the join; a frame off shows it
+            if j - s["start"] < GAP or s["end"] - j < GAP:
+                bad.append(f"jump cut at {ts(j)} is {min(j - s['start'], s['end'] - j):.2f} s from the host "
+                           f"{'in' if j - s['start'] < GAP else 'out'} point {ts(s['start'] if j - s['start'] < GAP else s['end'])}: "
+                           f"put the host edge (and the style video's cut) exactly on {j:.3f} or {GAP} s away from it")
+        if c["mode"] == "full" and inner:
+            marks = [m for m in s["scales"] if not any(abs(m[0] - j) < GAP for j in inner) or m[0] == s["start"]]
+            for j in inner:
+                k = [m for m in marks if m[0] <= j][-1][1]
+                marks.append([j, 1.2 if k == 1.0 else 1.0])
+                marks.sort(key=lambda m: m[0])
+            s["scales"] = marks
+        ev = sorted({round(t, 3) for t in [s["start"], s["end"]] + inner + [t for t, _ in s["scales"]]})
+        for a, b in zip(ev, ev[1:]):
+            if b - a < GAP - 1e-6:
+                bad.append(f"two picture cuts {b - a:.2f} s apart at {ts(a)} ({a:.3f} / {b:.3f}): flicker (min {GAP} s)")
+    return bad
 
 
 def ts(t):
@@ -68,12 +126,17 @@ def check(c, length):
           f"median clip {statistics.median(durs):.1f} s, median gap {statistics.median(gaps) if gaps else 0:.1f} s, "
           f"longest b-roll run {max(gaps + edge):.1f} s")
     first = segs[0]
-    if first["start"] > 0.5 or not 25 <= first["end"] <= 35:
-        bad.append(f"intro: the host must be on from 0 s for about 30 s (25-35 s), got {ts(first['start'])}-{ts(first['end'])} (pref #55)")
+    if first["start"] > 0.5 / FPS or not 25 <= first["end"] <= 35:
+        bad.append(f"intro: the video opens on the host (frame 0) and stays on it for about 30 s (25-35 s), "
+                   f"got {ts(first['start'])}-{ts(first['end'])} (pref #55)")
+    if c.get("_joins") is None:
+        bad.append("jump cuts unknown: put cuts.json next to the clean host.mp4 (or its edl.json) so the joins can be checked")
+    else:
+        bad += picture(c, c["_joins"])
     if c["mode"] != "full":
         return bad
     # pacing benchmarks are measured after the intro
-    intro_end = first["end"] if first["start"] <= 0.5 else 0.0
+    intro_end = first["end"] if first["start"] <= 0.5 / FPS else 0.0
     rest = [s for s in segs if s["start"] >= intro_end - 0.01 and s is not first]
     rlen = max(1.0, length - intro_end)
     durs = [s["end"] - s["start"] for s in rest] or [0.0]
@@ -142,6 +205,12 @@ def compose(broll, host, cuts, out):
     hw, hh, hdur = probe(host)
     offs = offsets(c, broll, host)
     print("host offsets (s):", sorted(set(offs)))
+    joins = joins_of(host)
+    if joins is None:
+        sys.exit("compose: the host's jump cuts are unknown (no vf_joins tag, no edl.json): re-run host.py cut")
+    bad = picture(c, joins, offs)
+    if bad:
+        sys.exit("compose refused, the picture would flicker:\n- " + "\n- ".join(bad))
     if c["mode"] == "full":
         # cover the frame when the host shot is landscape-ish, else fit it over its own blur (phone video)
         def look(k):
@@ -181,7 +250,8 @@ def compose(broll, host, cuts, out):
         shift = f"trim=start={off:.4f},setpts=PTS-STARTPTS" if off >= 0 else f"setpts=PTS-STARTPTS+{-off:.4f}/TB"
         fg.append(f"[{i}:v]{shift},fps={FPS}" + (f",split={len(ks)}" if len(ks) > 1 else "") + "".join(f"[h{i}_{j}]" for j in range(len(ks))))
         for j, k in enumerate(ks):
-            en = "+".join(f"between(t,{a:.3f},{b - 0.5 / FPS:.3f})" for a, b in by_k[k])
+            # whole frames, edges half a frame off: a window starting on a frame never misses it to float rounding
+            en = "+".join(f"between(t,{(round(a * FPS) - 0.5) / FPS:.4f},{(round(b * FPS) - 0.5) / FPS:.4f})" for a, b in by_k[k])
             fg.append(f"[h{i}_{j}]{look(k)}[l{i}_{j}]")
             fg.append(f"[{last}][l{i}_{j}]overlay={pos}:eof_action=pass:enable='{en}'[v{i}_{j}]")
             last = f"v{i}_{j}"
@@ -197,7 +267,25 @@ def compose(broll, host, cuts, out):
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-filter_complex", ";".join(fg), "-map", f"[{last}]", "-map", "0:a?",
            "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p", "-threads", threads, "-c:a", "copy", "-movflags", "+faststart", out]
     subprocess.run(cmd, check=True)
-    print(f"wrote {out}")
+    flashes = flicker_scan(out, [(x["start"], x["end"]) for x in c["segments"]])
+    if flashes:
+        sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #57)")
+    print(f"wrote {out} (flicker scan clean)")
+
+
+def flicker_scan(path, windows=None, big=6.0, short=0.4):
+    """Two picture cuts closer than `short` s (a flash, or a zoom and a jump cut stacked), around host windows
+    when given (b-roll's own fast motion is not judged). Bare jump cuts change too little to see here: picture()
+    prevents those by construction."""
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", "-vf", "scale=160:-1,format=gray,tblend=all_mode=difference,"
+                          "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
+                         capture_output=True, text=True, check=True).stdout
+    import re
+    t = [float(x) for x in re.findall(r"pts_time:([\d.]+)", out)]
+    y = [float(x) for x in re.findall(r"YAVG=([\d.]+)", out)]
+    cuts = [a for a, d in zip(t, y) if d > big]
+    near = lambda x: windows is None or any(s - short <= x <= e + short for s, e in windows)
+    return [a for a, b in zip(cuts, cuts[1:]) if b - a < short and (near(a) or near(b))]
 
 # ---------------------------------------------------------------- raw take clean-up (pauses + retakes)
 PACING = {"tight": 0.18, "medium": 0.35, "loose": 0.6}  # longest pause kept, seconds
@@ -278,30 +366,45 @@ def plan(raw, edl, pacing="medium"):
         if hit is None:
             n += 1
             continue
-        cuts.append([edges[n][0], edges[hit][0]])
+        cuts.append([edges[n][0], edges[hit][0], "retake"])
         log.append({"cut": [round(edges[n][0], 2), round(edges[hit][0], 2)], "dropped": " / ".join(texts[n:hit]), "kept": texts[hit]})
         n = hit  # the kept take may itself be retried again
     for s, e in sil:  # pauses: keep at most keep_pause (head/tail of the take trimmed too)
         if s <= 0.05:
-            cuts.append([0.0, max(0.0, e - 0.15)])
+            cuts.append([0.0, max(0.0, e - 0.15), "edge"])
         elif e >= dur - 0.05:
-            cuts.append([s + 0.4, dur])
+            cuts.append([s + 0.4, dur, "edge"])
         elif e - s > keep_pause:
-            cuts.append([s + keep_pause / 2, e - keep_pause / 2])
+            cuts.append([s + keep_pause / 2, e - keep_pause / 2, "pause"])
     cuts = sorted(c for c in cuts if c[1] - c[0] > 0.02)
-    merged = []
-    for a, b in cuts:
-        if merged and a <= merged[-1][1] + 0.08:
-            merged[-1][1] = max(merged[-1][1], b)
-        else:
-            merged.append([a, b])
-    keep, t = [], 0.0
-    for a, b in merged:
-        if a - t > 0.08:
-            keep.append([round(t, 3), round(a, 3)])
-        t = max(t, b)
-    if dur - t > 0.08:
-        keep.append([round(t, 3), round(dur, 3)])
+    while True:
+        merged = []
+        for a, b, kind in cuts:
+            if merged and a <= merged[-1][1] + 0.08:
+                merged[-1][1] = max(merged[-1][1], b)
+                merged[-1][2] = "retake" if "retake" in (kind, merged[-1][2]) else merged[-1][2]
+            else:
+                merged.append([a, b, kind])
+        keep, t = [], 0.0
+        for a, b, _ in merged:
+            if a - t > 0.08:
+                keep.append([round(t, 3), round(a, 3)])
+            t = max(t, b)
+        if dur - t > 0.08:
+            keep.append([round(t, 3), round(dur, 3)])
+        # a piece shorter than MIN_PIECE between two joins = two jump cuts in a row (flicker): keep the pause before
+        # or after it uncut instead (the longer piece wins), never a retake cut
+        short = [(a, b) for a, b in keep[1:-1] if b - a < MIN_PIECE]
+        drop = None
+        for a, b in short:
+            side = [m for m in merged if m[2] == "pause" and (abs(m[1] - a) < 0.01 or abs(m[0] - b) < 0.01)]
+            if side:
+                drop = min(side, key=lambda m: m[1] - m[0])
+                break
+        if drop is None:
+            break
+        cuts = [x for x in cuts if not (x[2] == "pause" and drop[0] <= x[0] and x[1] <= drop[1])]
+    keep = [[a, round(a + round((b - a) * FPS) / FPS, 4)] for a, b in keep]  # whole frames: joins land on frames
     json.dump({"pacing": pacing, "keep": keep, "retakes": log, "chunks": [[round(a, 2), round(b, 2), tx] for (a, b), tx in zip(edges, texts)]},
               open(edl, "w"), indent=1)
     new = sum(b - a for a, b in keep)
@@ -324,7 +427,8 @@ def cut(raw, edl, out):
     open(fgf, "w").write(script)
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", "[v]", "-map", "[a]",
                     "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", out], check=True)
+                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-metadata", "comment=vf_joins:" + ",".join(f"{j:.3f}" for j in keep_joins(keep)),
+                    "-movflags", "+faststart", out], check=True)
     os.remove(fgf)
     print(f"wrote {out} ({probe_dur(out):.1f} s)")
 
@@ -333,9 +437,22 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["check"] and len(a) >= 2:
         length = float(a[a.index("--length") + 1]) if "--length" in a else 0
-        problems = check(load(a[1]), length)
+        c = load(a[1])
+        hp = a[a.index("--host") + 1] if "--host" in a else os.path.join(os.path.dirname(os.path.abspath(a[1])), "host.mp4")
+        c["_joins"] = joins_of(hp) if os.path.exists(hp) else None
+        problems = check(c, length)
         print("\n" + ("rules OK" if not problems else "RULE BREAKS:\n- " + "\n- ".join(problems)))
         sys.exit(1 if problems else 0)
+    elif a[:1] == ["selftest"]:  # the flicker rules (pref #57)
+        seg = lambda: {"mode": "full", "segments": [{"start": 0.0, "end": 30.0, "scales": [[0.0, 1.0], [9.5, 1.2]]}]}
+        c = seg(); assert picture(c, [9.6, 20.0, 30.0]) == [] and c["segments"][0]["scales"] == [[0.0, 1.0], [9.6, 1.2], [20.0, 1.0]]
+        assert picture(seg(), [29.8]) and picture(seg(), [12.0, 12.3])
+        assert keep_joins([[0.0, 1.01], [2.0, 3.0], [4.0, 5.0]]) == [1.0, 2.0]
+        print("selftest OK")
+    elif a[:1] == ["scan"] and len(a) in (2, 3):  # a rendered video: flashes (around the host windows of cuts.json)
+        f = flicker_scan(a[1], [(x["start"], x["end"]) for x in load(a[2])["segments"]] if len(a) == 3 else None)
+        print("flicker scan clean" if not f else "FLASHES at " + ", ".join(f"{t:.3f}" for t in f))
+        sys.exit(1 if f else 0)
     elif a[:1] == ["plan"] and len(a) >= 3:
         plan(a[1], a[2], a[a.index("--pacing") + 1] if "--pacing" in a else "medium")
     elif a[:1] == ["cut"] and len(a) == 4:
