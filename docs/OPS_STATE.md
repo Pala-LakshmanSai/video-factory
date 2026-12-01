@@ -230,7 +230,9 @@ that return the mp4 through R2: j_3596587cc618432b $0.08, j_5ca7cf7fd25745e2 $0.
 style-kits/_refine/consumer-exposed/2026-12-01/. Worker redeployed at 6f5a532 (version 72ce74be, only the footage style
 summary changed). Workaround while Drive is full: `vf stage --job <job>-cloud --skill <id> --no-skill --cmd
 '["bash","run.sh"]' --get final.mp4` renders a canvas skill's bundle on a pod without the Drive upload. The sound stage
-now ships edit.js too (cues read cut marks from it). This skill's media.js has the slowed-clip `-t` fix.
+now ships edit.js too (cues read cut marks from it). This skill's media.js has the slowed-clip `-t` fix. Audit rounds 6-8 (stages
+j_4f5c1c93f9a64e37, j_c9cf2465e9bb4363, j_ff169e3904c44561, $0.16): no held clip frames (`render.js qa` now checks
+clip lengths), stills keep moving like the reference; RunPod total ≈ $0.94, Kie ≈ 781 credits.
 Drive switched 2026-12-01 ~15:40 IST (owner pref #51): Worker secrets GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN and
 DRIVE_FOLDER_ID now belong to demo9gss@gmail.com (Cloud project video-factory-drive-516410, OAuth app "Video Factory"
 in Testing with demo9gss as test user, Desktop client; folder "Video Factory" 1rEfm09ieavdlDGCxED8PZm9LqNMleLjz;
