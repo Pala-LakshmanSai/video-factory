@@ -123,6 +123,7 @@ describe("watchdog", () => {
 		await watchdog(env, env.DB);
 		expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
 		gone = true;
+		await env.DB.prepare("UPDATE jobs SET admission_at = 0 WHERE id = 'j1'").run(); // a held attempt waits its 90 s turn
 		await watchdog(env, env.DB);
 		expect((await row("p1"))!.deleted_at).toBeTypeOf("number");
 		expect((await getJob(env.DB, "j1"))!.state).toBe("booting");

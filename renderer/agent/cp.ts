@@ -97,7 +97,16 @@ export class ControlPlane {
 	/** Long-poll until a plan arrives. */
 	async spec(): Promise<SpecOut> {
 		for (;;) {
-			const res = await this.req("/spec");
+			let res: Response;
+			try {
+				res = await this.req("/spec");
+			} catch (e) {
+				if (e instanceof Gone) throw e;
+				// A network blip or timeout is not a job failure: the pod TTL bounds this loop.
+				console.log("/spec failed, retrying:", (e as Error).message);
+				await new Promise((r) => setTimeout(r, 5000));
+				continue;
+			}
 			if (res.status === 200) return (await res.json()) as SpecOut;
 			if (res.status !== 204) await new Promise((r) => setTimeout(r, 3000));
 		}

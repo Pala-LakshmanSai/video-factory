@@ -11,7 +11,11 @@ export function run(cmd: string, args: string[], input?: NodeJS.ReadableStream):
 		p.stderr!.on("data", (d) => (stderr = (stderr + d).slice(-20000)));
 		p.on("error", reject);
 		p.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
-		if (input && p.stdin) input.pipe(p.stdin);
+		if (input && p.stdin) {
+			// ffmpeg dying mid-stream (encoder error, OOM) must surface as its exit code, not an uncaught EPIPE.
+			p.stdin.on("error", () => undefined);
+			input.pipe(p.stdin);
+		}
 	});
 }
 

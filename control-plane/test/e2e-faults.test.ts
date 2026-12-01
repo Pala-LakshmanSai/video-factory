@@ -31,6 +31,17 @@ describe.skipIf(!ready())("e2e faults", () => {
 		return { job, info: await h.probe(h.files.get(job.drive_file_id!)!) };
 	}
 
+	it("Drive session error after the final render -> upload retried alone (no re-render) -> done", async () => {
+		const id = await start({ drive_file_id: "vo1" }, "e2eupl01");
+		await submitJob(h.env.DB, id, PLAN);
+		const a = h.spawnAgent({ UPLOAD_RETRY_MS: "500" }, join(h.work, "upl"));
+		await h.waitUntil(id, "preview", "preview_ready");
+		h.knobs.failSessions = 1;
+		const { job } = await finish(id);
+		expect(JSON.parse(job.render_errors)).toEqual({ upload: 1 });
+		expect(a.log().match(/final encode ok/g)).toHaveLength(1);
+	}, 120_000);
+
 	it("pod dies after previews -> watchdog replaces it (new token) -> fresh agent re-renders the stored plan -> done", async () => {
 		const { env, createBodies, deleted, base } = h;
 		const id = await start({ drive_file_id: "vo1" }, "e2edie01");

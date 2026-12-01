@@ -34,7 +34,9 @@ export type ErrorCode =
   | "drive_auth"             // Extension
   | "pod_replacements"       // Extension
   | "md5_mismatch"           // Extension
-  | "stage_failed";          // Extension: a style "stage" command exited non-zero (partial outputs still returned)
+  | "stage_failed"           // Extension: a style "stage" command exited non-zero (partial outputs still returned)
+  | "drive_full"             // Extension: the factory's Google Drive has no space for the final video
+  | "upload_errors";         // Extension: the final video rendered but its Drive upload failed 3 times
 export interface AcquireGpuIn {
   style: string;
   title: string;

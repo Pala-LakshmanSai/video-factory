@@ -214,10 +214,11 @@ async function createPodV2(env: Env, body: Body, exclude: string[], fence?: Fenc
 
 /** Pod per the v2 OpenAPI contract (required: id, name, status, cost, createdAt, …); null if malformed. */
 interface V2Pod { id: string; name: string; status: string; cost: number; createdAt: string; dataCenterId?: string | null; gpu?: { id?: string; vcpuCount?: number } | null }
-const STATUSES = ["PROVISIONING", "STARTING", "RUNNING", "EXITED", "ERROR", "TERMINATED"];
+// Any status string is accepted: a status RunPod adds later (e.g. PAUSED) is a live pod, not a malformed list. A
+// fixed list here once meant one new status would make listPods throw and stop every reaper run.
 function validPod(j: unknown): V2Pod | null {
 	const p = j as Partial<V2Pod> | null;
-	if (!p || typeof p !== "object" || !isStr(p.id) || typeof p.name !== "string" || !STATUSES.includes(p.status as string) || !isNum(p.cost) || typeof p.createdAt !== "string") return null;
+	if (!p || typeof p !== "object" || !isStr(p.id) || typeof p.name !== "string" || !isStr(p.status) || !isNum(p.cost) || typeof p.createdAt !== "string") return null;
 	return p as V2Pod;
 }
 const fromV2 = (p: V2Pod, gpuFallback: string | null = null): CreatedPod => ({

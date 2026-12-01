@@ -153,6 +153,58 @@ describe("happy path: acquire -> submit -> hello -> previews -> approve -> uploa
 	});
 });
 
+describe("upload failures (audit 2026-12-01)", () => {
+	async function atUpload() {
+		const id = await newJob();
+		await submitJob(env.DB, id, PLAN);
+		await agent(id, "/hello", { gpu: "g", vcpu: 8, ram_gb: 32, pod_id: "pod1", data_center: "AP-IN-1" });
+		await agent(id, "/previews", undefined, token(), previews([1, 2]));
+		await approve(env.DB, id);
+		return { id, tok: token() };
+	}
+	it("a full Drive fails the job at once as drive_full (no retries, no re-render)", async () => {
+		const { id, tok } = await atUpload();
+		mockFetch(
+			(u) => (u === "https://oauth2.googleapis.com/token" ? json({ access_token: "at", expires_in: 3599 }) : undefined),
+			(u) => (u.startsWith("https://www.googleapis.com/upload/") ? json({ error: { message: "The user's Drive storage quota has been exceeded.", errors: [{ reason: "storageQuotaExceeded" }] } }, 403) : undefined),
+			(u, i) => (/runpod\.io\/v[12]\/pods\//.test(u) && i.method === "DELETE" ? json({}) : undefined),
+		);
+		expect((await agent(id, "/upload-session", { name: "x", size: 100, md5: "abc" }, tok)).status).toBe(410);
+		const job = (await getJob(env.DB, id))!;
+		expect([job.state, JSON.parse(job.error_json!).code]).toEqual(["failed", "drive_full"]);
+	});
+	it("an expired Drive sign-in holds the finished video (503 X-VF-Hold) for 20 min, then fails drive_auth", async () => {
+		const { id, tok } = await atUpload();
+		mockFetch(
+			(u) => (u === "https://oauth2.googleapis.com/token" ? json({ error: "invalid_grant" }, 400) : undefined),
+			(u, i) => (/runpod\.io\/v[12]\/pods\//.test(u) && i.method === "DELETE" ? json({}) : undefined),
+		);
+		const first = await agent(id, "/upload-session", { name: "x", size: 100, md5: "abc" }, tok);
+		expect([first.status, first.headers.get("X-VF-Hold")]).toEqual([503, "drive_auth"]);
+		expect((await getJob(env.DB, id))!.state).toBe("final_render");
+		vi.advanceTimersByTime(21 * 60_000);
+		expect((await agent(id, "/upload-session", { name: "x", size: 100, md5: "abc" }, tok)).status).toBe(410);
+		expect(JSON.parse((await getJob(env.DB, id))!.error_json!).code).toBe("drive_auth");
+	});
+	it("upload errors count on their own key and fail as upload_errors, not scene-0 render errors", async () => {
+		const { id, tok } = await atUpload();
+		for (let i = 1; i <= CONSTANTS.RENDER_ERROR_RETRIES_MAX; i++) await agent(id, "/error", { stage: "uploading", log_tail: "net" }, tok);
+		const job = (await getJob(env.DB, id))!;
+		expect(JSON.parse(job.render_errors)).toEqual({ upload: CONSTANTS.RENDER_ERROR_RETRIES_MAX });
+		expect(JSON.parse(job.error_json!).code).toBe("upload_errors");
+	});
+	it("approve renews the job token from now (a long review does not expire it mid-render)", async () => {
+		const id = await newJob();
+		await submitJob(env.DB, id, PLAN);
+		await agent(id, "/hello", { gpu: "g", vcpu: 8, ram_gb: 32, pod_id: "pod1", data_center: "AP-IN-1" });
+		await agent(id, "/previews", undefined, token(), previews([1, 2]));
+		vi.advanceTimersByTime(25 * 60_000); // owner reviews for 25 of the 30 min
+		await approve(env.DB, id);
+		vi.advanceTimersByTime(20 * 60_000);
+		expect((await agent(id, "/heartbeat", { stage: "final_render", pct: 10 })).status).toBe(200);
+	});
+});
+
 describe("agent auth", () => {
 	it("repairs only the failed scene of the current final render after the error was shown", async () => {
 		const id = await newJob();

@@ -56,7 +56,7 @@ describe("roots + files", () => {
 	});
 
 	it("validates root targets to the two allowed places", async () => {
-		for (const target of ["~/.ssh/x", "/etc/x", "@repo/../x", "~/.claude/skills/", "@repo"]) {
+		for (const target of ["~/.ssh/x", "/etc/x", "@repo/../x", "~/.claude/skills/", "@repo", "@repo/.git/hooks", "@repo/a/.claude", "~/.claude/skills/.x"]) {
 			expect((await req("/sync/roots", { method: "PUT", json: { name: "x", target } })).status).toBe(400);
 		}
 		expect(validTarget("@repo/style-kits")).toBe(true);
@@ -134,6 +134,10 @@ describe("what a team key may not do", () => {
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "@repo/x" } }, key)).status).toBe(403);
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "~/.claude/skills/gta" } }, key)).status).toBe(200); // unchanged: fine
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "newstyle", target: "~/.claude/skills/newstyle" } }, key)).status).toBe(200);
+		// New roots outside a skill folder, and roots over another root's files, are refused.
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "kit2", target: "@repo/scripts" } }, key)).status).toBe(403);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta2", target: "~/.claude/skills/gta" } }, key)).status).toBe(409);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "sub", target: "~/.claude/skills/gta/x" } })).status).toBe(409);
 		const p = (await (await req("/sync/prefs", { json: { scope: "global", text: "x" } }, key)).json()) as { id: number };
 		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } }, key)).status).toBe(200);
 		const row = await env.DB.prepare("SELECT retired_reason FROM prefs WHERE id = ?").bind(p.id).first<{ retired_reason: string }>();

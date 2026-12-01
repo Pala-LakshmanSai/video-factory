@@ -48,6 +48,20 @@ export async function reaper(env: Env, db: D1Database) {
 	for (const t of tracked) if (!liveIds.has(t.id)) await markPodDeleted(db, t.id, "gone");
 
 	await reconcileCosts(db);
+	await purgePreviews(db);
+}
+
+/**
+ * Preview frames are only needed while a job is open (wait_job shows them); they are ~all of D1's size (a long
+ * video stores ~40 MB). Drop them a day after the job ended, a few jobs per run so no single delete runs long.
+ */
+export async function purgePreviews(db: D1Database) {
+	await db
+		.prepare(
+			"DELETE FROM previews WHERE job_id IN (SELECT j.id FROM jobs j WHERE j.state IN ('done','failed','cancelled') AND j.updated_at < ? AND EXISTS (SELECT 1 FROM previews p WHERE p.job_id = j.id) LIMIT 5)",
+		)
+		.bind(now() - 24 * 3600_000)
+		.run();
 }
 
 /** Daily RunPod balance check (§12: pods are deleted at $0). */

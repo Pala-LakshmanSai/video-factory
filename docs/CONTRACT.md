@@ -44,7 +44,10 @@ export type ErrorCode =
   | "budget"                 // SPEC §10 "budget" / §11 max cost per job
   | "drive_auth"             // Extension
   | "pod_replacements"       // Extension
-  | "md5_mismatch";          // Extension
+  | "md5_mismatch"           // Extension
+  | "stage_failed"           // Extension: a style "stage" command exited non-zero (partial outputs still returned)
+  | "drive_full"             // Extension: the factory's Google Drive has no space for the final video
+  | "upload_errors";         // Extension: the final video rendered but its Drive upload failed 3 times
 ```
 
 ## §4 Contract A — MCP tools (Claude → control plane)

@@ -62,7 +62,7 @@ ARG YTDLP_VERSION=2026.11.23
 ARG UV_VERSION=0.13.10
 ENV UV_TORCH_BACKEND=auto \
     CHROME=/usr/local/bin/chromium
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tini \
  && curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \
  && chmod 755 /usr/local/bin/yt-dlp && printf -- '--js-runtimes node\n' > /etc/yt-dlp.conf \
  && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" | tar -xz --strip-components=1 -C /usr/local/bin \
@@ -122,4 +122,5 @@ RUN TTS_ALLOW_DOWNLOAD=1 node --input-type=module -e "const m = await import('./
 
 RUN useradd --create-home --uid 10001 vf && chown -R vf /app /opt/tts
 USER vf
-ENTRYPOINT ["node", "/app/renderer/agent/main.ts"]
+# tini as PID 1: reaps orphaned Chromium/ffmpeg children (zombies count toward pids.max) and forwards SIGTERM.
+ENTRYPOINT ["/usr/bin/tini", "--", "node", "/app/renderer/agent/main.ts"]

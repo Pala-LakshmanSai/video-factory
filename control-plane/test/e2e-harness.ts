@@ -51,6 +51,7 @@ export async function startHarness() {
 	const createBodies: { env: Record<string, string> }[] = [];
 	const deleted: string[] = [];
 	// Fake Drive: resumable sessions + finished files, bytes in memory.
+	const knobs = { failSessions: 0 }; // Drive answers 500 to the next N session creates
 	const sessions = new Map<string, { size: number; chunks: Buffer[]; got: number; queries: number }>();
 	const files = new Map<string, Buffer>();
 	const agents: Agent[] = [];
@@ -125,6 +126,7 @@ export async function startHarness() {
 		if (url === "https://oauth2.googleapis.com/token") return json({ access_token: "at", expires_in: 3599 });
 		if (hdr.get("Authorization") !== "Bearer at") return new Response("no auth", { status: 401 });
 		if (url.startsWith("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable") && method === "POST") {
+			if (knobs.failSessions > 0 && knobs.failSessions--) return new Response("backend error", { status: 500 });
 			const id = String(++sessionN);
 			sessions.set(id, { size: Number(hdr.get("X-Upload-Content-Length")), chunks: [], got: 0, queries: 0 });
 			return new Response(null, { status: 200, headers: { Location: `${base}/drive-session/${id}` } });
@@ -191,5 +193,5 @@ export async function startHarness() {
 		return { duration: Number(info.format.duration), streams: info.streams };
 	}
 
-	return { env, base, work, createBodies, deleted, sessions, files, spawnAgent, waitUntil, stop, logs, states, probe };
+	return { env, base, work, createBodies, deleted, sessions, files, spawnAgent, waitUntil, stop, logs, states, probe, knobs };
 }

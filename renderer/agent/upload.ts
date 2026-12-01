@@ -12,8 +12,12 @@ export interface UploadDeps {
 	chunk?: number;
 }
 
+// A stalled connection to Drive must not hang the upload (and the paid pod) forever: every request has a deadline.
+const PUT_TIMEOUT_MS = 10 * 60_000; // one 32 MiB chunk at a slow 0.5 Mbit/s still fits
+
 export async function resumableUpload(path: string, size: number, d: UploadDeps): Promise<string> {
-	const f = d.fetch ?? fetch;
+	const raw = d.fetch ?? fetch;
+	const f: typeof fetch = (u, init) => raw(u, { ...init, signal: AbortSignal.timeout(PUT_TIMEOUT_MS) });
 	const CHUNK = d.chunk ?? CONSTANTS.DRIVE_CHUNK_BYTES;
 	const fh = await open(path, "r");
 	try {
@@ -60,8 +64,13 @@ export async function resumableUpload(path: string, size: number, d: UploadDeps)
 					d.log(`session dead (${res.status}); new session, restart from 0`);
 					break;
 				}
-				// 5xx: query and resume
-				const q = await f(uri, { method: "PUT", headers: { "Content-Range": `bytes */${size}` } });
+				// 5xx: query and resume (a failed query counts as a drop: back off and ask again)
+				const q = await f(uri, { method: "PUT", headers: { "Content-Range": `bytes */${size}` } }).catch(() => null);
+				if (!q) {
+					if (++drops > 8) throw new Error("too many dropped chunks");
+					await new Promise((r) => setTimeout(r, 2000 * drops));
+					continue;
+				}
 				if (q.status === 308) offset = nextOffset(q);
 				else if (q.status === 200 || q.status === 201) return ((await q.json()) as { id: string }).id;
 				else break;

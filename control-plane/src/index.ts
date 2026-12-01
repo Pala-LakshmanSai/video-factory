@@ -4,6 +4,7 @@
 //   /admin/*        status page + fault injection, GitHub sign-in cookie
 //   /sync/*         cross-account sync: file index, owner preferences, docs (docs/SYNC.md); GitHub-token auth
 //   crons           watchdog (1 min), reaper + bench finish (5 min), benchmark (Sunday 03:00 UTC)
+import { alert } from "./alerts";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
 import { env } from "cloudflare:workers";
@@ -124,6 +125,12 @@ export default {
 				await fn();
 			} catch (err) {
 				console.error(`${name} failed`, err);
+				// A failing watchdog or reaper means pods may bill unwatched: tell the owner, at most once an hour per job type.
+				const k = `alerted:${name}`;
+				if (!(await e.OAUTH_KV.get(k))) {
+					await e.OAUTH_KV.put(k, "1", { expirationTtl: 3600 });
+					await alert(e, null, `${name} cron failing: ${String((err as Error)?.message ?? err).slice(0, 300)}`);
+				}
 			}
 		};
 		switch (controller.cron) {

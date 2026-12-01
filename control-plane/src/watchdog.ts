@@ -94,7 +94,9 @@ export async function watchdog(env: Env, db: D1Database) {
 	});
 
 	// 2. Budget (cost so far, live pods billed to now).
-	const active = (await db.prepare("SELECT * FROM jobs WHERE state NOT IN ('done','failed','cancelled','queued')").all<JobRow>()).results;
+	// IN over the open states (jobs_state index), never NOT IN: the table only grows and this runs every minute.
+	const open = ["provisioning", "retrying", ...POD_STATES];
+	const active = (await db.prepare(`SELECT * FROM jobs WHERE state IN (${open.map(() => "?").join(",")})`).bind(...open).all<JobRow>()).results;
 	await each(active, "budget", async (job) => {
 		const c = await jobCost(db, job.id);
 		await writeCost(db, job.id, c);
@@ -115,7 +117,12 @@ export async function watchdog(env: Env, db: D1Database) {
 	).results;
 	// Capped per tick, oldest first: each selection makes several RunPod calls, and one Worker run has a subrequest
 	// cap (16 jobs at once overran it). The rest wait a minute; every job keeps getting its turn.
-	await each(stuck, "admission", (j) => selectAndCreate(env, db, j.id));
+	// Every attempt moves the job to the back of the line: a held job (pending delete, unknown create) must not take
+	// a slot every tick ahead of jobs that could start.
+	await each(stuck, "admission", async (j) => {
+		await db.prepare("UPDATE jobs SET admission_at = ? WHERE id = ?").bind(t, j.id).run();
+		return selectAndCreate(env, db, j.id);
+	});
 	let budget = ADMISSIONS_PER_TICK - stuck.length;
 
 	// 4. Queue: promote oldest queued jobs while there are free slots.

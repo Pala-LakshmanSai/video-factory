@@ -95,7 +95,7 @@ async function openScene(browser: Browser, inp: RenderInput, timed: Timed[], k: 
 		// Transitions go through the style's own background, not black: templates exit to that background, so
 		// a fade or slide from it is seamless (a fade from black flashed one dark frame at every join).
 		const bg = typeof tokens?.palette?.bg === "string" ? tokens.palette.bg : "#000";
-		await page.evaluate(async (bg: string) => {
+		await within(page.evaluate(async (bg: string) => {
 			// @ts-ignore
 			if (window.__ready) await window.__ready;
 			// @ts-ignore
@@ -106,7 +106,7 @@ async function openScene(browser: Browser, inp: RenderInput, timed: Timed[], k: 
 			o.style.cssText = "position:fixed;inset:0;opacity:0;pointer-events:none;z-index:2147483647";
 			o.style.background = bg;
 			document.body.appendChild(o);
-		}, bg);
+		}, bg), 120_000, t.scene.n, "template load (window.__ready)");
 	} catch (e) {
 		errors.push(String((e as Error).message));
 	}
@@ -117,8 +117,16 @@ async function openScene(browser: Browser, inp: RenderInput, timed: Timed[], k: 
 	return { page, errors };
 }
 
+/** Templates are outside code: a __ready that never resolves or a __seek that never returns must fail the scene
+ *  (TemplateError -> /error -> revise), not hang the render while heartbeats keep the paid pod alive. */
+function within<T>(p: Promise<T>, ms: number, sceneN: number, what: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new TemplateError(sceneN, `${what} took over ${ms / 1000} s`)), ms)));
+	return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 async function shot(page: Page, errors: string[], sceneN: number, t: number): Promise<Buffer> {
-	await page.evaluate(
+	await within(page.evaluate(
 		({ t, tr }) => {
 			// @ts-ignore
 			window.__seek(t);
@@ -133,7 +141,7 @@ async function shot(page: Page, errors: string[], sceneN: number, t: number): Pr
 		{ t, tr: TRANSITION_S },
 	).catch((e: Error) => {
 		throw new TemplateError(sceneN, `__seek(${t.toFixed(3)}) threw: ${e.message}\n${errors.join("\n")}`);
-	});
+	}), 60_000, sceneN, `__seek(${t.toFixed(3)})`);
 	if (errors.length) throw new TemplateError(sceneN, errors.join("\n"));
 	return page.screenshot({ type: "jpeg", quality: 92 });
 }
@@ -284,7 +292,10 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 				const to = Math.min(total, from + per);
 				if (from >= to) return;
 				const pipe = new PassThrough();
+				let ffExited = false;
+				let wrote = 0;
 				const ff = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(plan.fps), "-c:v", "mjpeg", "-i", "-", ...encoderArgs(enc), "-r", String(plan.fps), join(workDir, `seg_${String(w).padStart(3, "0")}.mp4`)], pipe);
+				void ff.then(() => (ffExited = true));
 				let k = timed.findIndex((t) => from < t.startFrame + t.frames);
 				let cur = await openScene(browser, inp, timed, k);
 				try {
@@ -294,7 +305,10 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 							cur = await openScene(browser, inp, timed, ++k);
 						}
 						const jpeg = await shot(cur.page, cur.errors, timed[k].scene.n, (f - timed[k].startFrame) / plan.fps);
-						if (!pipe.write(jpeg)) await new Promise((r) => pipe.once("drain", r));
+						// ffmpeg gone early: stop feeding it (a dead reader never drains), report its stderr below.
+						if (ffExited) break;
+						wrote++;
+						if (!pipe.write(jpeg)) await Promise.race([new Promise((r) => pipe.once("drain", r)), ff]);
 						if (++done % plan.fps === 0) inp.onProgress?.(Math.round((done / total) * 100), timed[k].scene.n);
 					}
 				} finally {
@@ -303,6 +317,7 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 				}
 				const r = await ff;
 				if (r.code !== 0) throw new Error(`encode segment ${w}: ${r.stderr.slice(-800)}`);
+				if (wrote < to - from) throw new Error(`encode segment ${w}: ffmpeg exited after ${wrote} of ${to - from} frames: ${r.stderr.slice(-800)}`);
 				segments++;
 			}),
 		);

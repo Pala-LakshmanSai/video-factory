@@ -52,8 +52,11 @@ export function validPath(p: unknown): p is string {
 export function validTarget(t: unknown): t is string {
 	if (typeof t !== "string" || t.length > 256) return false;
 	const m = /^(~\/\.claude\/skills|@repo)\/(.+)$/.exec(t);
-	return !!m && validPath(m[2]);
+	// No dot segments: a root at @repo/.git/hooks (or .claude, .github) would let a pushed file run on every machine.
+	return !!m && validPath(m[2]) && !m[2].split("/").some((s) => s.startsWith("."));
 }
+/** One folder can belong to one root only: two roots over the same files push each other's deletions back and forth. */
+const overlaps = (a: string, b: string) => a === b || a.startsWith(b + "/") || b.startsWith(a + "/");
 
 // ---- preferences
 export async function listPrefs(db: D1Database, all = false): Promise<Pref[]> {
@@ -219,9 +222,14 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			if (!ROOT.test(String(b.name))) return bad("name must match " + ROOT);
 			if (!validTarget(b.target)) return bad('target must be "~/.claude/skills/<dir>" or "@repo/<dir>"');
 			if (exclude.length > 50 || !exclude.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100)) return bad("exclude: up to 50 patterns");
-			// Anyone may add a new root (a new style reaches everyone); only the owner may point an existing one elsewhere.
+			// Anyone may add a new skill root (a new style reaches everyone); other targets, and pointing an existing
+			// root elsewhere, are the owner's.
 			const old = await db.prepare("SELECT target FROM sync_roots WHERE name = ?").bind(b.name).first<{ target: string }>();
-			if (old && old.target !== b.target && !(await ownerOnly())) return bad(`${b.name} already syncs ${old.target}; only the owner can change that`, 403);
+			const owner = old?.target === b.target || /^~\/\.claude\/skills\/[^/]+$/.test(String(b.target)) ? null : await ownerOnly();
+			if (owner === false) return bad(old ? `${b.name} already syncs ${old.target}; only the owner can change that` : "only the owner can add a root outside ~/.claude/skills/<dir>", 403);
+			const others = (await db.prepare("SELECT name, target FROM sync_roots WHERE name != ?").bind(b.name).all<{ name: string; target: string }>()).results;
+			const clash = others.find((o) => overlaps(o.target, String(b.target)));
+			if (clash) return bad(`${b.target} overlaps root ${clash.name} (${clash.target})`, 409);
 			await db
 				.prepare("INSERT INTO sync_roots (name, target, exclude_json, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET target = excluded.target, exclude_json = excluded.exclude_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by")
 				.bind(b.name, b.target, JSON.stringify(exclude), Date.now(), by)

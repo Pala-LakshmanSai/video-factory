@@ -8,7 +8,7 @@ import { CONSTANTS, MAX_REUPLOADS } from "./config";
 import {
 	activePod, constantTimeEqual, getJob, jobCost, logEvent, now, plan, sha256Hex, updateJob, voiceover, type JobRow,
 } from "./db";
-import { DriveAuthError, createSession, fileMeta, shareAnyone, streamFile } from "./drive";
+import { DriveAuthError, DriveFullError, createSession, fileMeta, shareAnyone, streamFile } from "./drive";
 import { alert } from "./alerts";
 import { getPackage, packageSha256 } from "./packages";
 import { b2, footageLink, footagePutLink, footageText } from "./blobs";
@@ -28,6 +28,7 @@ const deferOf = (c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) 
 		// No ExecutionContext (local test harness): the awaited call still completes the work.
 	}
 };
+const DRIVE_AUTH_GRACE_MS = 20 * 60_000; // inside the shortest job lease (30 min), so the pod is still authorized
 export const agentApp = new Hono<Ctx>().basePath("/agent/:job");
 
 export const deps = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), pollMs: 2000 };
@@ -160,8 +161,12 @@ agentApp.post("/previews", async (c) => {
 agentApp.post("/upload-session", async (c) => {
 	const job = c.get("job");
 	const body = await c.req.json<UploadSessionIn>();
+	let drill = false;
 	try {
-		if (await hasFault(c.env.DB, job.id, "revoke_drive", true)) throw new DriveAuthError("invalid_grant (revoke_drive fault)");
+		if (await hasFault(c.env.DB, job.id, "revoke_drive", true)) {
+			drill = true; // the Phase 9 drill checks the immediate drive_auth failure path
+			throw new DriveAuthError("invalid_grant (revoke_drive fault)");
+		}
 		let uri = await createSession(c.env, `${job.title}.mp4`, body.size);
 		// Phase 9: hand the pod a session URI whose upload_id Google no longer knows (-> 4xx -> new session).
 		if (await hasFault(c.env.DB, job.id, "expire_upload_session", true)) uri = uri.replace(/upload_id=[^&]+/, "upload_id=expired-by-fault");
@@ -169,7 +174,20 @@ agentApp.post("/upload-session", async (c) => {
 		await logEvent(c.env.DB, job.id, "upload_session", { size: body.size, md5: body.md5 });
 		return c.json({ session_uri: uri });
 	} catch (e) {
+		if (e instanceof DriveFullError) {
+			await failJob(c.env, c.env.DB, job, "drive_full", "Google Drive is full: free space in the factory Drive (or switch Drive account), then render again", deferOf(c));
+			return c.json({ error: "drive_full", cmd: "cancel" }, 410);
+		}
 		if (e instanceof DriveAuthError) {
+			// The render is finished and costly to redo: give the owner DRIVE_AUTH_GRACE_MS to re-authorize Drive
+			// (scripts/google_oauth.py auth) while the pod holds the file and retries, then fail as before.
+			const k = `drive_auth_hold:${job.id}`;
+			const since = drill ? -Infinity : Number(await c.env.OAUTH_KV.get(k)) || 0;
+			if (!since) {
+				await c.env.OAUTH_KV.put(k, String(now()), { expirationTtl: 86400 });
+				await alert(c.env, c.env.DB, `Drive sign-in expired (${e.message}); job ${job.id} holds its finished video for 20 min. Re-run scripts/google_oauth.py auth and put GOOGLE_REFRESH_TOKEN.`, job.id);
+			}
+			if (!since || now() - since < DRIVE_AUTH_GRACE_MS) return c.json({ error: "drive_auth: waiting for re-authorization" }, 503, { "X-VF-Hold": "drive_auth" });
 			await failJob(c.env, c.env.DB, job, "drive_auth", e.message, deferOf(c));
 			return c.json({ error: "drive_auth", cmd: "cancel" }, 410);
 		}
@@ -291,7 +309,9 @@ agentApp.post("/error", async (c) => {
 	const job = c.get("job");
 	const body = await c.req.json<ErrorIn>();
 	const counts = JSON.parse(job.render_errors) as Record<string, number>;
-	const key = String(body.scene ?? 0);
+	// The pod reports a failed Drive upload as stage "uploading": counted on its own key, not as a scene-0 render error.
+	const upload = body.stage === "uploading";
+	const key = upload ? "upload" : String(body.scene ?? 0);
 	counts[key] = (counts[key] ?? 0) + 1;
 	await updateJob(c.env.DB, job.id, {
 		render_errors: JSON.stringify(counts),
@@ -299,7 +319,7 @@ agentApp.post("/error", async (c) => {
 	});
 	await logEvent(c.env.DB, job.id, "render_error", { stage: body.stage, scene: body.scene, n: counts[key] });
 	if (counts[key] >= CONSTANTS.RENDER_ERROR_RETRIES_MAX) {
-		await failJob(c.env, c.env.DB, job, "render_errors", `scene ${key} failed ${counts[key]} times: ${body.log_tail.slice(-300)}`, deferOf(c));
+		await failJob(c.env, c.env.DB, job, upload ? "upload_errors" : "render_errors", `${upload ? "upload" : `scene ${key}`} failed ${counts[key]} times: ${body.log_tail.slice(-300)}`, deferOf(c));
 		return c.json({ cmd: "cancel" });
 	}
 	return c.json({ cmd: "retry" });

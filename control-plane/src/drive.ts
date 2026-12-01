@@ -6,6 +6,8 @@ const DRIVE = "https://www.googleapis.com/drive/v3";
 const KV_KEY = "google_access_token";
 
 export class DriveAuthError extends Error {}
+/** The Drive account is out of storage: retrying cannot help until the owner frees space. */
+export class DriveFullError extends Error {}
 
 export async function accessToken(env: Env): Promise<string> {
 	const cached = await env.OAUTH_KV.get(KV_KEY);
@@ -50,7 +52,11 @@ export async function createSession(env: Env, name: string, size: number): Promi
 		body: JSON.stringify({ name, parents: [env.DRIVE_FOLDER_ID] }),
 	});
 	const loc = res.headers.get("Location");
-	if (!res.ok || !loc) throw new Error(`drive session ${res.status}: ${(await res.text()).slice(0, 200)}`);
+	if (!res.ok || !loc) {
+		const text = (await res.text()).slice(0, 300);
+		if (res.status === 403 && /storageQuotaExceeded|storage quota has been exceeded/i.test(text)) throw new DriveFullError(`drive storage full: ${text}`);
+		throw new Error(`drive session ${res.status}: ${text}`);
+	}
 	return loc;
 }
 

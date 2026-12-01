@@ -37,15 +37,15 @@ async function selfDestruct(reason: string): Promise<never> {
 		const auth = { Authorization: `Bearer ${env.RUNPOD_API_KEY}` };
 		if (id && env.RUNPOD_API_KEY) {
 			const gone = (r: Response | Error) => !(r instanceof Error) && (r.ok || r.status === 404);
-			let del = await fetch(`https://rest.runpod.io/v1/pods/${id}`, { method: "DELETE", headers: auth }).catch((e) => e as Error);
+			let del = await fetch(`https://rest.runpod.io/v1/pods/${id}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(20_000) }).catch((e) => e as Error);
 			log("DELETE pod (v1):", del instanceof Error ? del.message : del.status);
 			if (!gone(del)) {
 				// Scoped keys may be refused by v1 REST; v2 terminates any pod.
-				del = await fetch(`https://api.runpod.io/v2/pods/${id}`, { method: "DELETE", headers: auth }).catch((e) => e as Error);
+				del = await fetch(`https://api.runpod.io/v2/pods/${id}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(20_000) }).catch((e) => e as Error);
 				log("DELETE pod (v2):", del instanceof Error ? del.message : del.status);
 			}
 			if (!gone(del)) {
-				const stop = await fetch(`https://rest.runpod.io/v1/pods/${id}/stop`, { method: "POST", headers: auth }).catch((e) => e as Error);
+				const stop = await fetch(`https://rest.runpod.io/v1/pods/${id}/stop`, { method: "POST", headers: auth, signal: AbortSignal.timeout(20_000) }).catch((e) => e as Error);
 				log("POST stop:", stop instanceof Error ? stop.message : stop.status);
 			}
 		} else log("no RUNPOD_POD_ID / RUNPOD_API_KEY: not on RunPod, just exiting");
@@ -260,14 +260,28 @@ async function main() {
 			const te = e instanceof TemplateError ? e : null;
 			if (te && faults.renderErrorScene === te.scene) faults.renderErrorScene = null; // inject once
 			log(`${stage} failed:`, (e as Error).message);
-			const { cmd } = await cp.error({ stage, ...(te ? { scene: te.scene } : {}), log_tail: (te?.logTail ?? (e as Error).stack ?? String(e)).slice(-4000) });
+			const report = { stage, ...(te ? { scene: te.scene } : {}), log_tail: (te?.logTail ?? (e as Error).stack ?? String(e)).slice(-4000) };
+			let cmd = "retry";
+			for (let i = 0; ; i++) {
+				try {
+					cmd = (await cp.error(report)).cmd;
+					break;
+				} catch (err) {
+					if (err instanceof Gone) throw err;
+					if (i >= 4) {
+						log("could not report the error, retrying the step anyway:", (err as Error).message);
+						break;
+					}
+					await sleep(10_000);
+				}
+			}
 			if (cmd === "cancel") push("cancel");
-			else if (!te) setTimeout(() => push(stage === "preview" ? "previews" : stage === "final_render" ? "render_final" : "previews"), 5000);
+			else if (!te) setTimeout(() => push(stage === "final_render" ? "render_final" : stage === "uploading" ? "reupload" : "previews"), stage === "uploading" ? Number(env.UPLOAD_RETRY_MS) || 30_000 : 5000); // UPLOAD_RETRY_MS: tests only
 			return false;
 		}
 	};
 
-	let lastUpload = null as { file: string; fileId: string; md5: string; size: number } | null;
+	let lastUpload = null as { file: string; md5: string; size: number } | null; // the rendered final, kept for re-uploads
 	// Scenes whose previews the control plane has. A round that failed posted nothing, so a later
 	// rerender:<n> must also preview every scene still missing (else preview_ready shows only scene n).
 	const previewed = new Set<number>();
@@ -285,14 +299,23 @@ async function main() {
 			for (const n of scenes ?? spec.scenes.map((s) => s.n)) previewed.add(n);
 		});
 	let resumeReport: Promise<unknown> | null = null;
-	const doFinal = () =>
-		attempt("final_render", async () => {
-			const file = spec.style === "footage" ? await footageRender(spec)
-				: await renderFinal(input(spec, await stylesFor(spec), scores ? await scores.forFinal(spec) : voice!)); // forFinal throws on a stale or wrong-length score
-			const { md5, size } = await md5File(file);
-			status.stage = "uploading";
-			const fileId = await resumableUpload(file, size, {
-				newSession: async () => (await cp.uploadSession({ name: `${spec.style}.mp4`, size, md5 })).session_uri,
+	// The upload is its own step: a failed upload (Drive error, network) retries the upload of the file already
+	// rendered ("reupload"), never a full re-render, and the control plane counts it apart from scene errors.
+	const doUpload = (u: { file: string; md5: string; size: number }) =>
+		attempt("uploading", async () => {
+			const fileId = await resumableUpload(u.file, u.size, {
+				newSession: async () => {
+					// X-VF-Hold: the control plane is waiting for the owner (e.g. Drive re-authorization); the file is kept.
+					for (;;) {
+						try {
+							return (await cp.uploadSession({ name: `${spec.style}.mp4`, size: u.size, md5: u.md5 })).session_uri;
+						} catch (e) {
+							if (!(e instanceof Held)) throw e;
+							log("upload session held, retrying in 60 s:", (e as Error).message);
+							await sleep(60_000);
+						}
+					}
+				},
 				log,
 				// With the drop fault armed, use 1 MiB chunks (a Drive-valid multiple of 256 KiB) so a normal
 				// few-MB render spans several chunks and the drop lands mid-file (positive-offset resume).
@@ -308,9 +331,16 @@ async function main() {
 			if (resumeReport) await Promise.race([resumeReport, sleep(5000)]);
 			faults.dropAfterChunk = null;
 			status.stage = "verifying";
-			await cp.done({ file_id: fileId, md5, size });
-			lastUpload = { file, fileId, md5, size };
+			await cp.done({ file_id: fileId, md5: u.md5, size: u.size });
 		});
+	const doFinal = async () => {
+		const ok = await attempt("final_render", async () => {
+			const file = spec.style === "footage" ? await footageRender(spec)
+				: await renderFinal(input(spec, await stylesFor(spec), scores ? await scores.forFinal(spec) : voice!)); // forFinal throws on a stale or wrong-length score
+			lastUpload = { file, ...(await md5File(file)) };
+		});
+		if (ok && lastUpload) await doUpload(lastUpload);
+	};
 
 	await doPreviews();
 	// 4. commands from heartbeats
@@ -322,18 +352,7 @@ async function main() {
 		if (cmd === "previews") await doPreviews();
 		else if (cmd.startsWith("rerender:")) await doPreviews([Number(cmd.split(":")[1])]);
 		else if (cmd === "render_final") await doFinal();
-		else if (cmd === "reupload" && lastUpload) {
-			const u: { file: string; md5: string; size: number } = lastUpload;
-			await attempt("uploading", async () => {
-				const fileId = await resumableUpload(u.file, u.size, {
-					newSession: async () => (await cp.uploadSession({ name: `${spec.style}.mp4`, size: u.size, md5: u.md5 })).session_uri,
-					log,
-					chunk: UPLOAD_CHUNK,
-				});
-				status.stage = "verifying";
-				await cp.done({ file_id: fileId, md5: u.md5, size: u.size });
-			});
-		}
+		else if (cmd === "reupload" && lastUpload) await doUpload(lastUpload);
 		status.stage = "idle";
 	}
 }

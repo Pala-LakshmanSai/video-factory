@@ -361,13 +361,17 @@ describe("deletePod / listPods", () => {
 		["hasNextPage without a cursor", { pods: [], pagination: { nextCursor: null, hasNextPage: true } }],
 		["pods not an array", { pods: {}, pagination: { nextCursor: null, hasNextPage: false } }],
 		["a Pod without cost", { pods: [{ id: "1", name: "vf-a", status: "RUNNING", createdAt: "x" }], pagination: { nextCursor: null, hasNextPage: false } }],
-		["a Pod with an unknown status", v2list([v2pod({ id: "1", status: "WEIRD" })])],
+		["a Pod with no status", v2list([v2pod({ id: "1", status: "" })])],
 	] as const) {
 		it(`listPods rejects a malformed page: ${label}`, async () => {
 			mockFetch((u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(page) : undefined));
 			await expect(listPods(env)).rejects.toThrow(/malformed|without nextCursor/);
 		});
 	}
+	it("listPods keeps a pod whose status RunPod added later (a new status must not stop the reaper)", async () => {
+		mockFetch((u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([v2pod({ id: "1", status: "PAUSED" })])) : undefined));
+		expect((await listPods(env)).map((p) => p.id)).toEqual(["1"]);
+	});
 	it("listPods rejects an endless cursor chain as incomplete", async () => {
 		let n = 0;
 		mockFetch((u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([], `c${++n}`)) : undefined));

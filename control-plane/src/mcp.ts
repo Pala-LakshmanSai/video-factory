@@ -178,14 +178,25 @@ function b64(buf: ArrayBuffer | number[]) {
 	return btoa(s);
 }
 
+/**
+ * Review time (previews, revises, approve) must not use up the pod's run time: a long review once let the job token
+ * expire mid-render (401 -> pod gone -> re-rent and re-render). Each review write renews token and TTL from now in
+ * the same conditional UPDATE, only ever extending them; an idle preview_ready still ends at the TTL as before.
+ */
+const LEASE = "ttl_min = MAX(ttl_min, ?), token_expires_at = CASE WHEN token_expires_at IS NULL THEN NULL ELSE MAX(token_expires_at, ?) END";
+function lease(job: JobRow): [number, number] {
+	const runMin = ttlMinFor((plan(job)?.scenes ?? []).reduce((a, s) => a + s.duration_s, 0));
+	return [Math.ceil((now() - job.created_at) / 60_000) + runMin, now() + runMin * 60_000];
+}
+
 export async function approve(db: D1Database, jobId: string) {
 	const job = await getJob(db, jobId);
 	if (!job) return { error: `no job ${jobId}` };
 	if (job.state !== "preview_ready") return { error: `approve needs state preview_ready, job is ${job.state}; keep calling wait_job` };
 	// One conditional write: approval, its command and the state move together, only for the preview round that was
 	// read. A revise that lands first changes state/qa_rounds, so this writes nothing (and vice versa).
-	const r = await db.prepare("UPDATE jobs SET approved = 1, pending_cmd = 'render_final', state = 'final_render', updated_at = ? WHERE id = ? AND state = 'preview_ready' AND qa_rounds = ?")
-		.bind(now(), job.id, job.qa_rounds).run();
+	const r = await db.prepare(`UPDATE jobs SET approved = 1, pending_cmd = 'render_final', state = 'final_render', ${LEASE}, updated_at = ? WHERE id = ? AND state = 'preview_ready' AND qa_rounds = ?`)
+		.bind(...lease(job), now(), job.id, job.qa_rounds).run();
 	if (r.meta.changes !== 1) return { error: "job changed before approve (a revise_scene or render progress landed first); call wait_job" };
 	await logEvent(db, job.id, "state", { from: "preview_ready", to: "final_render" });
 	return { state: "final_render" as const };
@@ -221,19 +232,19 @@ export async function reviseScene(db: D1Database, jobId: string, scene: number, 
 			return { error: `revise_scene during final_render requires a reported final render error for scene ${scene}` };
 		}
 		const result = await db.prepare(
-			"UPDATE jobs SET state = 'rerendering', plan_json = ?, pending_cmd = ?, rerender_scene = ?, qa_rounds = qa_rounds + 1, approved = 0, last_render_error = NULL, updated_at = ? " +
+			`UPDATE jobs SET state = 'rerendering', plan_json = ?, pending_cmd = ?, rerender_scene = ?, qa_rounds = qa_rounds + 1, approved = 0, last_render_error = NULL, ${LEASE}, updated_at = ? ` +
 			"WHERE id = ? AND state = 'final_render' AND qa_rounds = ? AND ? = (SELECT MAX(id) FROM events WHERE job_id = ? AND kind IN ('state', 'render_error'))",
-		).bind(JSON.stringify(next), cmd, rerender, now(), job.id, job.qa_rounds, last.id, job.id).run();
+		).bind(JSON.stringify(next), cmd, rerender, ...lease(job), now(), job.id, job.qa_rounds, last.id, job.id).run();
 		if (result.meta.changes !== 1) return { error: "job changed while repairing final render; call wait_job" };
 		await logEvent(db, job.id, "state", { from: "final_render", to: "rerendering", scene });
-		return { state: "rerendering" as const, scene };
+			return { state: "rerendering" as const, scene };
 	}
 	// One conditional write: plan, command, round and state together, only if the job is still in the state and round
 	// we read. Losing to approve (or to render progress) writes nothing.
 	if (!canTransition(job.state, "rerendering")) return { error: `revise_scene needs a preview, job is ${job.state}` };
 	const r = await db.prepare(
-		"UPDATE jobs SET state = 'rerendering', plan_json = ?, pending_cmd = ?, rerender_scene = ?, qa_rounds = qa_rounds + 1, updated_at = ? WHERE id = ? AND state = ? AND qa_rounds = ?",
-	).bind(JSON.stringify(next), cmd, rerender, now(), job.id, job.state, job.qa_rounds).run();
+		`UPDATE jobs SET state = 'rerendering', plan_json = ?, pending_cmd = ?, rerender_scene = ?, qa_rounds = qa_rounds + 1, ${LEASE}, updated_at = ? WHERE id = ? AND state = ? AND qa_rounds = ?`,
+	).bind(JSON.stringify(next), cmd, rerender, ...lease(job), now(), job.id, job.state, job.qa_rounds).run();
 	if (r.meta.changes !== 1) return { error: `job changed while revising (now ${(await getJob(db, job.id))?.state}); call wait_job` };
 	await logEvent(db, job.id, "state", { from: job.state, to: "rerendering", scene });
 	return { state: "rerendering" as const, scene };

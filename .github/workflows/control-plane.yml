@@ -5,6 +5,7 @@ on:
       - "control-plane/**"
       - "packages/**"
       - ".github/workflows/control-plane.yml"
+      - ".github/workflows/renderer.yml"
   workflow_dispatch:
 jobs:
   test:
@@ -20,3 +21,9 @@ jobs:
       - run: npm ci --legacy-peer-deps --no-audit --no-fund
       - run: npx tsc --noEmit
       - run: npx vitest run
+      - name: Worker pin equals the renderer workflow's PINNED image
+        run: |
+          w=$(grep -o 'video-renderer@sha256:[0-9a-f]\{64\}' wrangler.jsonc | cut -d@ -f2)
+          r=$(grep -o 'PINNED: sha256:[0-9a-f]\{64\}' ../.github/workflows/renderer.yml | cut -d' ' -f2 | sort -u)
+          echo "wrangler: $w"; echo "renderer.yml: $r"
+          test -n "$w" && test "$w" = "$r"
