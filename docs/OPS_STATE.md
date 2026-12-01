@@ -184,3 +184,11 @@ the selector fell back to RTX 4090 secure pods (EU-RO-1, $0.89/h, 7-14 vCPU quot
   capacity retried for 10 min; watchdog runs <= 6 selections per tick). Re-test: 16/16 done, first 50 s, median ~7 min,
   last ~17 min (6 admissions/min + RunPod CPU scarcity).
 - Vagon (Windows 11, demo9's Vagon) used for a real-PC install test 2026-12-01; shut down afterwards.
+aviation and paper-style pod renders qualified 2026-12-01 through `render_on_pod.py`: aviation-dev/v1 (83.3 s, 60 fps,
+4998 frames, sound bed rebuilt on the pod from the shipped library at -27.2 LUFS = the Mac's bed-v2) j_7abf2ecbbd634304
+4.2 min $0.07; paper-style approved-look part 1 (88.3 s, 2649 frames = FRAMES, puppeteer + chromium) j_089e2bfbb5f441e0
+2.4 min $0.04; paper-style `finish_part.py` mix + previews on a pod j_9bc2a9ac6b9348d2 $0.02. First aviation try failed
+because run code reads `reference/geo`: render_on_pod.py now ships reference/ (without stills/sheets) and never falls
+back to the Mac when render.sh itself fails on the pod (it returns the log); it retries once, then renders locally only
+when RunPod is unavailable. GPU fallback pods keep minVCPUPerGPU 8 (a 16-vCPU first attempt would double v2 create
+calls per region; reliability first).

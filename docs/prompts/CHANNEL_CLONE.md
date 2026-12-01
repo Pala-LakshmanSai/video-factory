@@ -86,6 +86,9 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
      their loudness.
    - Renders run on RunPod through the footage job kind. Follow fathom SKILL.md step 8: bundle.sh -> `vf footage`
      -> acquire_gpu {style:"footage"} -> submit_job -> check the 12 preview frames -> approve -> wait.
+   - Every other compute step (voice timing and demucs, Kie/Suno batches, keying, maps, test stills, sound mix) runs
+     on a pod too (owner pref #35): `vf stage` (docs/KIT_WORKFLOW.md "Pod stages"). Give the new SKILL.md a
+     "Where each step runs" section like fathom's, with this style's exact `vf stage` commands, and use them yourself.
 
 4. SAMPLE OVER THEIR OWN VOICE (an apples-to-apples test)
    - Take the first ~3:15 of their most-viewed video. Separate the voice (`prepare_voice.mjs --separate` or

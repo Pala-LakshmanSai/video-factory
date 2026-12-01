@@ -117,7 +117,8 @@ demucs venv on first use; `UV_TORCH_BACKEND=auto`), python3 numpy/scipy/soundfil
 | Footage download / catalog / cut | | `vf stage --job <job> --skill <id> --only footage --cmd '["python3","../skill/scripts/footage/<script>.py",...]' --get footage` |
 | Sound mix | `vf stage sound --job <job> --skill <id>` | (inside the part render / join) |
 | Blender | inside atrium's footage render, `compute:"gpu"` | |
-| Part render (`broll.mp4`) | | `vf stage --job <run folder> --skill <id> --no-skill --only work,footage --cmd '["bash","-c","<the run's HOW-I-MADE-IT render lines>"]' --get broll.mp4` |
+| Part render (`broll.mp4`) | | automatic: the sealed run writes `render.sh` and calls `render_on_pod.py` (in each run folder): pod render + `contact-sheet.jpg` back; a failing `render.sh` returns the pod's log (no local re-render); local only when RunPod is unavailable twice |
+| Part finish | | `finish_part.py` (paper-style: mix + PREVIEW + PREVIEW-small on a pod; gta/aviation only remux, no encode) |
 | Final render | `vf footage` + MCP (above) | `vf footage --dir <job> --cmd '["python3","join_parts.py",...]'` + MCP, or a stage returning the mp4 |
 
 Stays on the Mac (light): Claude writing (shot lists, edits, sealed `claude` runs that write a part's code), a few test
