@@ -67,3 +67,59 @@ Pod image needs for a skill: ffmpeg (BtbN static, x264 + NVENC), python3 with nu
 (Playwright headless shell, also on PATH as `chromium`), Noto/DejaVu fonts. A skill needing more (pip/npm packages) must install them in its command or the image.
 Bundles are not garbage-collected by `vf gc` (prefix `footage/`, separate from synced files); delete old ones in R2 by
 hand if storage grows (ponytail: add an R2 lifecycle rule on `footage/` if that happens).
+
+## Pod stages: every compute stage of a skill style on RunPod (`vf stage`)
+
+Owner goal (2026-12-01): the Mac only orchestrates (Claude writes scripts, plans and edits, looks at previews); every
+compute stage of every skill style runs on a pod, so one machine can drive dozens of videos at once. Registry style
+`stage` is a pod job that runs one command over an uploaded bundle and **returns files** into the job folder (no
+previews, no approve, no Drive). The final render stays the `footage` job above (preview, approve, Drive).
+
+```
+node scripts/vf.mjs stage voice <audio> --job <job> --skill <id> [-- <prepare_voice args>]   # word timings
+node scripts/vf.mjs stage sound --job <job> --skill <id> [--env NAME=value]                   # engine/sound.js mix
+node scripts/vf.mjs stage --job <job> --skill <id> [--only a,b] [--with path[=name]]... [--npm] \
+     --cmd '<argv json>' --get <paths> [--compute gpu] [--minutes 30] [--title t] [--no-wait]
+node scripts/vf.mjs stage --resume <job_id> --job <job>                                      # wait/download again
+```
+
+- Bundle: `job/` = the job folder (or only the `--only` paths in it; none for `voice`), `skill/` = the skill folder
+  without node_modules (so `kie.mjs` finds `secrets/kie.key` and scripts find `../engine`), `with/<name>` = any other
+  file or folder (`$VF_BUNDLE` on the pod is the bundle root). The command runs in `job/` with `VF_THREADS` = the pod's
+  vCPUs; `--npm` first runs `npm install` in `skill/engine` and links `skill/scripts/node_modules` (for
+  `@napi-rs/canvas`: key.mjs, fgmask.mjs, thicken.mjs, sheet.mjs, sound.js, render.js).
+- `--get`: job-relative files or folders that come back (sha256-checked; unchanged files are not downloaded again).
+  A failed command still returns what it wrote (a paid Kie batch that stopped halfway keeps its pictures), prints the
+  log tail and exits 1. Ctrl-C cancels the pod. `--no-wait` prints the job id; `--resume` picks it up later, so many
+  stages for many videos can run at once (MAX_PODS_AT_ONCE pods; the rest queue).
+- Time limit: `--minutes` (default 30) is the command's limit; the pod gets 20 more minutes for boot and transfers.
+  Budget cap per job: $1 + $0.15 per minute of that limit (the watchdog fails a job above it).
+- Files travel through R2 `footage/<sha256>`: the whisper model (1.6 GB) and the sound library (1.3 GB) are uploaded
+  once and reused by every later stage.
+- Worker API (owner GitHub token or access key): `POST /sync/stage {bundle, skill, title, minutes, compute?}`,
+  `GET /sync/stage/<job>`, `POST /sync/stage/<job>/cancel`; pod: `POST /agent/<job>/output` (signed PUT links),
+  `POST /agent/<job>/result`.
+
+Pod image tools for stages (renderer/Dockerfile): whisper-cli 1.8.4 (same release as the Macs, portable AVX2 build,
+`--dtw` for gta-family word timing), yt-dlp (node as its JavaScript runtime), uv (`prepare_voice.mjs --separate` makes its
+demucs venv on first use; `UV_TORCH_BACKEND=auto`), python3 numpy/scipy/soundfile, node 22, ffmpeg, `chromium`
+(also `$CHROME` for puppeteer-core), Blender is fetched by atrium's `engine/blender/get.sh` on GPU pods.
+
+### Which stage runs where, per style family
+
+| Stage | Canvas skills (fathom, atrium, oversimplified, tactical-genius, agent-flappy, toyautopsy, born-in-lore) | gta, aviation, paper-style, doomsday |
+|---|---|---|
+| Voice timing (+ demucs) | `vf stage voice <audio> --job <job> --skill <id> [-- --separate]` | `vf stage voice <audio> --job <job> --skill <id> -- --script <script.txt>` (doomsday uses gta's) |
+| Kie stills/clips | `vf stage --job <job> --skill <id> --only assets --cmd '["node","../skill/scripts/kie.mjs","batch","assets/img.json","--conc","8"]' --get assets --minutes 60` | (no Kie) |
+| Keying / thicken / fgmask | `vf stage --job <job> --skill <id> --npm --only assets/<in> --cmd '["node","../skill/scripts/key.mjs","assets/<in>","--out","assets/cut"]' --get assets/cut` | |
+| Suno music | `vf stage --job <job> --skill <id> --only audio/music.json --cmd '["node","../skill/scripts/music.mjs","audio/music.json","audio/music"]' --get audio --minutes 20` | |
+| Map/geo pre-build | `vf stage --job <job> --skill <id> --npm --cmd '["node","-e","require(\"./edit.js\").build()"]' --get geo` (+ the skill's engine env var) | |
+| Footage download / catalog / cut | | `vf stage --job <job> --skill <id> --only footage --cmd '["python3","../skill/scripts/footage/<script>.py",...]' --get footage` |
+| Sound mix | `vf stage sound --job <job> --skill <id>` | (inside the part render / join) |
+| Blender | inside atrium's footage render, `compute:"gpu"` | |
+| Part render (`broll.mp4`) | | `vf stage --job <run folder> --skill <id> --no-skill --only work,footage --cmd '["bash","-c","<the run's HOW-I-MADE-IT render lines>"]' --get broll.mp4` |
+| Final render | `vf footage` + MCP (above) | `vf footage --dir <job> --cmd '["python3","join_parts.py",...]'` + MCP, or a stage returning the mp4 |
+
+Stays on the Mac (light): Claude writing (shot lists, edits, sealed `claude` runs that write a part's code), a few test
+stills, contact sheets of a handful of pictures, API calls that return at once (`kie.mjs credits`), looking at previews.
+Local commands stay the fallback when RunPod is down.

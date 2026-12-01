@@ -5,7 +5,7 @@ import { env, waitUntil } from "cloudflare:workers";
 import { z } from "zod";
 import { ttlMinFor, type JobState, type PreviewLabel, type Scene, type ScenePlan, type Voiceover, type WaitJobOut } from "../../packages/contract/src/index";
 import { CONSTANTS, MAX_PODS_AT_ONCE, STYLES } from "./config";
-import { STYLE_REGISTRY } from "../../packages/contract/src/styles";
+import { BUNDLE_STYLES, STYLE_REGISTRY } from "../../packages/contract/src/styles";
 import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, type JobRow } from "./db";
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
@@ -44,7 +44,7 @@ export async function acquireGpu(e: Env, db: D1Database, a: { style: string; tit
 	const audio = STYLE_REGISTRY[a.style]?.audio;
 	if ("none" in a.voiceover && audio === "voiceover") throw new Error(`voiceover {none: true} is only for caption-led styles; style "${a.style}" needs text or drive_file_id`);
 	if (audio === "bundle" && !("none" in a.voiceover)) throw new Error(`style "${a.style}" brings its own sound in the footage bundle: pass voiceover {none: true}`);
-	if (a.compute && a.style !== "footage") throw new Error(`compute "${a.compute}" is only for style "footage" (bundles that render 3D on the GPU)`);
+	if (a.compute && !BUNDLE_STYLES.includes(a.style)) throw new Error(`compute "${a.compute}" is only for style "footage" or "stage" (bundles that render 3D on the GPU)`);
 	const id = randomId("j_");
 	const state: JobState = (await busySlots(db)) >= MAX_PODS_AT_ONCE ? "queued" : "provisioning";
 	const t = now();
@@ -69,16 +69,18 @@ export async function submitJob(db: D1Database, jobId: string, scenePlan: unknow
 	if (errs.length) return { error: "scene_plan invalid; fix and call submit_job again:\n- " + errs.join("\n- ") };
 	const pkg = (scenePlan as ScenePlan).package;
 	if (pkg && !(kv && (await getPackage(kv, pkg)))) return { error: `package ${pkg} not found or expired; call upload_package again` };
-	const bundle = job.style === "footage" ? String((scenePlan as ScenePlan).scenes[0].props.bundle) : null;
-	if (bundle && store && !(await footageExists(store, bundle))) return { error: `footage bundle ${bundle} not found; run \`vf footage\` again` };
+	const bundle = BUNDLE_STYLES.includes(job.style) ? String((scenePlan as ScenePlan).scenes[0].props.bundle) : null;
+	if (bundle && store && !(await footageExists(store, bundle))) return { error: `${job.style} bundle ${bundle} not found; run \`vf ${job.style}\` again` };
 	// Compare-and-set on the state, never an unconditional write: a concurrent submit that already moved the job to
 	// rendering must win, or /spec and /input/package could disagree about which plan (and package) the pod renders.
 	const planJson = JSON.stringify(scenePlan);
 	// One pod renders the whole video, so its TTL follows the plan's length: minutes already spent + ttlMinFor(total).
 	// The reaper and the job token enforce it; the pod's own env timer is the max-length backstop (selector.ts).
 	const total = (scenePlan as ScenePlan).scenes.reduce((a, s) => a + s.duration_s, 0);
-	const ttl = Math.ceil((now() - job.created_at) / 60_000) + ttlMinFor(total);
-	const tokenExp = now() + ttlMinFor(total) * 60_000;
+	// Style "stage": duration_s is the command's time limit, not a video length; boot + download + upload get 20 min.
+	const runMin = job.style === "stage" ? Math.ceil(total / 60) + 20 : ttlMinFor(total);
+	const ttl = Math.ceil((now() - job.created_at) / 60_000) + runMin;
+	const tokenExp = now() + runMin * 60_000;
 	for (let cur = job; ; ) {
 		if (cur.state === "waiting_for_plan") {
 			const r = await db

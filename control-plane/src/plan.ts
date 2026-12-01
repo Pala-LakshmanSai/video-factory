@@ -1,6 +1,6 @@
 // scene_plan validation (CONTRACT Extension 6). Returns precise errors Claude can fix and resubmit.
 import type { ScenePlan } from "../../packages/contract/src/index";
-import { STYLE_REGISTRY, TRANSITIONS, templatesFor } from "../../packages/contract/src/styles";
+import { BUNDLE_STYLES, STYLE_REGISTRY, TRANSITIONS, templatesFor } from "../../packages/contract/src/styles";
 import { CONSTANTS } from "./config";
 
 export const PACKAGE_ID = /^pk_[0-9a-f]{24}$/;
@@ -23,10 +23,10 @@ export function validatePlan(p: unknown, jobStyle: string): string[] {
 	if (custom) {
 		if (typeof plan.package !== "string" || !PACKAGE_ID.test(plan.package)) errs.push('package must be a package_id from upload_package ("pk_" + 24 hex) for style custom');
 	} else if (plan.package !== undefined) errs.push(`package is only allowed with style "custom", not ${jobStyle}`);
-	if (jobStyle === "footage") {
+	if (BUNDLE_STYLES.includes(jobStyle)) {
 		const pr = plan.scenes[0]?.props as { bundle?: unknown; skill?: unknown } | undefined;
-		if (plan.scenes.length !== 1) errs.push("style footage has exactly one scene (the whole video)");
-		if (typeof pr?.bundle !== "string" || !/^[0-9a-f]{64}$/.test(pr.bundle)) errs.push("scenes[0].props.bundle must be the bundle sha256 printed by `vf footage`");
+		if (plan.scenes.length !== 1) errs.push(`style ${jobStyle} has exactly one scene (${jobStyle === "stage" ? "the whole command" : "the whole video"})`);
+		if (typeof pr?.bundle !== "string" || !/^[0-9a-f]{64}$/.test(pr.bundle)) errs.push(`scenes[0].props.bundle must be the bundle sha256 printed by \`vf ${jobStyle}\``);
 		if (typeof pr?.skill !== "string" || !/^[a-z0-9-]{1,40}$/.test(pr.skill)) errs.push("scenes[0].props.skill must be the skill id, e.g. doomsday");
 	}
 	const templates = templatesFor(jobStyle);

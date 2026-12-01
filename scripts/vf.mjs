@@ -7,7 +7,8 @@
 //   GitHub release assets   file bytes of skills + style kits (content-addressed)      -> this tool
 // One credential everywhere: your GitHub login (gh auth login). No other secrets.
 //
-// Commands: setup [--no-models] [--no-sync] | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs | pref add|retire | docs publish | hook session-start|stop
+// Commands: setup [--no-models] [--no-sync] | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> |
+//   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs | pref add|retire | docs publish | hook session-start|stop
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -19,7 +20,7 @@ import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { doomsdayBundle, folderBundle, footagePlan } from "./footage-bundle.mjs";
+import { doomsdayBundle, folderBundle, footagePlan, soundStage, stageBundle, voiceStage } from "./footage-bundle.mjs";
 
 const WIN = process.platform === "win32";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -93,6 +94,20 @@ async function footageCmd() {
 		writeFileSync(f, JSON.stringify(b.edit.json, null, 1));
 		entries.push([b.edit.path, f]);
 	}
+	const { msha, manifest } = await uploadBundle(entries, b.manifest);
+	const plan = footagePlan(msha, manifest.skill, b.seconds);
+	const planFile = opt("--plan-out", join(LOCAL, "footage", `scene_plan-${msha.slice(0, 12)}.json`));
+	mkdirSync(dirname(resolve(planFile)), { recursive: true });
+	writeJson(planFile, plan);
+	console.log(`bundle ${msha} (${b.seconds.toFixed(2)} s video)\nscene_plan: ${planFile}\n` +
+		`Next (MCP): acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
+		` -> wait_job until preview -> approve -> wait_job until done.`);
+}
+
+/** Hash every [bundle path, local file], upload what storage lacks, then the manifest; returns its sha. */
+async function uploadBundle(entries, base) {
+	const work = join(LOCAL, "footage");
+	mkdirSync(work, { recursive: true });
 	const files = {};
 	let total = 0, sent = 0, sentB = 0, done = 0;
 	for (const [rel, abs] of entries) {
@@ -110,18 +125,86 @@ async function footageCmd() {
 		if (++done % 20 === 0 || done === bySha.size) say(`  ${done}/${bySha.size} checked, ${sent} uploaded (${fmtB(sentB)})`);
 	});
 	if (errs.length) throw new Error(`${errs.length} uploads failed (run the same command again to resume): ${errs[0][1].message}`);
-	const manifest = { ...b.manifest, files };
+	const manifest = { ...base, files };
 	const mf = join(work, `manifest-${process.pid}.json`);
 	writeFileSync(mf, JSON.stringify(manifest));
 	const msha = await hashFile(mf);
 	await uploadFootage(mf, msha);
-	const plan = footagePlan(msha, manifest.skill, b.seconds);
-	const planFile = opt("--plan-out", join(LOCAL, "footage", `scene_plan-${msha.slice(0, 12)}.json`));
-	mkdirSync(dirname(resolve(planFile)), { recursive: true });
-	writeJson(planFile, plan);
-	console.log(`bundle ${msha} (${b.seconds.toFixed(2)} s video)\nscene_plan: ${planFile}\n` +
-		`Next (MCP): acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
-		` -> wait_job until preview -> approve -> wait_job until done.`);
+	return { msha, manifest };
+}
+
+// ---------------------------------------------------------------- pod stages (style "stage", docs/KIT_WORKFLOW.md "Pod stages")
+// vf stage --job <dir> --skill <id> --cmd '<argv json>' --get a,b [--only a,b] [--with path[=name]]... [--npm]
+//          [--compute gpu] [--minutes 30] [--title t] [--no-wait]
+// vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
+// vf stage sound --job <dir> --skill <id> [--env NAME=value]...
+// vf stage --resume <job_id> --job <dir>
+// One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
+async function stageCmd() {
+	const need = (msg) => {
+		throw new Error(msg);
+	};
+	const job = resolve(opt("--job") ?? need("--job <folder> is required (the returned files land there)"));
+	mkdirSync(job, { recursive: true });
+	let id = opt("--resume");
+	if (!id) {
+		const skill = opt("--skill") ?? need("--skill <id> is required (e.g. fathom, gta)");
+		const skillDir = opt("--skill-dir", join(homedir(), ".claude/skills", skill === "doomsday" ? "gta" : skill));
+		const dash = argv.indexOf("--");
+		const b = argv[1] === "voice"
+			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
+			: argv[1] === "sound"
+			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
+			: stageBundle({
+				job, skill, skillDir: flag("--no-skill") ? null : skillDir, cmd: JSON.parse(opt("--cmd", "null")), returns: (opt("--get") ?? "").split(",").filter(Boolean),
+				only: opt("--only") ? opt("--only").split(",") : [], npm: flag("--npm"), withs: argv.flatMap((a, i) => (a === "--with" ? [argv[i + 1]] : [])),
+			});
+		const entries = [...b.files].map(([rel, abs]) => [rel, realpathSync(abs)]);
+		const { msha } = await uploadBundle(entries, b.manifest);
+		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
+		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
+		id = r.json.job_id;
+		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
+		if (flag("--no-wait")) return;
+	}
+	let cancelling = false;
+	process.on("SIGINT", async () => {
+		if (cancelling) process.exit(130);
+		cancelling = true;
+		console.log(`\ncancelling ${id} (the pod is deleted)...`);
+		await api("POST", `/sync/stage/${id}/cancel`).catch(() => {});
+		process.exit(130);
+	});
+	let last = "";
+	for (;;) {
+		const r = await api("GET", `/sync/stage/${id}`);
+		if (r.status !== 200) throw new Error(`stage ${id}: ${r.json.error ?? r.status}`);
+		const s = r.json;
+		const line = `${s.state}${s.stage && s.state === "rendering" ? ` / ${s.stage}` : ""}`;
+		if (line !== last) (say(`${new Date().toLocaleTimeString()} ${id}: ${line}${s.gpu ? ` (${s.gpu})` : ""}`), (last = line));
+		if (["done", "failed", "cancelled"].includes(s.state)) {
+			const got = await fetchStageFiles(job, s.result?.files ?? {});
+			console.log(`${id} ${s.state}: ${got} file(s) in ${job}; pod time ${s.result?.seconds ?? "?"} s, cost $${s.cost_usd ?? "?"}`);
+			if (s.error) console.error(s.error);
+			if (s.state !== "done") process.exitCode = 1;
+			return;
+		}
+		await sleep(s.state === "queued" ? 30_000 : 10_000);
+	}
+}
+
+/** Download a stage's returned files into the job folder (skipping files already there with the same content). */
+async function fetchStageFiles(job, files) {
+	const todo = [];
+	for (const [rel, f] of Object.entries(files)) {
+		const dest = resolve(job, rel);
+		if (!dest.startsWith(job + sep) || !/^[0-9a-f]{64}$/.test(f.sha256)) throw new Error(`stage returned an unsafe path: ${rel}`);
+		if ((await shaOf(dest)) !== f.sha256) todo.push([dest, f]);
+	}
+	const errs = await pool(todo, PAR, ([dest, f]) => downloadBlob(`footage:${f.sha256}`, f.sha256, dest, 0o644));
+	writeJson(CACHE_F, CACHE);
+	if (errs.length) throw new Error(`${errs.length} downloads failed (run vf stage --resume to retry): ${errs[0][1].message}`);
+	return Object.keys(files).length;
 }
 
 // ---------------------------------------------------------------- small helpers
@@ -356,9 +439,9 @@ async function uploadBlob(abs, sha, size) {
 }
 
 async function fetchAsset(asset, dest) {
-	if (typeof asset === "string" && asset.startsWith("b2:"))
+	if (typeof asset === "string" && /^(b2|footage):/.test(asset)) // footage:<sha> = a pod stage's returned file
 		return retry(async () => {
-			const r = await fetch(`${CFG.api}/sync/blob/${asset.slice(3)}`, { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
+			const r = await fetch(`${CFG.api}/sync/${asset.startsWith("b2:") ? "blob" : "footage"}/${asset.split(":")[1]}`, { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
 			if (r.status === 401) throw Object.assign(new Error("the factory refused your access: ask the owner for a new install line"), { noRetry: true });
 			if (r.status !== 302) throw new Error(`download link for ${asset}: ${r.status}`);
 			const body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(30 * 60_000) }); // signed link: no token
@@ -1258,6 +1341,7 @@ async function main() {
 	}
 	if (cmd === "docs" && sub === "publish") return console.log(`published ${await publishDocs()} doc(s)`);
 	if (cmd === "footage") return footageCmd();
+	if (cmd === "stage") return stageCmd();
 
 	const auto = flag("--auto"); // the Stop hook's push: mark it queued while it waits (up to 30 min) behind a running sync
 	if (auto) writeFileSync(QUEUE_F, String(process.pid));

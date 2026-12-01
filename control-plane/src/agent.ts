@@ -2,7 +2,7 @@
 // Auth: Bearer JOB_TOKEN, SHA-256 compared in constant time; rejected after TTL or once the job is terminal.
 import { Hono } from "hono";
 import type {
-	DoneIn, ErrorCode, FootageManifest, ErrorIn, HeartbeatIn, HelloIn, JobState, ScenePlan, SpecOut, UploadSessionIn,
+	DoneIn, ErrorCode, FootageManifest, ErrorIn, StageOutputIn, StageResultIn, HeartbeatIn, HelloIn, JobState, ScenePlan, SpecOut, UploadSessionIn,
 } from "../../packages/contract/src/index";
 import { CONSTANTS, MAX_REUPLOADS } from "./config";
 import {
@@ -11,7 +11,7 @@ import {
 import { DriveAuthError, createSession, fileMeta, shareAnyone, streamFile } from "./drive";
 import { alert } from "./alerts";
 import { getPackage, packageSha256 } from "./packages";
-import { b2, footageLink, footageText } from "./blobs";
+import { b2, footageLink, footagePutLink, footageText } from "./blobs";
 import { recordBench } from "./bench";
 import { boundaryOf, parts } from "./multipart";
 import { hasFault } from "./faults";
@@ -331,6 +331,55 @@ agentApp.get("/input/bundle", async (c) => {
 	const links: Record<string, string> = {};
 	for (const f of Object.values(manifest.files ?? {})) if (/^[0-9a-f]{64}$/.test(f.sha256)) links[f.sha256] ??= await footageLink(s, f.sha256);
 	return c.json({ manifest, links });
+});
+
+const SHA_RE = /^[0-9a-f]{64}$/;
+const MAX_LINKS = 1000; // per request; the pod asks in chunks
+
+/** Style "stage": signed PUT links for the output files the pod is about to send back (footage/<sha256>). */
+agentApp.post("/output", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "stage") return c.json({ error: "only style stage jobs return files" }, 409);
+	const s = b2(c.env);
+	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
+	const { sha256s } = await c.req.json<StageOutputIn>();
+	if (!Array.isArray(sha256s) || sha256s.length > MAX_LINKS || !sha256s.every((x) => SHA_RE.test(x))) return c.json({ error: `sha256s: up to ${MAX_LINKS} sha256 hex strings` }, 400);
+	const links: Record<string, string> = {};
+	for (const sha of sha256s) links[sha] ??= await footagePutLink(s, sha);
+	return c.json({ links });
+});
+
+/**
+ * Style "stage": the command finished (or failed) and its files are uploaded. Records the result, then done (or
+ * failed "stage_failed" with the log tail), then deletes the pod last. Idempotent: a retried /result on a job that
+ * is already terminal gets the auth middleware's 410.
+ */
+agentApp.post("/result", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "stage") return c.json({ error: "only style stage jobs post a result" }, 409);
+	const body = await c.req.json<StageResultIn>();
+	const files = body?.files;
+	if (!files || typeof files !== "object" || Object.entries(files).some(([p, f]) => typeof p !== "string" || !p || p.length > 500 || !SHA_RE.test(f?.sha256) || !(f.size >= 0)))
+		return c.json({ error: "files must map paths to {sha256, size}" }, 400);
+	const result = JSON.stringify({ files, seconds: Number(body.seconds) || 0 });
+	if (result.length > 1_500_000) return c.json({ error: "result too large (over 1.5 MB); return fewer files (tar a folder in the command)" }, 413);
+	await updateJob(c.env.DB, job.id, { result_json: result });
+	if (body.error) {
+		await failJob(c.env, c.env.DB, job, "stage_failed", `${body.error}\n${String(body.log_tail ?? "").slice(-1500)}`, deferOf(c));
+		return c.json({ ok: true });
+	}
+	// rendering -> done is not a general transition (videos must pass preview + approve): only a stage job, fenced.
+	const won = await c.env.DB.prepare("UPDATE jobs SET state = 'done', updated_at = ? WHERE id = ? AND style = 'stage' AND state = 'rendering'").bind(now(), job.id).run();
+	if (!won.meta.changes) return c.json({ error: `job is ${(await getJob(c.env.DB, job.id))?.state}` }, 409);
+	await logEvent(c.env.DB, job.id, "state", { from: "rendering", to: "done", files: Object.keys(files).length });
+	await updateJob(c.env.DB, job.id, await jobCost(c.env.DB, job.id));
+	const pod = await activePod(c.env.DB, job.id);
+	if (pod) {
+		const retire = retirePod(c.env, c.env.DB, job.id, pod.id, "done").then(async () => updateJob(c.env.DB, job.id, await jobCost(c.env.DB, job.id)));
+		deferOf(c)(retire);
+		await retire;
+	}
+	return c.json({ ok: true });
 });
 
 /** Bench mode (env BENCH=1): the agent reports how long the 60 s test video took. */

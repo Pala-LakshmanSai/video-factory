@@ -77,6 +77,14 @@ jobs:
           grep -q 'encoder: libx264' selftest.log
           grep -q 'encoded 150 frames of 1080p with libx264' selftest.log
           docker run --rm --network none --entrypoint node "$IMG" --input-type=module -e "const m = await import('/app/renderer/engine/voice.ts'); await m.tts('Offline check.', '/tmp/t.wav'); console.log('offline TTS ok')"
+          # Skill-stage tools (vf stage): whisper-cli (portable build) transcribes a TTS line with the tiny model; yt-dlp, uv, soundfile run.
+          mkdir -m 777 smoke-stage
+          curl -fsSL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin -o smoke-stage/tiny.bin
+          printf '%s\n' 'set -e' "node --input-type=module -e \"const m = await import('/app/renderer/engine/voice.ts'); await m.tts('Stage tools check.', '/s/t.wav')\"" \
+            'ffmpeg -loglevel error -y -i /s/t.wav -ac 1 -ar 16000 /s/t16.wav' 'whisper-cli -m /s/tiny.bin -f /s/t16.wav -ml 1 -sow -oj -of /s/w -np' \
+            'yt-dlp --version' 'uv --version' 'python3 -c "import soundfile"' > smoke-stage/check.sh
+          docker run --rm --network none -v "$PWD/smoke-stage:/s" --entrypoint sh "$IMG" /s/check.sh
+          grep -qi 'stage' smoke-stage/w.json
           # Offline preview render through the real engine (image's non-root user, no network).
           mkdir -m 777 smoke
           docker run --rm --network none -v "$PWD/smoke:/out" --entrypoint node "$IMG" --input-type=module -e "

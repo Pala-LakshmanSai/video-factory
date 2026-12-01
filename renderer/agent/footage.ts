@@ -2,10 +2,10 @@
 // (sha256-verified, kept across rerenders) -> run the skill's own render command with every vCPU -> the mp4.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync, openAsBlob, readFileSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { availableParallelism, cpus } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { BundleOut, FootageManifest } from "../../packages/contract/src/index.ts";
@@ -22,7 +22,8 @@ export function safeRel(p: string): boolean {
 export function checkManifest(m: FootageManifest): void {
 	if (m?.v !== 1) throw new Error("footage bundle rejected: manifest v must be 1");
 	if (!Array.isArray(m.cmd) || !m.cmd.length || !m.cmd.every((a) => typeof a === "string")) throw new Error("footage bundle rejected: cmd must be a non-empty argv array");
-	for (const p of [m.out, ...Object.keys(m.files ?? {})]) if (!safeRel(p)) throw new Error(`footage bundle rejected: unsafe path "${p}"`);
+	if (m.returns !== undefined && (!Array.isArray(m.returns) || !m.returns.length || !m.returns.every((r) => r === "." || safeRel(r)))) throw new Error("footage bundle rejected: returns must be a non-empty list of bundle-relative paths");
+	for (const p of [...(m.returns ? [] : [m.out]), ...Object.keys(m.files ?? {})]) if (!safeRel(p)) throw new Error(`footage bundle rejected: unsafe path "${p}"`);
 	if (m.cwd !== "." && !safeRel(m.cwd)) throw new Error(`footage bundle rejected: unsafe cwd "${m.cwd}"`);
 	for (const [p, f] of Object.entries(m.files)) if (!SHA.test(f?.sha256) || !(f.size >= 0)) throw new Error(`footage bundle rejected: bad sha256/size for "${p}"`);
 }
@@ -100,8 +101,18 @@ export function podVcpus(): number {
 export async function runBundle(dir: string, m: FootageManifest, log = console.log): Promise<string> {
 	const out = join(dir, m.out);
 	await rm(out, { force: true });
+	const { code, tail, limits } = await runCmd(dir, m, log);
+	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
+	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
+	return out;
+}
+
+/** The command itself: exit code, the last 8000 characters of its output, and the pod's limits line. */
+export async function runCmd(dir: string, m: FootageManifest, log = console.log): Promise<{ code: number; tail: string; limits: string }> {
+	await mkdir(join(dir, m.cwd), { recursive: true }); // a stage that only reads --with files ships no job/ files
 	const n = podVcpus();
-	const env = { ...process.env, VF_THREADS: String(n), PYTHONUNBUFFERED: "1" };
+	// VF_BUNDLE: the bundle root, for commands that point at shipped files outside their cwd (vf stage --with).
+	const env = { ...process.env, VF_THREADS: String(n), VF_BUNDLE: resolve(dir), PYTHONUNBUFFERED: "1" };
 	const limits = `vcpus ${n} (host ${cpus().length}), cpu.max "${readOr("/sys/fs/cgroup/cpu.max")}", memory.max "${readOr("/sys/fs/cgroup/memory.max")}", pids.max "${readOr("/sys/fs/cgroup/pids.max")}"`;
 	log(`footage render: ${limits}`);
 	const pin = n < availableParallelism() && process.platform === "linux" ? ["taskset", "-c", `0-${n - 1}`] : [];
@@ -118,9 +129,54 @@ export async function runBundle(dir: string, m: FootageManifest, log = console.l
 		p.on("error", reject);
 		p.on("close", (c) => resolve(c ?? -1));
 	});
-	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
-	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
+	return { code, tail, limits };
+}
+
+/** Every regular file under the cwd-relative `returns` paths (files or folders; missing ones are skipped), as
+ *  cwd-relative path -> sha256/size. Symlinks are followed only when they point at files. */
+export async function collectReturns(cwd: string, returns: string[]): Promise<Map<string, { abs: string; sha256: string; size: number }>> {
+	const out = new Map<string, { abs: string; sha256: string; size: number }>();
+	const add = async (rel: string) => {
+		const abs = join(cwd, rel);
+		const st = await stat(abs).catch(() => null);
+		if (!st) return;
+		if (st.isDirectory()) {
+			for (const e of await readdir(abs, { withFileTypes: true })) await add(rel === "." ? e.name : `${rel}/${e.name}`);
+		} else if (st.isFile() && !rel.endsWith(".part")) {
+			const h = createHash("sha256");
+			await pipeline(createReadStream(abs), h);
+			out.set(rel, { abs, sha256: h.digest("hex"), size: st.size });
+		}
+	};
+	for (const r of returns) await add(r);
 	return out;
+}
+
+/** PUT each distinct file to its signed link (PAR at a time, 3 tries each). */
+export async function uploadReturns(files: Map<string, { abs: string; sha256: string; size: number }>, links: (shas: string[]) => Promise<Record<string, string>>, log = console.log) {
+	const bySha = new Map([...files.values()].map((f) => [f.sha256, f]));
+	const shas = [...bySha.keys()];
+	const signed: Record<string, string> = {};
+	for (let i = 0; i < shas.length; i += 500) Object.assign(signed, await links(shas.slice(i, i + 500)));
+	const bytes = [...bySha.values()].reduce((a, f) => a + f.size, 0);
+	log(`stage: uploading ${files.size} files (${bySha.size} distinct, ${(bytes / 1e6).toFixed(0)} MB)`);
+	let i = 0;
+	await Promise.all(Array.from({ length: Math.min(PAR, shas.length) }, async () => {
+		while (i < shas.length) {
+			const f = bySha.get(shas[i++])!;
+			for (let t = 1; ; t++) {
+				try {
+					// A Blob body streams from disk and carries its length (R2 needs Content-Length up front).
+					const res = await fetch(signed[f.sha256], { method: "PUT", body: await openAsBlob(f.abs), signal: AbortSignal.timeout(60 * 60_000) });
+					if (res.status !== 200) throw new Error(`PUT ${f.abs}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+					break;
+				} catch (e) {
+					if (t >= 3) throw e;
+					log(`stage: upload retry ${t}: ${(e as Error).message}`);
+				}
+			}
+		}
+	}));
 }
 
 /** `n` evenly spaced 1280 px JPEG frames of the finished video, as preview parts "scene-1-<idx>". */

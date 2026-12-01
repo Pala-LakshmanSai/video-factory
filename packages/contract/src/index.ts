@@ -33,7 +33,8 @@ export type ErrorCode =
   | "budget"                 // SPEC §10 "budget" / §11 max cost per job
   | "drive_auth"             // Extension
   | "pod_replacements"       // Extension
-  | "md5_mismatch";          // Extension
+  | "md5_mismatch"           // Extension
+  | "stage_failed";          // Extension: a style "stage" command exited non-zero (partial outputs still returned)
 export interface AcquireGpuIn {
   style: string;
   title: string;
@@ -136,9 +137,17 @@ export interface FootageManifest {
   skill: string;
   cwd: string;               // bundle-relative working directory for cmd
   cmd: string[];             // argv run on the pod (no shell), e.g. ["python3", "skill/scripts/render_edit.py", "job/edit.json"]
-  out: string;               // bundle-relative path of the finished mp4
+  out: string;               // bundle-relative path of the finished mp4 (style "stage": "" when returns is set)
   files: Record<string, { sha256: string; size: number }>;   // bundle-relative path -> content
+  returns?: string[];        // style "stage": cwd-relative files/dirs sent back to the caller after cmd
 }
+/** Style "stage" (Extension 13): the same bundle, but the pod returns files instead of a video. Pod -> control plane:
+ *  POST /output {sha256s} -> {links: sha256 -> signed PUT url, valid 1 h}; the pod PUTs each file to footage/<sha256>;
+ *  then POST /result -> job done (or failed "stage_failed" when error is set; the files that exist still come back). */
+export type FileMap = Record<string, { sha256: string; size: number }>;
+export interface StageOutputIn { sha256s: string[] }
+export interface StageOutputOut { links: Record<string, string> }
+export interface StageResultIn { files: FileMap; seconds: number; error?: string; log_tail?: string }
 /** GET /input/bundle (style "footage"): the manifest plus a signed download link per file sha256 (valid 1 h). */
 export interface BundleOut { manifest: FootageManifest; links: Record<string, string> }
 

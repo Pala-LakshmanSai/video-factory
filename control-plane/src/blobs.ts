@@ -38,6 +38,8 @@ async function link(s: Store, method: "GET" | "PUT", sha: string, prefix: Prefix
 
 /** Signed download links for footage objects (style "footage" pods). */
 export const footageLink = (s: Store, sha: string) => link(s, "GET", sha, "footage");
+/** Signed upload links for a style "stage" pod's output files (valid 1 h). */
+export const footagePutLink = (s: Store, sha: string) => link(s, "PUT", sha, "footage");
 
 /** Does footage/<sha> exist? (submit_job checks a footage plan's manifest before a pod is rented for it.) */
 export async function footageExists(s: Store, sha: string) {

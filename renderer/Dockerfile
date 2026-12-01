@@ -21,6 +21,18 @@ RUN curl -fsSL "$FFMPEG_URL" -o /tmp/ff.tar.xz && mkdir /ff && tar -xJf /tmp/ff.
  && grep -q ' h264_nvenc ' /tmp/enc.txt && grep -q ' libx264 ' /tmp/enc.txt \
  || (echo "ffmpeg build lacks h264_nvenc or libx264" && exit 1)
 
+# ---- stage: whisper.cpp whisper-cli for skill voice prep on pods (`vf stage voice`). Same release as the Macs
+# (Homebrew whisper-cpp 1.8.4) so word timings match a local run. Portable x86-64 (AVX2/FMA, no -march=native),
+# static, no OpenMP (ggml's own thread pool), so the binary needs nothing beyond libc/libstdc++.
+FROM ubuntu:22.04 AS whisper
+ARG WHISPER_TAG=v1.8.4
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential cmake && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp /w \
+ && cmake -S /w -B /w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+ && cmake --build /w/build -j"$(nproc)" --target whisper-cli \
+ && /w/build/bin/whisper-cli --help 2>&1 | grep -q -- '--dtw'
+
 # ---- stage: node
 FROM ubuntu:22.04 AS node
 ARG NODE_VERSION
@@ -40,6 +52,22 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NODE_ENV=production
 COPY --from=node /opt/node /opt/node
 COPY --from=ffmpeg /ff/bin/ffmpeg /ff/bin/ffprobe /usr/local/bin/
+COPY --from=whisper /w/build/bin/whisper-cli /usr/local/bin/
+
+# ---- stage marker: skill-stage tools (`vf stage`, docs/KIT_WORKFLOW.md "Pod stages"): yt-dlp (standalone build; node is
+# its JavaScript runtime for YouTube), uv (makes the demucs venv on first --separate; UV_TORCH_BACKEND=auto picks the
+# CPU or CUDA torch wheel for the pod it runs on). The whisper model ships in each stage bundle (content-addressed, so
+# it is uploaded once).
+ARG YTDLP_VERSION=2026.11.23
+ARG UV_VERSION=0.13.10
+ENV UV_TORCH_BACKEND=auto \
+    CHROME=/usr/local/bin/chromium
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_linux" -o /usr/local/bin/yt-dlp \
+ && chmod 755 /usr/local/bin/yt-dlp && printf -- '--js-runtimes node\n' > /etc/yt-dlp.conf \
+ && curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" | tar -xz --strip-components=1 -C /usr/local/bin \
+ && yt-dlp --version && uv --version && whisper-cli --help > /dev/null 2>&1 \
+ && rm -rf /var/lib/apt/lists/*
 
 # ---- stage marker: fonts (Inter, Noto Serif, Noto Sans CJK, Noto Color Emoji, Bebas Neue)
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl fontconfig \
@@ -79,12 +107,12 @@ COPY renderer/styles ./styles
 # renderer/audio/blockworld/samples.tar.gz (gitignored). Checked here against the committed samples.sha256.
 # Local build: gh release download blockworld-samples-v1 -O renderer/audio/blockworld/samples.tar.gz
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip \
- && pip3 install --no-cache-dir numpy==2.2.6 scipy==1.15.3 \
+ && pip3 install --no-cache-dir numpy==2.2.6 scipy==1.15.3 soundfile==0.13.1 \
  && apt-get purge -y python3-pip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /root/.cache
 COPY renderer/audio ./audio
 RUN cd audio/blockworld && sha256sum -c samples.sha256 \
  && rm -rf assets && mkdir assets && tar -xzf samples.tar.gz -C assets && rm samples.tar.gz \
- && test -f assets/samples/CREDITS.txt && python3 -c "import numpy, scipy"
+ && test -f assets/samples/CREDITS.txt && python3 -c "import numpy, scipy, soundfile"
 
 # ---- stage marker: TTS model (Kokoro-82M, downloaded once at build, offline at run time)
 # --input-type=module: plain `node -e` defines a global __dirname (".") that makes kokoro-js look for its

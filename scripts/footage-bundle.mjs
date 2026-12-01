@@ -99,3 +99,93 @@ export const footagePlan = (bundleSha, skill, seconds) => ({
 	style: "footage", fps: 30, resolution: "1920x1080",
 	scenes: [{ n: 1, template: "bundle", props: { bundle: bundleSha, skill }, duration_s: seconds, narration: "", transition: "cut" }],
 });
+
+// ---------------------------------------------------------------- pod stages (`vf stage`, style "stage")
+const SKIP = ["node_modules", ".git", "__pycache__", ".venv", "venv", ".DS_Store"];
+const walkSkip = (base) => (statSync(base).isFile() ? [base] : walk(base).filter((p) => !relative(base, p).split(sep).some((s) => SKIP.includes(s))));
+
+/**
+ * A stage bundle: job/ (the job folder, only the --only paths in it, or nothing when only is null), skill/ (the skill folder without node_modules,
+ * so kie.mjs finds secrets/kie.key and scripts find ../engine), with/<name> (any other file or folder, e.g. the whisper
+ * model or the sound library; the pod's $VF_BUNDLE points at the bundle root). The command runs in job/ and
+ * `returns` (job-relative files or folders) come back into the job folder. `npm`: install skill/engine's packages
+ * first (@napi-rs/canvas for key.mjs, sound.js, render.js) and link skill/scripts/node_modules to them.
+ */
+export function stageBundle({ job, only = [], skillDir = null, withs = [], cmd, returns, npm = false, skill }) {
+	const base = resolve(job), files = new Map();
+	if (!Array.isArray(cmd) || !cmd.length || !cmd.every((a) => typeof a === "string")) throw new Error("--cmd must be a JSON argv array, e.g. '[\"node\",\"../skill/scripts/kie.mjs\",\"batch\",\"img.json\"]'");
+	if (!returns?.length) throw new Error("--get: the job-relative files or folders to bring back (comma separated)");
+	for (const r of returns) if (isAbsolute(r) || r.split(/[\\/]/).includes("..")) throw new Error(`--get paths are relative to the job folder: ${r}`);
+	for (const p of only === null ? [] : only.length ? only.map((o) => resolve(base, o)) : [base]) { // null: no job files
+		if (!inside(base, p) && p !== base) throw new Error(`--only paths must be inside the job folder: ${p}`);
+		if (!existsSync(p)) throw new Error(`--only path missing: ${p}`);
+		for (const f of walkSkip(p)) files.set(`job/${inside(base, f)}`, f);
+	}
+	if (skillDir) for (const f of walkSkip(resolve(skillDir))) files.set(`skill/${inside(resolve(skillDir), f)}`, f);
+	for (const w of withs) {
+		const [src, name = basename(w.split("=")[0])] = w.split("=");
+		const abs = resolve(src.replace(/^~(?=$|\/)/, homedir()));
+		if (!existsSync(abs)) throw new Error(`--with path missing: ${abs}`);
+		if (name.split("/").includes("..") || isAbsolute(name)) throw new Error(`--with name must be relative: ${name}`);
+		for (const f of walkSkip(abs)) files.set(statSync(abs).isFile() ? `with/${name}` : `with/${name}/${relative(abs, f).split(sep).join("/")}`, f);
+	}
+	const setup = 'set -e; if [ -f ../skill/engine/package.json ]; then (cd ../skill/engine && npm install --no-audit --no-fund --loglevel=error); ' +
+		'[ -d ../skill/scripts ] && [ ! -e ../skill/scripts/node_modules ] && ln -s ../engine/node_modules ../skill/scripts/node_modules; fi; exec "$@"';
+	return { manifest: { v: 1, skill, cwd: "job", cmd: npm ? ["bash", "-c", setup, "stage", ...cmd] : cmd, out: "", returns }, files };
+}
+
+const WHISPER = () => process.env.WHISPER_MODEL || join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin");
+
+/**
+ * `vf stage voice <audio> --job <dir> --skill <id> [-- script args]`: the skill's own prepare_voice on a pod.
+ * Canvas skills (scripts/prepare_voice.mjs: fathom, atrium, ...) -> voice.wav, words.json, ... in the job folder;
+ * gta/aviation/paper-style (scripts/prepare_voice.py, whisper DTW) -> voiceover.wav, analysis/, parts/, parts.json;
+ * doomsday uses gta's. Local files named in the script args (--script x.txt) are shipped and their paths rewritten.
+ */
+export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".claude/skills"), args = [] }) {
+	const sk = skill === "doomsday" ? "gta" : skill;
+	const skillDir = join(skillsRoot, sk);
+	const mjs = existsSync(join(skillDir, "scripts/prepare_voice.mjs"));
+	if (!mjs && !existsSync(join(skillDir, "scripts/prepare_voice.py"))) throw new Error(`${skillDir}/scripts has no prepare_voice.mjs or .py`);
+	const model = WHISPER();
+	const withs = [`${model}=models/${basename(model)}`, `${resolve(audio)}=in/${basename(audio)}`];
+	const extra = args.map((a) => {
+		if (!a.startsWith("-") && existsSync(resolve(a)) && statSync(resolve(a)).isFile()) {
+			withs.push(`${resolve(a)}=in/${basename(a)}`);
+			return `$VF_BUNDLE/with/in/${basename(a)}`;
+		}
+		return a;
+	});
+	const q = (s) => (s.startsWith("$VF_BUNDLE/") ? `"${s}"` : `'${s.replace(/'/g, "'\\''")}'`);
+	const run = mjs
+		? `node ../skill/scripts/prepare_voice.mjs ${q(`$VF_BUNDLE/with/in/${basename(audio)}`)} . ${extra.map(q).join(" ")}`
+		: `python3 ../skill/scripts/prepare_voice.py ${q(`$VF_BUNDLE/with/in/${basename(audio)}`)} --job . ${extra.map(q).join(" ")}`;
+	const returns = mjs
+		? ["voice.wav", "v16.wav", "w.json", "words.json", "lines.txt", "pauses.txt", "mixed.wav", "sep"]
+		: ["voiceover.wav", "analysis", "parts", "parts.json"];
+	return stageBundle({
+		job, only: null, skillDir, withs, skill, returns,
+		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; ${run}`],
+	});
+}
+
+/**
+ * `vf stage sound --job <dir> --skill <id>`: the skill's engine/sound.js over <job>/cues.js and voice.wav on a pod ->
+ * <job>/audio (bed.wav, mix.wav, credits.txt). The shared sound library (~/AviationSoundLibrary or $SOUND_LIB) and
+ * paper-style's sfx ship as with/home/..., and HOME points there, so cues.js paths built from $HOME / homedir() work
+ * unchanged (stored once in R2, content-addressed). Extra env for sound.js: --env K=V (e.g. TG_BED_SHAPE=...).
+ */
+export function soundStage({ job, skill, skillsRoot = join(homedir(), ".claude/skills"), env = [] }) {
+	const base = resolve(job);
+	for (const f of ["cues.js", "voice.wav"]) if (!existsSync(join(base, f))) throw new Error(`${join(base, f)} missing (sound needs cues.js and voice.wav in the job)`);
+	const lib = process.env.SOUND_LIB || join(homedir(), "AviationSoundLibrary");
+	const sfx = join(skillsRoot, "paper-style/audio/sfx");
+	const withs = [`${lib}=home/AviationSoundLibrary`, ...(existsSync(sfx) ? [`${sfx}=home/.claude/skills/paper-style/audio/sfx`] : [])];
+	for (const e of env) if (!/^[A-Z_][A-Z0-9_]*=/.test(e)) throw new Error(`--env needs NAME=value, got ${e}`);
+	const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
+	return stageBundle({
+		job, skill, skillDir: join(skillsRoot, skill), withs, npm: true, returns: ["audio"],
+		only: ["cues.js", "voice.wav", ...(existsSync(join(base, "audio")) ? ["audio"] : [])],
+		cmd: ["bash", "-c", `set -e; export HOME="$VF_BUNDLE/with/home" SOUND_LIB="$VF_BUNDLE/with/home/AviationSoundLibrary" ${env.map(q).join(" ")}; node ../skill/engine/sound.js cues.js voice.wav audio`],
+	});
+}

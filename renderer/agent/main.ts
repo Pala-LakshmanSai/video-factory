@@ -15,7 +15,7 @@ import { md5File, renderFinal, renderPreviews, TemplateError, type RenderInput }
 import { prepareVoice, silence } from "../engine/voice.ts";
 import { ControlPlane, Gone, Held } from "./cp.ts";
 import { fetchPackage } from "./package.ts";
-import { fetchBundle, previewFrames, runBundle } from "./footage.ts";
+import { collectReturns, fetchBundle, previewFrames, runBundle, runCmd, uploadReturns } from "./footage.ts";
 import { resumableUpload } from "./upload.ts";
 import { episodeSeconds, Scores } from "./score.ts";
 
@@ -213,6 +213,33 @@ async function main() {
 		footage = { sha, file };
 		return file;
 	};
+	// style "stage": run the command once, send back the files it made (also after a failure: a paid Kie batch that
+	// stopped halfway keeps what it got), post the result, and end. No previews, no approve, no Drive.
+	if (spec.style === "stage") {
+		const t0 = performance.now();
+		let error: string | undefined, tail = "";
+		const files = new Map<string, { abs: string; sha256: string; size: number }>();
+		try {
+			status.stage = "stage_download";
+			const m = await fetchBundle(footageDir, () => cp.bundle(), haveFiles, log);
+			status.stage = "stage_run";
+			const r = await runCmd(footageDir, m, log);
+			tail = r.tail;
+			if (r.code !== 0) error = `${m.skill} stage exited ${r.code} (${r.limits})`;
+			status.stage = "stage_upload";
+			for (const [p, f] of await collectReturns(join(footageDir, m.cwd), m.returns ?? [])) files.set(p, f);
+			if (!error && !files.size) error = `${m.skill} stage wrote none of ${JSON.stringify(m.returns)}`;
+			await uploadReturns(files, cp.stageLinks, log);
+		} catch (e) {
+			if (e instanceof Gone) throw e;
+			error = (e as Error).message;
+			files.clear(); // not uploaded (or the bundle never arrived): report none
+		}
+		const seconds = Math.round((performance.now() - t0) / 100) / 10;
+		log(`stage ${error ? "failed" : "done"} in ${seconds} s, ${files.size} files back${error ? `: ${error}` : ""}`);
+		await cp.stageResult({ files: Object.fromEntries([...files].map(([p, f]) => [p, { sha256: f.sha256, size: f.size }])), seconds, ...(error ? { error, log_tail: tail.slice(-4000) } : {}) });
+		return selfDestruct(`stage ${error ? "failed" : "done"}`);
+	}
 	// Previews only need the length: blockworld times against the episode (its score is exactly that long).
 	const previewAudio = (s: SpecOut) => (scores ? { path: null, seconds: episodeSeconds(s) } : voice!);
 	const input = (s: SpecOut, stylesDir: string, audio: { path: string | null; seconds: number }): RenderInput => ({

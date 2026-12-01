@@ -37,6 +37,7 @@ export interface JobRow {
 	size: number | null;
 	md5: string | null;
 	error_json: string | null;
+	result_json: string | null; // style "stage": {files, seconds} the pod returned (migration 0008)
 	created_at: number;
 	updated_at: number;
 }

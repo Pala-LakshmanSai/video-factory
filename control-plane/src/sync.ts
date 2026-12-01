@@ -7,6 +7,7 @@
 import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
 import { B2_ASSET, b2, blobGc, blobRoute } from "./blobs";
 import { constantTimeEqual } from "./db";
+import { stageRoute } from "./stage";
 
 const SHA = /^[0-9a-f]{64}$/;
 const ROOT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -188,6 +189,8 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p.startsWith("/sync/blob/")) return blobRoute(req, b2(e), p.slice("/sync/blob/".length).split("/"));
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
+		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).
+		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean));
 		if (p === "/sync/blobs/gc" && req.method === "POST") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			const s = b2(e);

@@ -1,6 +1,6 @@
 // Control-plane client: SPEC §5 Agent API with Bearer JOB_TOKEN.
 import type {
-	BundleOut, Cmd, DoneIn, ErrorIn, ErrorOut, HeartbeatIn, HelloIn, HelloOut, SpecOut, UploadSessionIn, UploadSessionOut,
+	BundleOut, Cmd, DoneIn, StageOutputOut, StageResultIn, ErrorIn, ErrorOut, HeartbeatIn, HelloIn, HelloOut, SpecOut, UploadSessionIn, UploadSessionOut,
 } from "../../packages/contract/src/index.ts";
 
 export class Gone extends Error {} // job terminal or token rejected: stop and self-destruct
@@ -77,6 +77,21 @@ export class ControlPlane {
 		const res = await this.req("/input/bundle");
 		if (!res.ok) throw new Error(`/input/bundle: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`);
 		return (await res.json()) as BundleOut;
+	}
+
+	/** Style "stage": signed PUT links for output files, then the result (job done/failed; the pod is deleted). */
+	stageLinks = async (sha256s: string[]) => (await this.post<StageOutputOut>("/output", { sha256s })).links;
+	async stageResult(b: StageResultIn): Promise<void> {
+		for (let i = 0; ; i++) {
+			try {
+				const res = await this.req("/result", { method: "POST", body: JSON.stringify(b) }, 300_000);
+				if (res.ok || res.status < 500) return void (res.ok || console.log(`/result: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`));
+			} catch (e) {
+				if (e instanceof Gone) return; // a retry after our first /result finished the job (pod being deleted)
+				if (i >= 5) throw e;
+			}
+			await new Promise((r) => setTimeout(r, 10_000));
+		}
 	}
 
 	/** Long-poll until a plan arrives. */

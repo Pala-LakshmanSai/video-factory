@@ -34,10 +34,15 @@ export const STYLE_REGISTRY: Record<string, StyleEntry> = {
   // Special: the skill styles (doomsday, gta, aviation, paper-style). The pod runs the skill's own render command over a
   // footage bundle (`scripts/vf.mjs footage`): one scene, template "bundle", props {bundle, skill}. No templates in renderer/styles.
   footage: { version: "1", status: "ready", label: "Footage / skill styles", summary: "Doomsday, GTA, aviation, paper-style, fathom, oversimplified, toyautopsy, atrium, tactical-genius, agent-flappy, born-in-lore: the skill's own render over an uploaded footage bundle (make it with `vf footage`).", templates: ["bundle"], audio: "bundle" },
+  // Special: a compute stage of a skill style (voice prep, footage download, Kie batch, keying, sound mix, Blender) run on
+  // a pod over a bundle; the pod sends files back instead of a video (`scripts/vf.mjs stage`). No previews, no approve.
+  stage: { version: "1", status: "ready", label: "Pod stage (skill prep work)", summary: "Not a video: runs one compute stage of a skill style on a pod and returns its files (made with `vf stage`).", templates: ["bundle"], audio: "bundle" },
 };
 
 /** Styles whose code does not live in renderer/styles/ (it comes with the job). */
-export const JOB_CODE_STYLES = ["custom", "footage"];
+export const JOB_CODE_STYLES = ["custom", "footage", "stage"];
+/** Styles whose job runs a skill bundle (`vf footage` / `vf stage`). */
+export const BUNDLE_STYLES = ["footage", "stage"];
 
 /** Ready styles the renderer ships in renderer/styles/ (not "custom"/"footage", whose code comes with the job). */
 export const STYLE_TEMPLATES: Record<string, readonly string[]> = Object.fromEntries(
