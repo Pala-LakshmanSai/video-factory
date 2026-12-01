@@ -220,3 +220,14 @@ $0.034; r3/r4 as stages j_89bcc66c4b5c48cd $0.040, j_178c125a731e4559 $0.040 bec
 Drive (j_6fb46c840ff64a3a, j_84e41d90ec3549f7 failed at /upload-session). RunPod total ≈ $0.96, Kie ≈ 1,450 credits.
 Log: style-kits/_refine/the-good-steward/2026-12-01/. Workaround while Drive is full: render the footage bundle with
 `vf stage --no-skill --cmd '["bash","run.sh"]' --get final.mp4` (file returns through R2).
+
+consumer-exposed (faceless clone of Consumer Exposed, prefs #40, #49, #50; skill `~/.claude/skills/consumer-exposed`,
+synced; new toolkit `engine/lib/ce.js` on the toyautopsy canvas engine) built 2026-12-01 over the first 3:15 of the
+reference's most-viewed video (their voice, internal test only), 5 rounds: footage renders j_af65f0dfef8d40e1 $0.06,
+j_c55027502d284a02 $0.05, j_7065925782654a7c (rendered, failed at Drive upload: Drive full); then rendered as stage jobs
+that return the mp4 through R2: j_3596587cc618432b $0.08, j_5ca7cf7fd25745e2 $0.08, j_cc99e420336e49e7 $0.09. Stages
+(demucs, Kie x4, Suno, sound x4) ≈ $0.35; RunPod total ≈ $0.76. Kie ≈ 765 credits. Log:
+style-kits/_refine/consumer-exposed/2026-12-01/. Worker redeployed at 6f5a532 (version 72ce74be, only the footage style
+summary changed). Workaround while Drive is full: `vf stage --job <job>-cloud --skill <id> --no-skill --cmd
+'["bash","run.sh"]' --get final.mp4` renders a canvas skill's bundle on a pod without the Drive upload. The sound stage
+now ships edit.js too (cues read cut marks from it). This skill's media.js has the slowed-clip `-t` fix.
