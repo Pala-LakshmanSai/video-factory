@@ -10,12 +10,13 @@ preferences and instructions, kept current automatically. One credential: the ow
 |---|---|---|
 | Code, registry styles (`renderer/styles/`), engines, docs, `CLAUDE.md`, prompts | git (`main` on GitHub) | Claude Code: SessionStart hook fast-forwards `main`. claude.ai: CI publishes `docs/**` live (below). |
 | Owner preferences ("flatglow: captions never cover characters") | D1 table `prefs` in the control plane | Claude Code: printed into every session by the SessionStart hook. claude.ai: `project_brief` / `style_guide` MCP tools. Changes are instant. |
-| Skills (`~/.claude/skills/aviation`, `gta`, `paper-style`, `align-images`, `cut-silences`, `youtube-video-style-analyze`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start, pushes on every Stop (background). |
+| Skills (every `~/.claude/skills/<name>` listed under "server roots" by `vf status`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start, pushes after every turn (background). |
 | Live instructions for claude.ai Projects (`docs/PROJECT_INSTRUCTIONS.md`), style docs (`docs/styles/*.md`), prompts | git, published to D1 table `docs` by `.github/workflows/docs-sync.yml` | `project_brief`, `style_guide` |
 | Ops facts about the live factory | `docs/OPS_STATE.md` (git) | git |
 
 Not synced on purpose: rendered videos and job folders (they go to Drive), YouTube reference downloads
-(`~/.cache/vf-refs`, other people's videos), dependency folders (`node_modules`, `.venv`, `venv`), and secrets.
+(`~/.cache/vf-refs`, other people's videos), dependency folders (`node_modules`, `.venv`, `venv`), and secrets, with one exception: the image skills'
+`secrets/kie.key` does sync, so every machine can generate images (anyone with sync access can read it).
 
 ## Commands (`scripts/vf <cmd>`, or `node scripts/vf.mjs <cmd>`)
 
@@ -51,8 +52,15 @@ Not synced on purpose: rendered videos and job folders (they go to Drive), YouTu
   upload and download directly. R2 keys are Worker secrets (`R2_ENDPOINT`, `R2_KEY_ID`, `R2_SECRET`; the token
   needs Object Read & Write on the bucket), never on a PC. Without them the Worker falls back to Backblaze B2
   (`B2_KEY_ID`, `B2_APP_KEY`), which the files left on 2026-11-25.
-- **Hooks never block work.** SessionStart waits at most 40 s, then lets a big download finish in the background;
-  Stop starts a background push at most every 90 s. Logs: `.vf/local/sync.log`.
+- **Hooks never block work, and no edit is left behind.** SessionStart always pulls (waiting for a push that is still
+  running), waits at most 40 s, then lets a big download finish in the background. Every Stop queues a background push:
+  at most one runs and one waits behind it, and the waiting one reads the folders only once it starts, so it carries
+  every edit made meanwhile (a session's last turn included). Logs: `.vf/local/sync.log`.
+- **State is per machine.** `.vf/local/state-<id>.json`, with the id in `~/.video-factory/machine-id`: the checkout
+  may sit on a drive that moves between Macs, but `~/.claude/skills` does not move with it. A machine with no record of
+  a file never overwrites or resurrects anything: a differing local copy becomes a conflict.
+- **Stale commits never block.** A change the server refuses (someone changed the file first) is marked as a conflict
+  at once and the rest of the batch is sent again; content the server already has is simply recorded.
 
 ## Giving a team member access (no GitHub needed)
 Owner runs `node scripts/vf.mjs access add "Priya"` (or asks Claude to). It prints a ready-to-send message with
@@ -74,8 +82,9 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
 - Why not Backblaze: its free plan caps downloads at 1 GB/day (Caps & Alerts page, cap $0), and a fresh install
   pulls ~0.9 GB, so on 2026-11-25 downloads stopped with 403 `AccessDenied` "download bandwidth or transaction
   (Class B) cap exceeded". Moved to R2 the same day.
-- Skills edited from a Claude Code session started outside this repo are pushed on the next `vf push` or the next
-  session in this repo.
+- Skills edited from a Claude Code session started outside this repo (job folders) are pushed on the next `vf push` or
+  the next session in this repo. Such sessions get no hook output, so every style skill's SKILL.md starts with a
+  "Live owner preferences come first" step (the connector's `style_guide`, or `vf prefs`); new skills must keep it.
 - An existing claude.ai Project created before 2026-11-18 should replace its instructions with the one-line bootstrap in
   `docs/prompts/NEW_ACCOUNT_SETUP.md` (part B) once. Even without it, the connector's server instructions tell
   Claude to call `project_brief` first, and `acquire_gpu` / `list_styles` point at the live `style_guide`.

@@ -64,6 +64,9 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
      - Imagery comes from the Kie.ai API: stills `nano-banana-2-1`, clips `bytedance/v1-pro-fast-image-to-video`;
        the key is ~/.claude/skills/fathom/secrets/kie.key. Real footage, maps, archive or code-drawn graphics come
        from wherever the look needs them.
+     - SKILL.md opens (right under its title) with the "Live owner preferences come first" paragraph copied from
+       ~/.claude/skills/fathom/SKILL.md with the id changed: job sessions run outside this repo and only see the live
+       preferences through it.
      - Register it: `node scripts/vf.mjs track <id> ~/.claude/skills/<id>`, so every machine and account gets it.
    - A registry style (renderer/styles/<id>/, docs/prompts/STYLE_CREATION.md) only if the channel is pure fixed
      templates (text, charts, stock cards).

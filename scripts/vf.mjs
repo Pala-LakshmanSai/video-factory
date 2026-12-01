@@ -36,17 +36,35 @@ const MAIN = (() => {
 	}
 })();
 const LOCAL = join(MAIN, ".vf/local"); // gitignored: state, hash cache, lock, logs
-const STATE_F = join(LOCAL, "state.json");
+mkdirSync(LOCAL, { recursive: true });
+// The checkout can sit on an external drive that moves between machines, but ~/.claude/skills is per machine: what one
+// machine's state says about its skills folders is false on another (and pushing from it would overwrite newer files
+// with stale ones). So state is kept per machine, keyed by an id made once in the home folder.
+const MACHINE = (() => {
+	const f = join(homedir(), ".video-factory", "machine-id");
+	try {
+		const id = readFileSync(f, "utf8").trim();
+		if (/^[0-9a-f]{16}$/.test(id)) return id;
+	} catch {}
+	mkdirSync(dirname(f), { recursive: true });
+	const id = randomBytes(8).toString("hex");
+	writeFileSync(f, id);
+	return id;
+})();
+const STATE_F = join(LOCAL, `state-${MACHINE}.json`);
+try {
+	if (!existsSync(STATE_F)) renameSync(join(LOCAL, "state.json"), STATE_F); // pre-machine-id state: the first machine to run this adopts it
+} catch {}
 const CACHE_F = join(LOCAL, "hash-cache.json");
 const LOCK_F = join(LOCAL, "lock");
 const LAST_F = join(LOCAL, "last.json");
 const LOG_F = join(LOCAL, "sync.log");
+const QUEUE_F = join(LOCAL, "queued-push"); // pid of the Stop-hook push waiting for the lock
 const CLIENT = `${hostname()}/${userInfo().username}`;
 const DEFAULT_EXCLUDE = [".git", "node_modules", ".venv", "venv", "__pycache__", "*.pyc", ".DS_Store", "._*", ".vf-tmp-*", "Thumbs.db", "desktop.ini"];
 const MAX_FILE = 1_900_000_000; // GitHub release asset limit is 2 GiB
 const PAR = 8; // parallel transfers
 const CHUNK = 100; // changes per commit (each is one row write on the server)
-mkdirSync(LOCAL, { recursive: true });
 
 // ---------------------------------------------------------------- footage jobs (style "footage", docs/KIT_WORKFLOW.md)
 // Uploads every file a skill render needs to footage/<sha256> (already-stored files are skipped, so re-running after a
@@ -475,8 +493,8 @@ function walk(base, excluded) {
 }
 
 // ---------------------------------------------------------------- lock
-function lock(wait = false) {
-	for (const until = Date.now() + (wait ? 120_000 : 0); ; ) {
+function lock(waitMs = 0) {
+	for (const until = Date.now() + waitMs; ; ) {
 		try {
 			const fd = openSync(LOCK_F, "wx");
 			writeFileSync(fd, String(process.pid));
@@ -505,14 +523,6 @@ function lock(wait = false) {
 		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); // sync 1 s sleep (no `sleep` binary on Windows)
 	}
 }
-const lockBusy = () => {
-	if (!existsSync(LOCK_F)) return false;
-	try {
-		return process.kill(Number(readFileSync(LOCK_F, "utf8")), 0);
-	} catch {
-		return false;
-	}
-};
 
 // ---------------------------------------------------------------- git fast-forward
 function git(...a) {
@@ -593,7 +603,9 @@ async function pull(state) {
 		const remote = r.sha ? { sha: r.sha, size: r.size, mode: r.mode, asset: r.asset, off: r.off ?? null } : null;
 		const set = () => (remote ? (state.files[k] = remote) : delete state.files[k], delete state.conflicts[k]);
 		if (local === (r.sha ?? null)) return set(); // already identical
-		if ((old?.sha ?? null) === (r.sha ?? null)) return; // remote unchanged since our last sync (e.g. our own commit): local edits wait for push
+		// remote unchanged since our last sync (e.g. our own commit): local edits wait for push. With no record (fresh state),
+		// a local file against a deletion is a conflict, not "unchanged": a stale copy must not resurrect a deleted file.
+		if (old && old.sha === r.sha) return;
 		const unchangedLocally = local === null ? true : old?.sha === local;
 		if (!unchangedLocally) {
 			// both sides changed: keep the local file, park the remote copy, wait for `vf resolve`
@@ -757,17 +769,26 @@ async function uploadAll(need, assets, report, total) {
 async function commitChanges(state, changes, assets, report) {
 	const ready = changes.filter((c) => c.sha === null || assets.has(c.sha));
 	for (let i = 0; i < ready.length; i += CHUNK) {
-		const chunk = ready.slice(i, i + CHUNK).map(({ abs, ...c }) => (c.sha ? { ...c, ...assets.get(c.sha) } : c));
-		const r = await api("POST", "/sync/commit", { changes: chunk });
-		if (r.status === 400) throw new Error(`commit rejected: ${r.json.error}`);
-		const lost = new Set((r.json.conflicts ?? []).map((x) => keyOf(x.root, x.path)));
-		for (const c of chunk) {
-			const k = keyOf(c.root, c.path);
-			if (r.status === 200 || (r.json.applied && !lost.has(k))) {
-				if (c.sha) state.files[k] = { sha: c.sha, size: c.size, mode: c.mode, asset: c.asset, off: c.off ?? null };
-				else delete state.files[k];
-				report.committed++;
-			} else if (lost.has(k)) report.conflicts.push(`${c.root}:${c.path}`);
+		let chunk = ready.slice(i, i + CHUNK).map(({ abs, ...c }) => (c.sha ? { ...c, ...assets.get(c.sha) } : c));
+		// The server refuses a whole chunk when any change in it is stale: mark those as conflicts (so they show and stop
+		// blocking) and send the rest again. A raced write reports `applied` (everything else went through).
+		for (let tries = 0; chunk.length && tries < 3; tries++) {
+			const r = await api("POST", "/sync/commit", { changes: chunk });
+			if (r.status === 400) throw new Error(`commit rejected: ${r.json.error}`);
+			const lost = new Map((r.json.conflicts ?? []).map((x) => [keyOf(x.root, x.path), x.current]));
+			const applied = r.status === 200 || r.json.applied != null;
+			for (const c of chunk) {
+				const k = keyOf(c.root, c.path);
+				// the server already has exactly this content (our state had missed it): nothing to settle
+				if (lost.has(k) && lost.get(k) !== c.sha) (state.conflicts[k] = lost.get(k) ?? "deleted"), report.conflicts.push(`${c.root}:${c.path}`);
+				else if (applied || lost.has(k)) {
+					if (c.sha) state.files[k] = { sha: c.sha, size: c.size, mode: c.mode, asset: c.asset, off: c.off ?? null };
+					else delete state.files[k];
+					report.committed++;
+				}
+			}
+			if (applied || !lost.size) break;
+			chunk = chunk.filter((c) => !lost.has(keyOf(c.root, c.path)));
 		}
 		saveState(state);
 	}
@@ -884,8 +905,15 @@ function fetchTo(url, dest, minBytes) {
 function connectMcp() {
 	const claude = [join(homedir(), ".local", "bin", WIN ? "claude.exe" : "claude"), "claude"].find((c) => have(c));
 	if (!claude) throw new Error(`claude command not found (install: ${WIN ? "irm https://claude.ai/install.ps1 | iex" : "curl -fsSL https://claude.ai/install.sh | bash"})`);
-	if (have(claude, ["mcp", "get", "video-factory"])) return "already added";
 	const key = accessKey(); // team member: the key goes in as a header, so Claude needs no separate sign-in
+	if (have(claude, ["mcp", "get", "video-factory"])) {
+		// a replaced key (owner ran `access add` again) must reach the connector too, or it keeps sending the dead one
+		const cur = readJson(join(homedir(), ".claude.json"), {}).mcpServers?.["video-factory"]?.headers?.Authorization;
+		if (!key || cur === `Bearer ${key}`) return "already added";
+		try {
+			run(claude, ["mcp", "remove", "--scope", "user", "video-factory"], { stdio: "ignore", timeout: 60_000 });
+		} catch {}
+	}
 	run(claude, ["mcp", "add", "--transport", "http", "--scope", "user", "video-factory", `${CFG.api}/mcp`, ...(key ? ["--header", `Authorization: Bearer ${key}`] : [])], { stdio: "ignore", timeout: 60_000 });
 	return key ? "added (signed in with your access key)" : "added (Claude asks you to sign in with GitHub the first time it uses it; type /mcp if needed)";
 }
@@ -1024,26 +1052,30 @@ function spawnSelf(args) {
 }
 async function hookSessionStart() {
 	// Never block or fail the session: pull in the background, wait up to 40 s, then print the live context.
+	// Always pull: if a push is still running, the pull waits for it (up to 2 min) instead of being skipped.
 	let note = "";
-	if (!lockBusy()) {
-		const pid = spawnSelf(["pull", "--quiet", "--log"]);
-		const until = Date.now() + 40_000;
-		for (;;) {
-			let alive = false;
-			try {
-				alive = process.kill(pid, 0);
-			} catch {}
-			if (!alive) break;
-			if (Date.now() > until) {
-				note = " (still downloading in the background; skills/kits may update during this session)";
-				break;
-			}
-			await sleep(500);
+	const pid = spawnSelf(["pull", "--quiet", "--log"]);
+	const until = Date.now() + 40_000;
+	for (;;) {
+		let alive = false;
+		try {
+			alive = process.kill(pid, 0);
+		} catch {}
+		if (!alive) break;
+		if (Date.now() > until) {
+			note = " (still syncing in the background; skills/kits may update during this session)";
+			break;
 		}
-	} else note = " (another sync is running)";
+		await sleep(500);
+	}
 	const last = readJson(LAST_F, {});
 	const lines = [`[Video Factory sync] ${last.git ?? ""}; files at version ${last.ver ?? "?"}${note}.`];
-	if (last.conflicts?.length) lines.push(`SYNC CONFLICTS (both machines changed these; run \`node scripts/vf.mjs resolve <root:path> --keep local|remote\`): ${last.conflicts.join(", ")}`);
+	const nc = last.conflicts?.length ?? 0;
+	if (nc)
+		lines.push(
+			`SYNC CONFLICTS (${nc}; both sides changed these; run \`node scripts/vf.mjs resolve <root:path> --keep local|remote\`, or \`resolve --all --keep ...\`): ` +
+				last.conflicts.slice(0, 10).join(", ") + (nc > 10 ? `, and ${nc - 10} more (node scripts/vf.mjs status)` : ""),
+		);
 	if (last.errors?.length) lines.push(`Sync errors (${last.errors.length}; details: node scripts/vf.mjs status): ${last.errors.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}`);
 	try {
 		lines.push(
@@ -1056,11 +1088,15 @@ async function hookSessionStart() {
 	}
 	console.log(lines.join("\n"));
 }
+// Every turn's edits get pushed: at most one push runs and one more waits behind it for the lock. The waiting one walks
+// the folders only once it holds the lock, so it carries every edit made meanwhile; further Stops see it queued and
+// add nothing. (The old "at most every 90 s, skip while busy" rule left a session's last edits unpushed.)
 function hookStop() {
-	const last = readJson(join(LOCAL, "last-auto.json"), { at: 0 });
-	if (lockBusy() || Date.now() - last.at < 90_000) return;
-	writeJson(join(LOCAL, "last-auto.json"), { at: Date.now() });
-	spawnSelf(["push", "--quiet", "--log", "--auto"]);
+	let queued = false;
+	try {
+		queued = process.kill(Number(readFileSync(QUEUE_F, "utf8")), 0);
+	} catch {}
+	if (!queued) spawnSelf(["push", "--quiet", "--log", "--auto"]);
 }
 
 // ---------------------------------------------------------------- main
@@ -1086,7 +1122,12 @@ async function main() {
 	if (cmd === "docs" && sub === "publish") return console.log(`published ${await publishDocs()} doc(s)`);
 	if (cmd === "footage") return footageCmd();
 
-	const release = lock(!flag("--auto"));
+	const auto = flag("--auto"); // the Stop hook's push: mark it queued while it waits (up to 30 min) behind a running sync
+	if (auto) writeFileSync(QUEUE_F, String(process.pid));
+	const release = lock(auto ? 30 * 60_000 : 120_000);
+	try {
+		if (auto && readFileSync(QUEUE_F, "utf8") === String(process.pid)) unlinkSync(QUEUE_F);
+	} catch {}
 	if (!release) {
 		process.exitCode = 1;
 		return console.error("another vf sync is running; try again shortly");
