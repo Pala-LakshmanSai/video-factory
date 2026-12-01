@@ -238,7 +238,11 @@ def plan(raw, edl, pacing="medium"):
         edges.append([t, dur])
     work = edl + ".chunks"
     os.makedirs(work, exist_ok=True)
-    texts = transcribe_chunks(raw, edges, work)
+    prev = json.load(open(edl)).get("chunks", []) if os.path.exists(edl) else []
+    if [[round(a, 2), round(b, 2)] for a, b in edges] == [c[:2] for c in prev]:
+        texts = [c[2] for c in prev]  # same take, same chunks: reuse the transcripts (re-plan after a rule change)
+    else:
+        texts = transcribe_chunks(raw, edges, work)
     ws = [[norm(x) for x in tx.split() if norm(x)] for tx in texts]
     cuts, log, n = [], [], 0
     while n < len(edges):  # retake: a later chunk (within 20 s, <= 4 chunks on) starts with this chunk's first words
@@ -247,7 +251,9 @@ def plan(raw, edl, pacing="medium"):
             if edges[m][0] - edges[n][1] > 20:
                 break
             k = min(3, len(ws[n]))
-            if k and ws[m][:k] == ws[n][:k]:
+            # same first words (3, or all of a shorter try), or a short false start (<= 4 words) that the very next
+            # chunk restarts with its first two words ("And what action?" -> "And what happens when...")
+            if (k and ws[m][:k] == ws[n][:k]) or (m == n + 1 and 2 <= len(ws[n]) <= 4 and ws[m][:2] == ws[n][:2]):
                 hit = m
                 break
         if hit is None:
