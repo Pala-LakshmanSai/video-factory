@@ -15,6 +15,7 @@ import {
 	chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openAsBlob, openSync,
 	linkSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
+import { open as fsOpen } from "node:fs/promises";
 import { homedir, hostname, userInfo } from "node:os";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
@@ -1073,7 +1074,27 @@ const ASSET_DIRS = {
 	"voice-models": () => process.env.KOKORO_DIR ?? join(homedir(), ".cache", "kokoro"),
 };
 const ASSET_MARKER = { "sound-library": "library.json" };
-async function fetchFootage(sha, dest) {
+/** One big file as 8 parallel byte ranges written in place (a single stream ran at ~5 MB/s on a CI runner). */
+async function rangedGet(url, file, size, parts = 8) {
+	const fh = await fsOpen(file, "w");
+	try {
+		const step = Math.ceil(size / parts);
+		await Promise.all(
+			Array.from({ length: parts }, async (_, i) => {
+				const a = i * step, b = Math.min(size, a + step) - 1;
+				if (a > b) return;
+				const res = await fetch(url, { headers: { Range: `bytes=${a}-${b}` }, signal: AbortSignal.timeout(30 * 60_000) });
+				if (res.status !== 206) throw new Error(`range ${a}-${b}: ${res.status}`);
+				let pos = a;
+				for await (const chunk of res.body) (await fh.write(chunk, 0, chunk.length, pos), (pos += chunk.length));
+				if (pos !== b + 1) throw new Error(`range ${a}-${b} ended at ${pos}`);
+			}),
+		);
+	} finally {
+		await fh.close();
+	}
+}
+async function fetchFootage(sha, dest, size = 0) {
 	mkdirSync(dirname(dest), { recursive: true });
 	const tmp = `${dest}.vf-tmp-${process.pid}`;
 	try {
@@ -1081,9 +1102,13 @@ async function fetchFootage(sha, dest) {
 			const r = await fetch(`${CFG.api}/sync/footage/${sha}`, { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
 			if (r.status === 401) throw Object.assign(new Error("the factory refused your access: ask the owner for a new install line"), { noRetry: true });
 			if (r.status !== 302) throw new Error(`download link for ${sha}: ${r.status}`);
-			const body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(30 * 60_000) });
-			if (body.status !== 200) throw new Error(`download ${sha}: ${body.status}`);
-			await pipeline(Readable.fromWeb(body.body), createWriteStream(tmp));
+			const url = r.headers.get("location");
+			if (size >= 64_000_000) await rangedGet(url, tmp, size);
+			else {
+				const body = await fetch(url, { signal: AbortSignal.timeout(30 * 60_000) });
+				if (body.status !== 200) throw new Error(`download ${sha}: ${body.status}`);
+				await pipeline(Readable.fromWeb(body.body), createWriteStream(tmp));
+			}
 			if ((await hashFile(tmp)) !== sha) throw new Error(`checksum mismatch for ${dest}`);
 		}, "download");
 		renameSync(tmp, dest);
@@ -1103,7 +1128,7 @@ async function getAsset(name) {
 	const marker = ASSET_MARKER[name];
 	let bytes = 0;
 	const fetchAll = async (list) => {
-		const errs = await pool(list, PAR, async ([rel, f]) => (await fetchFootage(f.sha, diskPath(base, rel)), (bytes += f.size)));
+		const errs = await pool(list, PAR, async ([rel, f]) => (await fetchFootage(f.sha, diskPath(base, rel), f.size), (bytes += f.size)));
 		if (errs.length) throw new Error(`${errs.length} file(s) of ${name} failed, e.g. ${errs[0][0][0]}: ${errs[0][1].message}`);
 	};
 	await fetchAll(todo.filter(([rel]) => rel !== marker));
@@ -1326,7 +1351,9 @@ async function setup(state, release = () => {}) {
 	for (const root of state.roots) {
 		const base = resolveTarget(root.target);
 		if (!existsSync(base)) continue;
-		for (const rel of walk(base, excluder(root)).files.keys()) if (rel.endsWith("package-lock.json") && !depsCurrent(join(base, dirname(rel)))) npmDirs.push(join(base, dirname(rel)));
+		// style/ holds reference material (approved-look code is copied into runs without its packages): nothing to install
+		for (const rel of walk(base, excluder(root)).files.keys())
+			if (rel.endsWith("package-lock.json") && !/(^|\/)style\//.test(rel) && !depsCurrent(join(base, dirname(rel)))) npmDirs.push(join(base, dirname(rel)));
 	}
 	// Playwright's unzip can stall (seen on a fresh Windows PC: forever at "100%"). Its CLI runs with node itself (through
 	// npx/cmd.exe a timeout kills only the shell), the whole process tree is killed after 3 min (a normal unzip takes
