@@ -1359,11 +1359,6 @@ async function setup(state, release = () => {}) {
 	// npx/cmd.exe a timeout kills only the shell), the whole process tree is killed after 3 min (a normal unzip takes
 	// under one), one retry. Optional: renders run on RunPod, and a local fallback render uses Google Chrome without it.
 	const renderBrowser = async () => {
-		// Playwright < 1.60 hangs unzipping on Node >= 24.16 (yauzl; microsoft/playwright#41133): don't wait for it
-		const pw = (readJson(join(renderer, "node_modules", "playwright-core", "package.json"), {}).version ?? "0.0").split(".").map(Number);
-		const [nmaj, nmin] = process.versions.node.split(".").map(Number);
-		if (pw[0] === 1 && pw[1] < 60 && (nmaj > 24 || (nmaj === 24 && nmin >= 16)))
-			return say(`  render browser skipped: Playwright ${pw.join(".")} cannot unpack on Node ${process.versions.node}; local fallback renders use Google Chrome (renders run on RunPod)`);
 		for (let i = 1; i <= 2; i++)
 			try {
 				await runKillable(process.execPath, [join(renderer, "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], { cwd: renderer, ms: 180_000, capture: true });

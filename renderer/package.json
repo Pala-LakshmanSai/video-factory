@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "kokoro-js": "1.2.1",
-    "playwright": "1.55.0"
+    "playwright": "1.65.1"
   },
   "devDependencies": {
     "@types/node": "22.15.3",
