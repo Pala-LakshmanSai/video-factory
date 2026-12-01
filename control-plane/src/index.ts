@@ -83,6 +83,17 @@ async function teamGuide(e: Env) {
 	return new Response(doc.body, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; img-src data:" } });
 }
 
+// GET /about, /privacy, /terms: the public pages Google's OAuth consent screen links to (Drive upload app). No secrets.
+const LEGAL: Record<string, [string, string]> = {
+	"/about": ["Video Factory", "Video Factory is a private tool that renders videos for its owner and uploads each finished video to the owner's own Google Drive."],
+	"/privacy": ["Video Factory privacy policy", "Video Factory asks only for the Google Drive permission to create files (drive.file). It uses it to upload finished videos into a folder it created in the owner's Drive and to share those files by link. It cannot see any other Drive file, collects no personal data, and shares nothing with third parties. Access can be removed at any time in the Google Account under Security, Third-party access."],
+	"/terms": ["Video Factory terms", "Video Factory is provided as is for its owner's own use, without warranty. Use of Google Drive through it is also subject to Google's terms."],
+};
+function legalPage(path: string) {
+	const [title, body] = LEGAL[path];
+	return new Response(`<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font:16px/1.5 system-ui;max-width:640px;margin:48px auto;padding:0 16px"><h1>${title}</h1><p>${body}</p><p>Contact: the owner of this Video Factory.</p>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
 // Claude Code on a team member's computer connects with its access key as a header (scripts/vf.mjs setup adds it),
 // so it needs no browser sign-in. Same identity as a key sign-in through the OAuth page.
 async function mcpWithKey(req: Request, e: Env, ctx: ExecutionContext, key: string) {
@@ -100,6 +111,7 @@ export default {
 		if (path.startsWith("/sync/")) return syncRoute(req, e);
 		if ((path === "/install" || path === "/install.ps1") && req.method === "GET") return installScript(e, path === "/install.ps1" ? "install.ps1" : "install.sh", new URL(req.url).searchParams.get("key"));
 		if (path === "/team" && req.method === "GET") return teamGuide(e);
+		if (path in LEGAL && req.method === "GET") return legalPage(path);
 		const bearer = req.headers.get("Authorization")?.replace(/^Bearer /i, "") ?? "";
 		if (path === "/mcp" && bearer.startsWith("vfk_")) return mcpWithKey(req, e, ctx, bearer);
 		if ((path === "/upload/input" || path === "/upload/plan" || path === "/upload/package") && req.method === "POST") return uploadRoute(req, e);
