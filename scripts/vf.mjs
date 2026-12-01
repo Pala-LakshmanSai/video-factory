@@ -1168,7 +1168,8 @@ function runKillable(cmd, args, { cwd, ms = 900_000, env, shell = false, capture
 	return new Promise((res, rej) => {
 		if (shell && args.some((a) => /[\s"&|<>^%]/.test(a))) return rej(new Error(`${cmd}: argument needs shell quoting: ${args.join(" ")}`));
 		const pipe = capture || QUIET;
-		const p = spawn(cmd, args, { cwd, env, shell, stdio: pipe ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"], windowsHide: true, detached: !WIN });
+		// with shell (npm's .cmd shim on Windows) pass one command line: Node 24+ warns about shell + an argument list
+		const p = spawn(shell ? [cmd, ...args].join(" ") : cmd, shell ? [] : args, { cwd, env, shell, stdio: pipe ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"], windowsHide: true, detached: !WIN });
 		let out = "", err = "";
 		p.stdout?.on("data", (d) => (out += d));
 		p.stderr?.on("data", (d) => (err = (err + d).slice(-4000)));
@@ -1417,7 +1418,8 @@ async function setup(state, release = () => {}) {
 	if (uh) say(`\njob-folder sync: ${uh}`);
 	const mcp = await step("Claude Code connector", connectMcp);
 	if (mcp) say(`\nconnector for Claude Code: ${mcp}`);
-	say(`\nlive owner preferences:\n${await prefsText().catch((e) => `(could not load: ${e.message})`)}`);
+	const live = await fetchPrefs().catch(() => null);
+	say(live ? `\nlive owner preferences: ${live.length} (every Claude session here shows them; list: node scripts/vf.mjs prefs)` : "\nlive owner preferences: could not load (node scripts/vf.mjs prefs)");
 	writeJson(LAST_F, { at: Date.now(), kind: "setup", ...(rep ? summary(state, rep) : {}), bad });
 	return finishSetup(bad);
 }
