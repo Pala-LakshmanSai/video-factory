@@ -14,6 +14,10 @@ ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild
 
 # ---- stage: ffmpeg
 FROM ubuntu:22.04 AS ffmpeg
+# apt through a mirror with retries: archive.ubuntu.com outages (2026-12-01) must not block image builds
+ARG UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#g" /etc/apt/sources.list \
+ && printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries
 ARG FFMPEG_URL
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL "$FFMPEG_URL" -o /tmp/ff.tar.xz && mkdir /ff && tar -xJf /tmp/ff.tar.xz -C /ff --strip-components=1 \
@@ -25,6 +29,10 @@ RUN curl -fsSL "$FFMPEG_URL" -o /tmp/ff.tar.xz && mkdir /ff && tar -xJf /tmp/ff.
 # (Homebrew whisper-cpp 1.8.4) so word timings match a local run. Portable x86-64 (AVX2/FMA, no -march=native),
 # static, no OpenMP (ggml's own thread pool), so the binary needs nothing beyond libc/libstdc++.
 FROM ubuntu:22.04 AS whisper
+# apt through a mirror with retries: archive.ubuntu.com outages (2026-12-01) must not block image builds
+ARG UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#g" /etc/apt/sources.list \
+ && printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries
 ARG WHISPER_TAG=v1.8.4
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential cmake && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp /w \
@@ -35,6 +43,10 @@ RUN git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whis
 
 # ---- stage: node
 FROM ubuntu:22.04 AS node
+# apt through a mirror with retries: archive.ubuntu.com outages (2026-12-01) must not block image builds
+ARG UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#g" /etc/apt/sources.list \
+ && printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries
 ARG NODE_VERSION
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" | tar -xJ -C /opt \
@@ -42,6 +54,10 @@ RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-l
 
 # ---- final
 FROM ${CUDA_IMAGE}
+# apt through a mirror with retries: archive.ubuntu.com outages (2026-12-01) must not block image builds
+ARG UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#g" /etc/apt/sources.list \
+ && printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries
 ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/opt/node/bin:$PATH \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility,video \
