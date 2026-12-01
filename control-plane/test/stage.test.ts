@@ -5,6 +5,7 @@ import { agentApp } from "../src/agent";
 import { sha256Hex } from "../src/db";
 import { acquireGpu } from "../src/mcp";
 import { stageRoute } from "../src/stage";
+import { watchdog } from "../src/watchdog";
 import { makeEnv, mockFetch } from "./helpers";
 
 const R2 = "https://acct.r2.cloudflarestorage.com/bucket";
@@ -61,12 +62,35 @@ describe("style stage", () => {
 		expect(Object.keys(links.links)).toEqual([OUT]);
 		expect(links.links[OUT]).toMatch(new RegExp(`^${R2}/footage/${OUT}\\?X-Amz-Expires=3600.*X-Amz-Signature=`));
 		const files = { "audio/words.json": { sha256: OUT, size: 12 } };
-		expect((await agent(id, "/result", { files: { "x": { sha256: "bad", size: 1 } }, seconds: 1 })).status).toBe(400);
 		expect((await agent(id, "/result", { files, seconds: 42 })).status).toBe(200);
 		expect(calls.some((c) => /\/pods\/pod1$/.test(c.url) && c.method === "DELETE")).toBe(true);
 		const got = (await (await call("GET", [id])).json()) as Record<string, unknown>;
 		expect(got).toMatchObject({ state: "done", result: { files, seconds: 42 } });
 		expect((await agent(id, "/result", { files, seconds: 42 })).status).toBe(410); // terminal: retry is answered, not re-run
+	});
+
+	it("a /result the control plane cannot store fails the job with the reason (never a silent re-run)", async () => {
+		const id = await booted();
+		await agent(id, "/result", { files: { x: { sha256: "bad", size: 1 } }, seconds: 1 });
+		const got = (await (await call("GET", [id])).json()) as Record<string, unknown>;
+		expect(got).toMatchObject({ state: "failed", error: expect.stringMatching(/^stage_failed: the stage returned files/) });
+	});
+
+	it("a retried POST with the same request_key returns the same job (no second pod)", async () => {
+		const a = (await (await call("POST", [], { bundle: SHA, skill: "fathom", request_key: "abcdef123456" })).json()) as { job_id: string };
+		const b = (await (await call("POST", [], { bundle: SHA, skill: "fathom", request_key: "abcdef123456" })).json()) as { job_id: string };
+		expect(b.job_id).toBe(a.job_id);
+		expect((await env.DB.prepare("SELECT COUNT(*) n FROM jobs").first<{ n: number }>())!.n).toBe(1);
+	});
+
+	it("a stage pod lost while its command ran fails the job instead of re-running it (paid side effects)", async () => {
+		const id = await booted();
+		await env.DB.prepare("UPDATE jobs SET stage = 'stage_run' WHERE id = ?").bind(id).run();
+		await env.DB.prepare("UPDATE pods SET hello_at = ?, last_heartbeat_at = ? WHERE id = 'pod1'").bind(Date.now() - 120_000, Date.now() - 120_000).run();
+		await watchdog(env, env.DB);
+		const j = (await env.DB.prepare("SELECT state, error_json FROM jobs WHERE id = ?").bind(id).first<{ state: string; error_json: string }>())!;
+		expect([j.state, JSON.parse(j.error_json).code]).toEqual(["failed", "stage_failed"]);
+		expect((await env.DB.prepare("SELECT COUNT(*) n FROM pods").first<{ n: number }>())!.n).toBe(1); // no replacement rented
 	});
 
 	it("pod: /result with an error -> failed stage_failed, partial files still returned", async () => {

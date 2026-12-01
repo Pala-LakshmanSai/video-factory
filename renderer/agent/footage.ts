@@ -108,7 +108,7 @@ export async function runBundle(dir: string, m: FootageManifest, log = console.l
 }
 
 /** The command itself: exit code, the last 8000 characters of its output, and the pod's limits line. */
-export async function runCmd(dir: string, m: FootageManifest, log = console.log): Promise<{ code: number; tail: string; limits: string }> {
+export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0): Promise<{ code: number; tail: string; limits: string; timedOut: boolean }> {
 	await mkdir(join(dir, m.cwd), { recursive: true }); // a stage that only reads --with files ships no job/ files
 	const n = podVcpus();
 	// VF_BUNDLE: the bundle root, for commands that point at shipped files outside their cwd (vf stage --with).
@@ -118,8 +118,24 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log)
 	const pin = n < availableParallelism() && process.platform === "linux" ? ["taskset", "-c", `0-${n - 1}`] : [];
 	const argv = [...pin, ...m.cmd];
 	let tail = "";
+	let timedOut = false;
 	const code = await new Promise<number>((resolve, reject) => {
-		const p = spawn(argv[0], argv.slice(1), { cwd: join(dir, m.cwd), env, stdio: ["ignore", "pipe", "pipe"] });
+		// detached: its own process group, so the time limit stops the command and everything it started
+		const p = spawn(argv[0], argv.slice(1), { cwd: join(dir, m.cwd), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+		const kill = (sig: NodeJS.Signals) => {
+			try {
+				process.kill(-p.pid!, sig);
+			} catch {
+				p.kill(sig);
+			}
+		};
+		const limit = limitS > 0 ? setTimeout(() => {
+			timedOut = true;
+			log(`time limit ${limitS} s reached: stopping the command`);
+			kill("SIGTERM");
+			setTimeout(() => kill("SIGKILL"), 15_000).unref();
+		}, limitS * 1000) : null;
+		p.on("close", () => limit && clearTimeout(limit));
 		const on = (d: Buffer) => {
 			tail = (tail + d).slice(-8000);
 			for (const l of String(d).split("\n")) if (l.trim()) log(`[${m.skill}] ${l}`);
@@ -129,7 +145,7 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log)
 		p.on("error", reject);
 		p.on("close", (c) => resolve(c ?? -1));
 	});
-	return { code, tail, limits };
+	return { code, tail, limits, timedOut };
 }
 
 /** Every regular file under the cwd-relative `returns` paths (files or folders; missing ones are skipped), as
@@ -152,31 +168,39 @@ export async function collectReturns(cwd: string, returns: string[]): Promise<Ma
 	return out;
 }
 
-/** PUT each distinct file to its signed link (PAR at a time, 3 tries each). */
-export async function uploadReturns(files: Map<string, { abs: string; sha256: string; size: number }>, links: (shas: string[]) => Promise<Record<string, string>>, log = console.log) {
+/** PUT each distinct file to its signed link (PAR at a time, 3 tries each, a fresh link per retry so a long upload
+ *  never meets an expired one). Returns the sha256s that could not be uploaded: the caller reports only the rest. */
+export async function uploadReturns(files: Map<string, { abs: string; sha256: string; size: number }>, links: (shas: string[]) => Promise<Record<string, string>>, log = console.log): Promise<Set<string>> {
 	const bySha = new Map([...files.values()].map((f) => [f.sha256, f]));
 	const shas = [...bySha.keys()];
 	const signed: Record<string, string> = {};
 	for (let i = 0; i < shas.length; i += 500) Object.assign(signed, await links(shas.slice(i, i + 500)));
 	const bytes = [...bySha.values()].reduce((a, f) => a + f.size, 0);
 	log(`stage: uploading ${files.size} files (${bySha.size} distinct, ${(bytes / 1e6).toFixed(0)} MB)`);
+	const failed = new Set<string>();
 	let i = 0;
 	await Promise.all(Array.from({ length: Math.min(PAR, shas.length) }, async () => {
 		while (i < shas.length) {
 			const f = bySha.get(shas[i++])!;
 			for (let t = 1; ; t++) {
 				try {
+					const url = t === 1 ? signed[f.sha256] : (await links([f.sha256]))[f.sha256];
 					// A Blob body streams from disk and carries its length (R2 needs Content-Length up front).
-					const res = await fetch(signed[f.sha256], { method: "PUT", body: await openAsBlob(f.abs), signal: AbortSignal.timeout(60 * 60_000) });
+					const res = await fetch(url, { method: "PUT", body: await openAsBlob(f.abs), signal: AbortSignal.timeout(60 * 60_000) });
 					if (res.status !== 200) throw new Error(`PUT ${f.abs}: ${res.status} ${(await res.text()).slice(0, 200)}`);
 					break;
 				} catch (e) {
-					if (t >= 3) throw e;
+					if (t >= 3) {
+						log(`stage: gave up on ${f.abs}: ${(e as Error).message}`);
+						failed.add(f.sha256);
+						break;
+					}
 					log(`stage: upload retry ${t}: ${(e as Error).message}`);
 				}
 			}
 		}
 	}));
+	return failed;
 }
 
 /** `n` evenly spaced 1280 px JPEG frames of the finished video, as preview parts "scene-1-<idx>". */

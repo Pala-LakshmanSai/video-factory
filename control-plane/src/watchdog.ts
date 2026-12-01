@@ -181,9 +181,13 @@ async function recover(env: Env, db: D1Database, jobId: string, reason: "boot_ti
 		const skip = JSON.parse(cur.skip_dcs) as string[];
 		if (!lost && pod?.data_center_id && !skip.includes(pod.data_center_id)) skip.push(pod.data_center_id);
 		const attempts = cur.attempts + lost;
-		const fail = attempts > MAX_REPLACEMENTS;
+		// A stage pod lost after its command started is not re-run: the command may have paid side effects (Kie, Suno).
+		const stageRan = cur.style === "stage" && lost === 1 && ["stage_run", "stage_upload"].includes(cur.stage ?? "");
+		const fail = attempts > MAX_REPLACEMENTS || stageRan;
 		const to = fail ? "failed" : "retrying";
-		const error = fail ? JSON.stringify({ code: "pod_replacements", message: `${attempts} pods lost` }) : cur.error_json;
+		const error = stageRan
+			? JSON.stringify({ code: "stage_failed", message: `pod lost while the stage ran (${reason}); not re-run, since the command may have paid side effects. Run it again with vf stage.` })
+			: fail ? JSON.stringify({ code: "pod_replacements", message: `${attempts} pods lost` }) : cur.error_json;
 		const r = await db
 			.prepare(
 				`UPDATE jobs SET state = ?, attempts = ?, skip_dcs = ?, admission_at = ?, error_json = ?, updated_at = ?
@@ -198,10 +202,10 @@ async function recover(env: Env, db: D1Database, jobId: string, reason: "boot_ti
 			if (same) return; // fenced: a pod or a create claim exists -> nothing to recover
 			continue;
 		}
-		await logEvent(db, jobId, "state", { from: cur.state, to, reason, ...(fail ? { code: "pod_replacements" } : {}) });
+		await logEvent(db, jobId, "state", { from: cur.state, to, reason, ...(fail ? { code: stageRan ? "stage_failed" : "pod_replacements" } : {}) });
 		if (fail) {
 			await writeCost(db, jobId, await jobCost(db, jobId)); // no undeleted pod (fenced): nothing to retire
-			await alert(env, db, `job failed: pod_replacements: ${attempts} pods lost`, jobId);
+			await alert(env, db, `job failed: ${JSON.parse(error!).code}: ${JSON.parse(error!).message}`, jobId);
 			return;
 		}
 		// Phase 9 faults are consumed by the winner only. silence_heartbeat: the replacement must neither inherit the

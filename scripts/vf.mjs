@@ -76,7 +76,8 @@ async function uploadFootage(abs, sha) {
 		const r = await api("POST", `/sync/footage/${sha}/upload`);
 		if (r.status !== 200) throw new Error(`upload link for ${sha}: ${r.status} ${r.json.error ?? ""}`);
 		if (r.json.exists) return false;
-		const put = await fetch(r.json.url, { method: "PUT", body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
+		const headers = r.json.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};
+		const put = await fetch(r.json.url, { method: "PUT", headers, body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
 		if (put.status !== 200) throw new Error(`upload ${abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
 		return true;
 	}, "upload");
@@ -184,14 +185,18 @@ async function stageCmd() {
 			});
 		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
 		const { msha } = await uploadBundle(entries, b.manifest);
-		const r = await api("POST", "/sync/stage", { bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
+		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
 		if (flag("--no-wait")) return;
 	}
 	let cancelling = false;
+	const resumed = !!opt("--resume");
 	process.on("SIGINT", async () => {
+		// --resume only watches and downloads: stopping it must not kill a job started earlier
+		if (resumed) (console.log(`\nstopped watching; ${id} keeps running (vf stage --resume ${id} --job "${job}")`), process.exit(130));
 		if (cancelling) process.exit(130);
 		cancelling = true;
 		console.log(`\ncancelling ${id} (the pod is deleted)...`);
@@ -199,9 +204,15 @@ async function stageCmd() {
 		process.exit(130);
 	});
 	let last = "";
-	for (;;) {
-		const r = await api("GET", `/sync/stage/${id}`);
-		if (r.status !== 200) throw new Error(`stage ${id}: ${r.json.error ?? r.status}`);
+	for (let down = 0; ; ) {
+		// a network drop (laptop sleep, Wi-Fi) is waited out for 10 min: the pod keeps running meanwhile
+		const r = await api("GET", `/sync/stage/${id}`).catch((e) => ({ status: 0, json: { error: e.message } }));
+		if (r.status === 0 && (down += 10_000) <= 600_000) {
+			await sleep(10_000);
+			continue;
+		}
+		down = 0;
+		if (r.status !== 200) throw new Error(`stage ${id}: ${r.json.error ?? r.status}; resume with: vf stage --resume ${id} --job "${job}"`);
 		const s = r.json;
 		const line = `${s.state}${s.stage && s.state === "rendering" ? ` / ${s.stage}` : ""}`;
 		if (line !== last) (say(`${new Date().toLocaleTimeString()} ${id}: ${line}${s.gpu ? ` (${s.gpu})` : ""}`), (last = line));
@@ -469,7 +480,7 @@ async function fetchAsset(asset, dest) {
 			const r = await fetch(`${CFG.api}/sync/${asset.startsWith("b2:") ? "blob" : "footage"}/${asset.split(":")[1]}`, { headers: { Authorization: `Bearer ${token()}`, "X-VF-Client": CLIENT }, redirect: "manual", signal: AbortSignal.timeout(60_000) });
 			if (r.status === 401) throw Object.assign(new Error("the factory refused your access: ask the owner for a new install line"), { noRetry: true });
 			if (r.status !== 302) throw new Error(`download link for ${asset}: ${r.status}`);
-			const body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(30 * 60_000) }); // signed link: no token
+			const body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(120 * 60_000) }); // signed link: no token; big returns on slow lines
 			if (body.status !== 200) throw new Error(`download ${asset}: ${body.status}`);
 			await pipeline(Readable.fromWeb(body.body), createWriteStream(dest));
 		}, "download");
@@ -477,7 +488,7 @@ async function fetchAsset(asset, dest) {
 		const r = await gh("GET", `/repos/${CFG.repo}/releases/assets/${asset}`, { headers: { Accept: "application/octet-stream" }, raw: true });
 		let body = r;
 		// the redirect goes to signed storage: follow it without our GitHub token
-		if (r.status === 302 || r.status === 301) body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(30 * 60_000) });
+		if (r.status === 302 || r.status === 301) body = await fetch(r.headers.get("location"), { signal: AbortSignal.timeout(120 * 60_000) });
 		if (body.status !== 200) throw new Error(`download asset ${asset}: ${body.status}`);
 		await pipeline(Readable.fromWeb(body.body), createWriteStream(dest));
 	}, "download");

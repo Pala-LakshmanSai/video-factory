@@ -99,3 +99,31 @@ test("vf stage bundles: --only/--exclude/--with layout, missing --only skipped, 
 		process.env.WHISPER_MODEL = old;
 	}
 });
+
+test("time limit: the command and its children are stopped, the result says so", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "vf-stage-"));
+	mkdirSync(join(dir, "job"));
+	const t0 = Date.now();
+	const r = await runCmd(dir, manifest(["bash", "-c", "echo partial > words.json; sleep 30 & sleep 30; wait"]), () => {}, 1);
+	assert.equal(r.timedOut, true);
+	assert.ok(Date.now() - t0 < 10_000, "stopped near the limit, children included");
+	const got = await collectReturns(join(dir, "job"), ["words.json"]);
+	assert.equal(got.size, 1); // what it wrote before the limit still comes back
+});
+
+test("a file that cannot be uploaded is reported back; the rest are kept", async () => {
+	const s = await sink();
+	try {
+		const dir = mkdtempSync(join(tmpdir(), "vf-stage-"));
+		writeFileSync(join(dir, "ok.txt"), "ok");
+		writeFileSync(join(dir, "bad.txt"), "bad");
+		const files = new Map([["ok.txt", { abs: join(dir, "ok.txt"), sha256: sha("ok"), size: 2 }], ["bad.txt", { abs: join(dir, "bad.txt"), sha256: sha("bad"), size: 3 }]]);
+		let asks = 0;
+		const failed = await uploadReturns(files, async (shas) => (asks++, Object.fromEntries(shas.map((h) => [h, h === sha("bad") ? "http://127.0.0.1:1/refused" : `${s.base}/${h}`]))), () => {});
+		assert.deepEqual([...failed], [sha("bad")]);
+		assert.ok(s.got.has(sha("ok")));
+		assert.equal(asks, 3); // the first batch + a fresh link for each retry of the failing file
+	} finally {
+		s.close();
+	}
+});

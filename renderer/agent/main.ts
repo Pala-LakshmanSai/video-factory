@@ -223,13 +223,19 @@ async function main() {
 			status.stage = "stage_download";
 			const m = await fetchBundle(footageDir, () => cp.bundle(), haveFiles, log);
 			status.stage = "stage_run";
-			const r = await runCmd(footageDir, m, log);
+			// The stage's own time limit (vf stage --minutes): stopped here, so its files still come back with a clear error,
+			// instead of the pod being deleted at its TTL and the stage paid for again on a replacement.
+			const limitS = Math.max(60, Math.round(spec.scenes.reduce((a, sc) => a + sc.duration_s, 0)));
+			const r = await runCmd(footageDir, m, log, limitS);
 			tail = r.tail;
-			if (r.code !== 0) error = `${m.skill} stage exited ${r.code} (${r.limits})`;
+			if (r.timedOut) error = `${m.skill} stage hit its time limit (${Math.round(limitS / 60)} min; vf stage --minutes) and was stopped`;
+			else if (r.code !== 0) error = `${m.skill} stage exited ${r.code} (${r.limits})`;
 			status.stage = "stage_upload";
 			for (const [p, f] of await collectReturns(join(footageDir, m.cwd), m.returns ?? [])) files.set(p, f);
 			if (!error && !files.size) error = `${m.skill} stage wrote none of ${JSON.stringify(m.returns)}`;
-			await uploadReturns(files, cp.stageLinks, log);
+			const failed = await uploadReturns(files, cp.stageLinks, log);
+			for (const [p, f] of files) if (failed.has(f.sha256)) files.delete(p); // report only what reached storage
+			if (failed.size && !error) error = `${failed.size} returned file(s) could not be uploaded (see log)`;
 		} catch (e) {
 			if (e instanceof Gone) throw e;
 			error = (e as Error).message;

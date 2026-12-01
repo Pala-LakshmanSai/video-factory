@@ -29,10 +29,13 @@ export async function stageRoute(req: Request, e: Env, parts: string[], defer: (
 		const title = String(b.title ?? `stage ${b.skill}`).slice(0, 200);
 		let job;
 		try {
-			job = await acquireGpu(e, e.DB, { style: "stage", title, voiceover: { none: true }, chat_key: randomId("stage_"), ...(b.compute ? { compute: "gpu" as const } : {}) });
+			// The client's request key makes a retried POST (response lost) find the same job instead of renting a second pod.
+			const key = typeof b.request_key === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(b.request_key) ? `stage_${b.request_key}` : randomId("stage_");
+			job = await acquireGpu(e, e.DB, { style: "stage", title, voiceover: { none: true }, chat_key: key, ...(b.compute ? { compute: "gpu" as const } : {}) });
 		} catch (err) {
 			return bad((err as Error).message, 409);
 		}
+		if (!job.created) return Response.json({ job_id: job.job_id, state: job.state }); // the retry of a request that already started it
 		const sub = await submitJob(e.DB, job.job_id, stagePlan(String(b.bundle ?? ""), String(b.skill ?? ""), minutes), e.OAUTH_KV, b2(e));
 		if ("error" in sub) {
 			await release(e, e.DB, job.job_id, defer);

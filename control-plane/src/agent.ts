@@ -384,10 +384,16 @@ agentApp.post("/result", async (c) => {
 	if (job.style !== "stage") return c.json({ error: "only style stage jobs post a result" }, 409);
 	const body = await c.req.json<StageResultIn>();
 	const files = body?.files;
+	// A result this endpoint cannot store fails the job with the reason; a 4xx here used to end the pod silently and
+	// the stage was re-run on replacement pods.
+	const reject = async (why: string) => {
+		await failJob(c.env, c.env.DB, job, "stage_failed", why, deferOf(c));
+		return c.json({ ok: false, error: why });
+	};
 	if (!files || typeof files !== "object" || Object.entries(files).some(([p, f]) => typeof p !== "string" || !p || p.length > 500 || !SHA_RE.test(f?.sha256) || !(f.size >= 0)))
-		return c.json({ error: "files must map paths to {sha256, size}" }, 400);
+		return reject("the stage returned files the control plane cannot record (each path at most 500 characters)");
 	const result = JSON.stringify({ files, seconds: Number(body.seconds) || 0 });
-	if (result.length > 1_500_000) return c.json({ error: "result too large (over 1.5 MB); return fewer files (tar a folder in the command)" }, 413);
+	if (result.length > 1_500_000) return reject("result too large (over 1.5 MB of file list); return fewer files (tar a folder in the command)");
 	await updateJob(c.env.DB, job.id, { result_json: result });
 	if (body.error) {
 		await failJob(c.env, c.env.DB, job, "stage_failed", `${body.error}\n${String(body.log_tail ?? "").slice(-1500)}`, deferOf(c));
