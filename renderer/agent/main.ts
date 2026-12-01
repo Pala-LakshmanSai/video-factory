@@ -226,6 +226,12 @@ async function main() {
 			// The stage's own time limit (vf stage --minutes): stopped here, so its files still come back with a clear error,
 			// instead of the pod being deleted at its TTL and the stage paid for again on a replacement.
 			const limitS = Math.max(60, Math.round(spec.scenes.reduce((a, sc) => a + sc.duration_s, 0)));
+			// Tell the control plane before the command starts (not at the next 15 s tick): a pod lost from here on is never
+			// re-run, and the lease is renewed for the command's full time limit.
+			status.stage = "stage_run";
+			const hb = await cp.heartbeat({ stage: "stage_run", pct: 0 }).catch(() => null);
+			if (hb && hb.cmd !== "continue" && !hb.cmd.startsWith("fault:")) push(hb.cmd);
+			if (hb?.cmd === "cancel") throw new Gone("cancelled before the stage command started");
 			const r = await runCmd(footageDir, m, log, limitS);
 			tail = r.tail;
 			if (r.timedOut) error = `${m.skill} stage hit its time limit (${Math.round(limitS / 60)} min; vf stage --minutes) and was stopped`;

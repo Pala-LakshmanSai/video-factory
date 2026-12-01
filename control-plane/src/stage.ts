@@ -35,13 +35,19 @@ export async function stageRoute(req: Request, e: Env, parts: string[], defer: (
 		} catch (err) {
 			return bad((err as Error).message, 409);
 		}
-		if (!job.created) return Response.json({ job_id: job.job_id, state: job.state }); // the retry of a request that already started it
+		if (!job.created) {
+			// The retry of a request that already got this far: report the job if its plan is in; a released one (missing
+			// bundle) fails again with the reason; one whose submit failed goes on to submit (compare-and-set safe).
+			const prev = await getJob(e.DB, job.job_id);
+			if (prev?.state === "cancelled" || prev?.state === "failed") return bad(`stage job ${job.job_id} already ${prev.state}; check the bundle and run vf stage again`);
+			if (prev?.plan_json) return Response.json({ job_id: job.job_id, state: prev.state });
+		}
 		const sub = await submitJob(e.DB, job.job_id, stagePlan(String(b.bundle ?? ""), String(b.skill ?? ""), minutes), e.OAUTH_KV, b2(e));
 		if ("error" in sub) {
 			await release(e, e.DB, job.job_id, defer);
 			return bad(String(sub.error));
 		}
-		if (job.created && job.state === "provisioning") defer(selectAndCreate(e, e.DB, job.job_id).then(() => undefined)); // watchdog retries a lost one
+		if (job.state === "provisioning") defer(selectAndCreate(e, e.DB, job.job_id).then(() => undefined)); // watchdog retries a lost one
 		return Response.json({ job_id: job.job_id, state: sub.state });
 	}
 	if (!JOB.test(id ?? "")) return bad("not found", 404);

@@ -103,6 +103,13 @@ agentApp.post("/heartbeat", async (c) => {
 	if (pod && !(await hasFault(c.env.DB, job.id, "silence_heartbeat"))) {
 		await c.env.DB.prepare("UPDATE pods SET last_heartbeat_at = ? WHERE id = ?").bind(now(), pod.id).run();
 	}
+	// Style "stage": the time limit runs from the command's start (the pod enforces it), so the lease is renewed then,
+	// whatever boot and bundle download took; else a slow boot could end the token while returns upload.
+	if (job.style === "stage" && hb.stage === "stage_run" && job.stage !== "stage_run") {
+		const runMin = Math.ceil((plan(job)?.scenes ?? []).reduce((a, s) => a + s.duration_s, 0) / 60) + 20;
+		await c.env.DB.prepare("UPDATE jobs SET token_expires_at = MAX(COALESCE(token_expires_at, 0), ?), ttl_min = MAX(ttl_min, ?) WHERE id = ?")
+			.bind(now() + runMin * 60_000, Math.ceil((now() - job.created_at) / 60_000) + runMin, job.id).run();
+	}
 	// Clear the command only if it is still the one we read (approve/revise may race).
 	const cmd = job.pending_cmd ?? "continue";
 	await c.env.DB

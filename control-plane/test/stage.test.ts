@@ -83,6 +83,22 @@ describe("style stage", () => {
 		expect((await env.DB.prepare("SELECT COUNT(*) n FROM jobs").first<{ n: number }>())!.n).toBe(1);
 	});
 
+	it("a retry after a failed submit submits (never a planless job); a released job's retry still errors", async () => {
+		await acquireGpu(env, env.DB, { style: "stage", title: "t", voiceover: { none: true }, chat_key: "stage_retrykey0001" }); // 1st try died before submit
+		const r = (await (await call("POST", [], { bundle: SHA, skill: "fathom", request_key: "retrykey0001" })).json()) as { job_id: string };
+		expect((await env.DB.prepare("SELECT plan_json FROM jobs WHERE id = ?").bind(r.job_id).first<{ plan_json: string | null }>())!.plan_json).toBeTruthy();
+		await call("POST", [], { bundle: OUT, skill: "fathom", request_key: "missing00001" }); // missing bundle -> released
+		expect((await call("POST", [], { bundle: OUT, skill: "fathom", request_key: "missing00001" })).status).toBe(400);
+	});
+
+	it("the first stage_run heartbeat renews the lease from the command's start", async () => {
+		const id = await booted();
+		await env.DB.prepare("UPDATE jobs SET token_expires_at = ? WHERE id = ?").bind(Date.now() + 60_000, id).run();
+		await agent(id, "/heartbeat", { stage: "stage_run", pct: 0 });
+		const j = (await env.DB.prepare("SELECT token_expires_at FROM jobs WHERE id = ?").bind(id).first<{ token_expires_at: number }>())!;
+		expect(j.token_expires_at - Date.now()).toBeGreaterThan(39 * 60_000); // 20 min limit + 20 margin
+	});
+
 	it("a stage pod lost while its command ran fails the job instead of re-running it (paid side effects)", async () => {
 		const id = await booted();
 		await env.DB.prepare("UPDATE jobs SET stage = 'stage_run' WHERE id = ?").bind(id).run();
