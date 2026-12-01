@@ -257,3 +257,35 @@ Raw-take clean-up (2026-12-01, pref #54 replaces #52): `vf stage clean <raw> --j
 -> host.mp4 + edl.json on a pod (pauses to 0.18/0.35/0.6 s, retakes cut keeping the last try; each speech chunk is
 whispered on its own because whole-take whisper writes a repeated line once). Pod test j_97a2d551f2ee444c ($0.015):
 25.9 s raw with 2 retakes -> 12.7 s clean, same as the Mac.
+
+**Reliability audit 2026-12-01 (rounds 1-4, all deployed):** Worker 92a20d52, renderer image
+`sha256:0bf430f8a3272e934b0560b2843233e5c607d371dda3b2d2235b3ce64d9644c5` (dd166a6; qualify-image 46675946825 passed).
+Commits 411f921, 1e1b25e, 22b010c, ea087fb, 8799a58, 6a5cc74, dd166a6 and the footage-lease fix.
+- D1 was 244 of the free 500 MB (preview JPEGs = 224 MB): previews are purged a day after a job ends (reaper); now 42 MB.
+  Watchdog budget query uses `state IN (...)` (rows read grew with every job, free limit 5 M/day).
+- Sync: team keys may add only `~/.claude/skills/<dir>` roots; no dot-segment targets (a root at @repo/.git/hooks
+  would run pushed code on every machine) on server and client; no overlapping roots; a case-only rename no longer
+  deletes the file on Mac/Windows (two-phase pull, inode check); a file edited during its download is kept;
+  SessionStart hook bounded (30 s pull + 15 s prefs). vf-selftest has a case-rename check (old code fails it).
+- Drive: refresh token re-issued after the OAuth app went In production (the 10:04 UTC token was a Testing token,
+  7-day expiry). Full Drive fails `drive_full` at once; an expired sign-in holds the finished video 20 min (503
+  X-VF-Hold, lease extended, Telegram alert) before `drive_auth`. Upload errors count as `upload_errors`, not scene 0.
+- Pod agent: final upload is its own step (a failed upload retries the upload, never re-renders); template
+  `__ready`/`__seek` limits; ffmpeg EPIPE/early exit; Drive PUT timeouts; /spec and /error retry; tini as PID 1.
+- Leases: approve/revise renew token + TTL; footage jobs get at least 2 h (a 3-min skill render with a host
+  composite took 33 min and its 30 min lease expired mid-render, j_9f381ded1a4049ce); stage leases start when the
+  command starts (first `stage_run` heartbeat, sent before the command).
+- Stage jobs: time limit enforced on the pod (process-group kill, files still returned); a pod lost after the command
+  started fails `stage_failed` (never re-run: paid Kie/Suno calls); a /result the Worker cannot store fails with the
+  reason; a failed return upload no longer drops the others; POST /sync/stage is idempotent by client request_key;
+  footage uploads carry an R2 sha256 checksum (opt-in `?checksum=1`).
+- Ops: any RunPod pod status accepted (a new one stopped the reaper); watchdog/reaper failures alert hourly; held
+  admissions rotate; CI checks the Worker pin equals renderer.yml PINNED; image apt uses the Azure Ubuntu mirror
+  with retries (archive.ubuntu.com outage failed two builds); Windows TTS waits up to ~2 min for an AV-locked model.
+- Qualification on 0bf430f8: flatglow j_b353fd4b9d4e4ebc (preview, revise_scene, approve, Drive via the new token,
+  2.4 GPU min, $0.035); critical-latitude skill video j_9578926a2c4f455f (Drive, $0.041); `vf stage check`
+  j_ff0621f3c7c741e4 ($0.014); 10 stage checks at once all done (first 2.6 min, median ~7 min, last 16 min: RunPod
+  CPU scarcity + 429s, held and retried every 90 s), $0.145. Zero live pods after. Audit spend ≈ $0.25.
+- Known, accepted: a heartbeat reply lost after its write can leave a queued command unseen (TTL/budget bound it);
+  team keys can retire prefs and approve/release jobs (teammates are trusted); the install line carries the key
+  (shell history, Worker logs) — revoke with `vf access remove`.
