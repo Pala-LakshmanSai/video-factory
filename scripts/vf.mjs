@@ -1226,6 +1226,11 @@ async function setup(state, release = () => {}) {
 	// takes under one), retry once.
 	// It is optional: renders run on RunPod, and a local fallback render uses the installed Google Chrome without it.
 	await step("render browser (playwright)", async () => {
+		// Playwright < 1.60 hangs unzipping on Node >= 24.16 (yauzl; microsoft/playwright#41133): don't wait 6 min for it
+		const pw = (readJson(join(REPO, "renderer", "node_modules", "playwright-core", "package.json"), {}).version ?? "0.0").split(".").map(Number);
+		const [nmaj, nmin] = process.versions.node.split(".").map(Number);
+		if ((pw[0] === 1 && pw[1] < 60) && (nmaj > 24 || (nmaj === 24 && nmin >= 16)))
+			return say(`  skipped: Playwright ${pw.join(".")} cannot unpack on Node ${process.versions.node}; local fallback renders use Google Chrome (renders run on RunPod)`);
 		for (let i = 1; i <= 2; i++)
 			try {
 				return await runKillable(process.execPath, [join(REPO, "renderer", "node_modules", "playwright", "cli.js"), "install", "chromium-headless-shell"], join(REPO, "renderer"), 180_000);
