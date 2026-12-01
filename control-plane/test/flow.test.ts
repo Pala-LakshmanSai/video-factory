@@ -179,10 +179,14 @@ describe("upload failures (audit 2026-12-01)", () => {
 			(u) => (u === "https://oauth2.googleapis.com/token" ? json({ error: "invalid_grant" }, 400) : undefined),
 			(u, i) => (/runpod\.io\/v[12]\/pods\//.test(u) && i.method === "DELETE" ? json({}) : undefined),
 		);
+		vi.advanceTimersByTime(25 * 60_000); // a long render: the hold begins 25 min into the 30 min lease
 		const first = await agent(id, "/upload-session", { name: "x", size: 100, md5: "abc" }, tok);
 		expect([first.status, first.headers.get("X-VF-Hold")]).toEqual([503, "drive_auth"]);
 		expect((await getJob(env.DB, id))!.state).toBe("final_render");
-		vi.advanceTimersByTime(21 * 60_000);
+		vi.advanceTimersByTime(19 * 60_000);
+		// late in the lease: the hold itself keeps the pod authorized (token extended when the hold began)
+		expect((await agent(id, "/heartbeat", { stage: "uploading", pct: 0 }, tok)).status).toBe(200);
+		vi.advanceTimersByTime(2 * 60_000);
 		expect((await agent(id, "/upload-session", { name: "x", size: 100, md5: "abc" }, tok)).status).toBe(410);
 		expect(JSON.parse((await getJob(env.DB, id))!.error_json!).code).toBe("drive_auth");
 	});

@@ -225,7 +225,8 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			// Anyone may add a new skill root (a new style reaches everyone); other targets, and pointing an existing
 			// root elsewhere, are the owner's.
 			const old = await db.prepare("SELECT target FROM sync_roots WHERE name = ?").bind(b.name).first<{ target: string }>();
-			const owner = old?.target === b.target || /^~\/\.claude\/skills\/[^/]+$/.test(String(b.target)) ? null : await ownerOnly();
+			const skillDir = /^~\/\.claude\/skills\/[^/]+$/.test(String(b.target));
+			const owner = (old ? old.target === b.target : skillDir) ? null : await ownerOnly();
 			if (owner === false) return bad(old ? `${b.name} already syncs ${old.target}; only the owner can change that` : "only the owner can add a root outside ~/.claude/skills/<dir>", 403);
 			const others = (await db.prepare("SELECT name, target FROM sync_roots WHERE name != ?").bind(b.name).all<{ name: string; target: string }>()).results;
 			const clash = others.find((o) => overlaps(o.target, String(b.target)));

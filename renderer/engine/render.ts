@@ -295,7 +295,7 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 				let ffExited = false;
 				let wrote = 0;
 				const ff = run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "image2pipe", "-framerate", String(plan.fps), "-c:v", "mjpeg", "-i", "-", ...encoderArgs(enc), "-r", String(plan.fps), join(workDir, `seg_${String(w).padStart(3, "0")}.mp4`)], pipe);
-				void ff.then(() => (ffExited = true));
+				void ff.then(() => (ffExited = true), () => (ffExited = true)); // a failed spawn rejects: surfaced by `await ff` below
 				let k = timed.findIndex((t) => from < t.startFrame + t.frames);
 				let cur = await openScene(browser, inp, timed, k);
 				try {

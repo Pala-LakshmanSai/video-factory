@@ -126,10 +126,14 @@ export default {
 			} catch (err) {
 				console.error(`${name} failed`, err);
 				// A failing watchdog or reaper means pods may bill unwatched: tell the owner, at most once an hour per job type.
-				const k = `alerted:${name}`;
-				if (!(await e.OAUTH_KV.get(k))) {
-					await e.OAUTH_KV.put(k, "1", { expirationTtl: 3600 });
-					await alert(e, null, `${name} cron failing: ${String((err as Error)?.message ?? err).slice(0, 300)}`);
+				try {
+					const k = `alerted:${name}`;
+					if (!(await e.OAUTH_KV.get(k))) {
+						await alert(e, null, `${name} cron failing: ${String((err as Error)?.message ?? err).slice(0, 300)}`);
+						await e.OAUTH_KV.put(k, "1", { expirationTtl: 3600 });
+					}
+				} catch (alertErr) {
+					console.error("cron alert failed", alertErr); // never let alerting skip the next cron task
 				}
 			}
 		};

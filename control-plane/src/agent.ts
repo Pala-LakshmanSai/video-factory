@@ -28,7 +28,7 @@ const deferOf = (c: { executionCtx: { waitUntil(p: Promise<unknown>): void } }) 
 		// No ExecutionContext (local test harness): the awaited call still completes the work.
 	}
 };
-const DRIVE_AUTH_GRACE_MS = 20 * 60_000; // inside the shortest job lease (30 min), so the pod is still authorized
+const DRIVE_AUTH_GRACE_MS = 20 * 60_000; // the job lease is extended to cover it when a hold starts
 export const agentApp = new Hono<Ctx>().basePath("/agent/:job");
 
 export const deps = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), pollMs: 2000 };
@@ -171,6 +171,7 @@ agentApp.post("/upload-session", async (c) => {
 		// Phase 9: hand the pod a session URI whose upload_id Google no longer knows (-> 4xx -> new session).
 		if (await hasFault(c.env.DB, job.id, "expire_upload_session", true)) uri = uri.replace(/upload_id=[^&]+/, "upload_id=expired-by-fault");
 		if (job.state === "final_render") await transition(c.env.DB, job, "uploading");
+		await c.env.OAUTH_KV.delete(`drive_auth_hold:${job.id}`); // Drive works again: a later expiry gets a fresh hold
 		await logEvent(c.env.DB, job.id, "upload_session", { size: body.size, md5: body.md5 });
 		return c.json({ session_uri: uri });
 	} catch (e) {
@@ -185,6 +186,10 @@ agentApp.post("/upload-session", async (c) => {
 			const since = drill ? -Infinity : Number(await c.env.OAUTH_KV.get(k)) || 0;
 			if (!since) {
 				await c.env.OAUTH_KV.put(k, String(now()), { expirationTtl: 86400 });
+				// The hold starts when the render ends, maybe late in the lease: keep the pod authorized through it.
+				const until = now() + DRIVE_AUTH_GRACE_MS + 10 * 60_000;
+				await c.env.DB.prepare("UPDATE jobs SET token_expires_at = MAX(COALESCE(token_expires_at, 0), ?), ttl_min = MAX(ttl_min, ?) WHERE id = ?")
+					.bind(until, Math.ceil((until - job.created_at) / 60_000), job.id).run();
 				await alert(c.env, c.env.DB, `Drive sign-in expired (${e.message}); job ${job.id} holds its finished video for 20 min. Re-run scripts/google_oauth.py auth and put GOOGLE_REFRESH_TOKEN.`, job.id);
 			}
 			if (!since || now() - since < DRIVE_AUTH_GRACE_MS) return c.json({ error: "drive_auth: waiting for re-authorization" }, 503, { "X-VF-Hold": "drive_auth" });

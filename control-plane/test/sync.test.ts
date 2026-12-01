@@ -136,6 +136,7 @@ describe("what a team key may not do", () => {
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "newstyle", target: "~/.claude/skills/newstyle" } }, key)).status).toBe(200);
 		// New roots outside a skill folder, and roots over another root's files, are refused.
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "kit2", target: "@repo/scripts" } }, key)).status).toBe(403);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta", target: "~/.claude/skills/other" } }, key)).status).toBe(403); // retarget
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta2", target: "~/.claude/skills/gta" } }, key)).status).toBe(409);
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "sub", target: "~/.claude/skills/gta/x" } })).status).toBe(409);
 		const p = (await (await req("/sync/prefs", { json: { scope: "global", text: "x" } }, key)).json()) as { id: number };
