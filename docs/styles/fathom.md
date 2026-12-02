@@ -11,9 +11,11 @@ tell the user to run it in Claude Code ("make a fathom video from this voiceover
 follow it with wait_job as usual.
 
 ## Look
-- **Dioramas:** faceted low-poly figurines and sets in one matte off-white resin, one soft key light, warm grey
-  low-saturation grade (lifted shadows, soft highlights), shallow depth of field, slow camera. AI stills (Kie.ai
-  nano-banana) animated with image-to-video (Seedance), one accent colour per recurring object.
+- **Dioramas:** faceted low-poly figurines and sets in matte off-white resin with 2-3 painted colour
+  accents per shot (people, vehicles, key props; nature keeps its colour), a warm key light against cool blue shadows,
+  a colour grade with vibrance, soft bloom and drifting dust, shallow depth of field, a camera that always moves
+  (owner 2026-12-02: the old grey-beige low-saturation look was too dry). AI stills (Kie.ai
+  nano-banana) moved by code cameras (image-to-video only for a few listed hero shots, pref #70), one accent colour per recurring object.
 - **Hero models first:** every recurring vehicle, machine and person is one hero still, passed as a reference to every
   shot, so it looks identical all video.
 - **Maps:** teal relief + satellite, huge condensed white place names held fully in frame, yellow dashed routes drawn
@@ -29,4 +31,5 @@ follow it with wait_job as usual.
 - Never copy the reference channel's logo, sting, script or music.
 
 ## Costs
-About 700 Kie.ai credits (~$3.5) of stills and clips per 3 minutes; the RunPod render is about $0.05-0.25 per video.
+Owner pref #70 caps paid assets: 1K stills moved by free code camera moves by default, image-to-video only for a
+few hero shots the shot list names with a reason (a few dollars of Kie per 30 minutes). Before #70 it took about 700 Kie.ai credits (~$3.5) of stills and clips per 3 minutes; the RunPod render is about $0.05-0.25 per video.

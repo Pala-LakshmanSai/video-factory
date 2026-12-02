@@ -335,6 +335,14 @@ credits (balance now ~420, shared with other sessions). Final vs reference: luma
 redeployed (version 0b5818d6, only the footage style summary and the acquire_gpu description changed; admission "1"
 kept; the live version before it, 6c205955, matched main).
 
+**fathom + neo colour/life fix (2026-12-02, prefs #73 replaces #15, #74):** owner found both looks too grey/teal and
+"dry". Engine (`engine/lib/compositor.js` in both skills): GRADES now full saturation + vibrance (`vib`), cool-shadow /
+warm-highlight split, knee 0.86-0.9; automatic life passes on picture shots only: highlight bloom (`edit.bloom` 0.22),
+drifting dust/haze motes (`edit.dust` 1), default slow push + drift for stills without `cam`; grade clamps now (clip
+frames are Node Buffers). Re-grading old assets: SATAVG Tigress 5.7 -> 12.7, Escobar 11.6 -> 19.4. PROMPTS.md now asks
+for painted accents (fathom) / warm practical lights (neo) in every still; BRAND.md "Colour and life" sections. Videos
+rendered before this keep the old look until re-rendered (no new Kie spend needed: the grade alone lifts them).
+
 ## Loudness (owner pref #72, 2026-12-02)
 Every final leaves the pod at -14 LUFS integrated, true peak <= -1.5 dBTP (`renderer/engine/ffmpeg.ts` `loudnessFilter`:
 plain gain + 4x-oversampled alimiter at -3.5 dB, up to 3 correction passes; loudnorm dropped because its dynamic-mode

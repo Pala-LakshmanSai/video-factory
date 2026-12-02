@@ -13,9 +13,11 @@ owner's own take, cleaned with `vf stage clean` and placed by docs/host.
 
 ## Look
 - **2:1 frame:** 60 px black bars top and bottom in the 16:9 render; every text and graphic inside y 60..1020.
-- **3D reconstructions:** crude faceted white faceless figures in foggy blue-teal sets, slow glide camera; one cyan
-  figure for the key person, one red for the target. AI stills (Kie.ai nano-banana) animated with image-to-video
-  (Seedance), hero models passed as references for continuity. Real people are never AI-depicted.
+- **3D reconstructions:** crude faceted white faceless figures in foggy blue-teal sets with a warm practical light in
+  every scene (teal-and-amber grade, owner 2026-12-02: the teal-only wash was too dry), soft bloom and haze motes,
+  a camera that always moves; one cyan
+  figure for the key person, one red for the target. AI stills (Kie.ai nano-banana) moved by code cameras (image-to-video
+  only for a few listed hero shots, pref #70), hero models passed as references for continuity. Real people are never AI-depicted.
 - **Archive-look:** generic teal-graded colour stills in an old-TV feel (no recognisable faces), short bursts.
 - **One hub set per video:** e.g. a suspect wall of lamp-lit hanging frames with name plates, returned to at every
   new name, one piece lit per visit (silhouettes for real people).
@@ -32,5 +34,6 @@ owner's own take, cleaned with `vf stage clean` and placed by docs/host.
 - Never copy the reference channel's logo, sting, scripts, characters, music or frames.
 
 ## Costs
-About 700-1,000 Kie.ai credits (~$3.5-5) of stills and clips per 3 minutes; the RunPod render is about $0.04-0.10
+Owner pref #70 caps paid assets: 1K stills moved by free code camera moves by default, image-to-video only for a
+few hero shots the shot list names with a reason (a few dollars of Kie per 30 minutes). Before #70 it took about 700-1,000 Kie.ai credits (~$3.5-5) of stills and clips per 3 minutes; the RunPod render is about $0.04-0.10
 per 3 minutes (one job per video at any length).
