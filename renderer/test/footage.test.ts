@@ -71,3 +71,20 @@ test("fetch, verify, keep across rounds, run, preview", async () => {
 		s.close();
 	}
 });
+
+test("normalizeLoudness: a quiet mix leaves at -14 LUFS, video copied, silent/no-audio files untouched", async () => {
+	const { normalizeLoudness } = await import("../agent/footage.ts");
+	const { must } = await import("../engine/ffmpeg.ts");
+	const d = mkdtempSync(join(tmpdir(), "loud-"));
+	const f = join(d, "a.mp4"), n = join(d, "n.mp4");
+	await must("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=6", "-f", "lavfi", "-i", "sine=f=440:d=6,volume=0.03",
+		"-c:v", "libx264", "-c:a", "aac", "-shortest", f]);
+	await must("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2", "-c:v", "libx264", n]);
+	await normalizeLoudness(f, () => undefined);
+	await normalizeLoudness(n, () => undefined); // no audio: no-op, no throw
+	const r = await must("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128=peak=true", "-f", "null", "-"]);
+	const i = Number(/I:\s+(-?[\d.]+) LUFS/.exec(r.stderr.slice(r.stderr.lastIndexOf("Summary")))?.[1]);
+	assert.ok(Math.abs(i + 14) <= 0.7, `integrated ${i}`);
+	const v = await must("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", f]);
+	assert.equal(v.stdout.trim(), "h264");
+});

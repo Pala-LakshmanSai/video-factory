@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { BundleOut, FootageManifest } from "../../packages/contract/src/index.ts";
-import { must } from "../engine/ffmpeg.ts";
+import { loudnessFilter, must } from "../engine/ffmpeg.ts";
 
 const SHA = /^[0-9a-f]{64}$/;
 const PAR = 8; // parallel downloads
@@ -105,7 +105,18 @@ export async function runBundle(dir: string, m: FootageManifest, log = console.l
 	if (stalled) throw new RenderStalled(`${m.skill} render hung: no output and no CPU for ${STALL_S} s`);
 	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
 	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
+	await normalizeLoudness(out, log);
 	return out;
+}
+
+/** Owner pref #72: every skill's mix leaves the pod at one level (LOUDNESS); the video stream is copied untouched. */
+export async function normalizeLoudness(file: string, log = console.log): Promise<void> {
+	const af = await loudnessFilter(file);
+	if (!af) return;
+	const tmp = `${file}.loud.mp4`;
+	await must("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", file, "-map", "0:v?", "-map", "0:a:0", "-c:v", "copy", "-af", af, "-c:a", "aac", "-b:a", "256k", "-movflags", "+faststart", tmp]);
+	await rename(tmp, file);
+	log(`loudness: ${file} from ${af.match(/measured_I=(-?[\d.]+)/)?.[1]} to -14 LUFS`);
 }
 
 /**

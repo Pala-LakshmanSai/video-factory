@@ -45,3 +45,21 @@ export async function durationOf(file: string): Promise<number> {
 	const r = await must("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file]);
 	return Number(r.stdout.trim());
 }
+
+/** Owner pref #72: every final mix plays at one level, -14 LUFS integrated (YouTube's reference), true peak <= -1.5 dBTP. */
+export const LOUDNESS = { I: -14, TP: -1.5 };
+
+/**
+ * The -af filter that brings `file`'s first audio stream to LOUDNESS: two-pass loudnorm in linear mode (a plain gain,
+ * the mix's own dynamics kept; ffmpeg falls back to its gentle dynamic mode only when the gain would break the peak
+ * limit). null when the file has no audio or only silence.
+ */
+export async function loudnessFilter(file: string): Promise<string | null> {
+	const a = await must("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", file]);
+	if (!a.stdout.trim()) return null;
+	const f = `loudnorm=I=${LOUDNESS.I}:TP=${LOUDNESS.TP}:LRA=50`;
+	const r = await must("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", `${f}:print_format=json`, "-f", "null", "-"]);
+	const m = JSON.parse(/\{[^{}]*"input_i"[^{}]*\}/.exec(r.stderr)?.[0] ?? "{}");
+	if (!Number.isFinite(Number(m.input_i))) return null; // silent track measures -inf
+	return `${f}:linear=true:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset},aresample=48000`;
+}
