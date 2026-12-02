@@ -1,6 +1,6 @@
 # Style: `footage`
 
-Not a look of its own: it renders a **skill style** (doomsday, gta, aviation, paper-style, fathom, oversimplified, toyautopsy, atrium, tactical-genius, agent-flappy, born-in-lore, meidastouch, critical-latitude, the-good-steward, consumer-exposed) on a RunPod GPU pod by
+Not a look of its own: it renders a **skill style** (doomsday, gta, aviation, paper-style, fathom, oversimplified, toyautopsy, atrium, tactical-genius, agent-flappy, born-in-lore, meidastouch, critical-latitude, the-good-steward, consumer-exposed, neo) on a RunPod GPU pod by
 running that skill's own render script over a footage bundle. The look, rules and owner preferences are the skill's
 (`style_guide {style: "doomsday"}` etc. and the skill's SKILL.md). One job per video at any length; local render is
 the fallback.

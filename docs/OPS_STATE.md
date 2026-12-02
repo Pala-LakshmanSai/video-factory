@@ -315,3 +315,14 @@ rendered in 2.5 min. Cause not found.
   j_cd34a6cc2a0f455e ($0.028, created 17 s after the deploy so it still ran the old image: version rollout lag).
 - Checked fine: D1 32.8 MB, no live pods, no secrets in git history, failures of the last 7 days explained (stage
   failures are skill-side missing bundle files).
+
+**neo (2026-12-02):** skill style cloned from the neo channel's modern look (skill `~/.claude/skills/neo`, synced; engine
+from fathom + `gfx/hub.js` suspect wall, `docShot` masthead/serif/`center:'content'`, auto dark plates on
+`locStamp`/`placeText`, 2:1 bars via `edit.aspect`), prefs #67-#69. Built over the first 3:15 of the reference's
+most-viewed video (their separated voice, internal test only), rounds 0-4: footage renders j_c31547d8cab24d35 $0.04,
+j_8f4b95c44de647cb $0.09 (one preview revision), j_40f32e00276b4175 $0.04, j_b07a0ff984ec40d1 $0.04,
+j_c19b196ca6fc4207 $0.06; stages (voice/demucs, Kie, maps, sound x8) ≈ $0.6; RunPod total ≈ $0.9. Kie ≈ 1,010
+credits (balance now ~420, shared with other sessions). Final vs reference: luma 76.7/77.2, contrast 95.0/93.6, sat
+11.6/11.5, 9.2/8.0 cuts/min, -15.7/-15.5 LUFS, all 11 dimensions 9. Log: style-kits/_refine/neo/2026-12-02/. Worker
+redeployed (version 0b5818d6, only the footage style summary and the acquire_gpu description changed; admission "1"
+kept; the live version before it, 6c205955, matched main).
