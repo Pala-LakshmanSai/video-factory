@@ -28,7 +28,7 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
    file at `<job>/host/host.mp4`. Check: `python3 scripts/host.py check <job>/host/cuts.json --length <s>` →
    "rules OK". It also checks the clean stage's jump cuts (pref #61, no flicker): host edges near a join go exactly
    on it (and the style video cuts on that same frame). Full screen: set `face` (the host's eyes, from one still);
-   compose cuts between two static cameras and adds the rare slow push by itself (pref #60, FULLSCREEN.md "Framing
+   compose moves smoothly between two locked-off framings by itself (pref #62, FULLSCREEN.md "Framing
    & Camera"); the Camera column of the check table shows the plan.
 3. **Style video:** make it over the voice as the style's SKILL.md / style doc says. Full mode: during host windows
    the style video is hidden, so plan cheap holds there (no Kie spend) and never land a key graphic inside one.

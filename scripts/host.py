@@ -17,11 +17,11 @@ cuts.json:
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
 retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
 and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
-Full mode is shot like a two-camera studio interview: a static wide (A) and a static close (B) framing on the host's
-eyes. cut() hard-cuts the kept pieces (no dissolves) and measures how visible each jump cut is; a visible one becomes a
-cut between the two cameras (it reads as an angle change), an invisible one stays on the same camera. A slow push-in
-is kept for a few emphasis lines only (cam_plan). check/compose refuse a host in/out point within 0.5 s of a join
-unless it sits exactly on it. Plan keeps no piece under 0.8 s between two joins.
+Full mode is shot like a two-camera studio interview: a locked-off wide and close-up framing on the host's eyes, with
+smooth eased zooms between them (never hard zoom cuts or dissolves). cut() hard-cuts the kept pieces and measures how
+visible each jump cut is; a visible one sits mid-way through a quick eased zoom, an invisible one stays put. A slow
+push-in is kept for a few emphasis lines only (cam_plan). check/compose refuse a host in/out point within 0.5 s of a
+join unless it sits exactly on it. Plan keeps no piece under 0.8 s between two joins.
 Times are in the style video's timeline. The style video's own audio is kept; the host picture is lined up with it
 per segment by cross-correlating the host's audio against the style video's audio (numpy), so a style that shifts
 the voice (inserted pauses, a trimmed head) still lands lip-sync.
@@ -33,7 +33,8 @@ SAFE = 96  # owner layout rule: everything >= 96 px inside the frame
 GAP = 0.5  # no host in/out point closer than this to a jump cut (unless exactly on it): flicker
 MIN_PIECE = 0.8  # clean stage: no kept piece shorter than this between two joins (two jump cuts in a row)
 WIDE, CLOSE = 1.03, 1.2  # the two static cameras (A wide: eyes on the upper third; B close-up), full mode
-PUSH, PUSH_GAP = 0.06, 15.0  # strategic slow push-in: +6 % over up to 4 s, at most one per 15 s
+SWITCH, PUSH_S, PUSH_GAP, HOLD = 0.5, 1.6, 15.0, 10.0  # eased move across a visible jump; slow emphasis push-in
+# (at most one per PUSH_GAP s); a framing held HOLD s changes at the next join
 JUMP = 4.0  # a join whose frame change is this many times the shot's normal frame-to-frame change is a visible jump
 EMPH = re.compile(r"\d|\?|!|\b(but|never|only|nobody|no one|truth|secret|wrong|fake|exactly|worst|biggest|every)\b", re.I)
 
@@ -98,27 +99,31 @@ def edl_beats(e):
 
 
 def cam_plan(s0, s1, joins, beats, overlays=()):
-    """Full mode: a static two-camera edit for a host window (style timeline). joins are [t, visible]: a visible jump
-    cut switches camera (wide <-> close, a hard cut that reads as an angle change); an invisible one stays, unless the
-    camera has held 10 s, then it switches there for variety. On the wide camera, an emphasis sentence (number,
-    question, contrast word) with 3 s of room gets one slow eased push-in (+6 %), at most one per 15 s and never under
-    an overlay. Returns moves [(t0, t1, z0, z1)]; t0 == t1 is a cut."""
-    ov = lambda a, b: any(o0 < b and o1 > a for o0, o1 in overlays)
+    """Full mode: a static two-camera edit for a host window (style timeline), with smooth eased moves between the
+    two framings (wide <-> close) instead of hard zoom cuts. joins are [t, visible]:
+      - a visible jump cut gets a quick eased move (SWITCH s) centred on it: the jump lands mid-move, where the eye
+        reads it as camera motion, and the shot is static again right after;
+      - an invisible join stays, unless the framing has held HOLD s, then the move goes there for variety;
+      - on the wide framing, an emphasis sentence (number, question, contrast or reveal word) with 3 s of room gets a
+        slow eased push-in to the close framing (PUSH_S s), at most one per PUSH_GAP s.
+    Between moves the camera is locked off. Returns moves [(t0, t1, z0, z1)], cosine-eased."""
     js = sorted((t, v) for t, v in joins if s0 < t < s1)
-    moves, z, last_cut, last_push = [], WIDE, s0, -1e9
+    moves, z, last, last_push = [], WIDE, s0, -1e9
     events = sorted([(t, "join", v) for t, v in js] + [(t, "beat", e) for t, e in beats if s0 <= t < s1 - 3.0])
-    for n, (t, kind, v) in enumerate(events):
-        if kind == "join":
-            hold = t - last_cut
-            if v or hold >= 10.0:
-                z1 = WIDE if z > (WIDE + CLOSE) / 2 else CLOSE  # overlays are laid out for the close camera too
-                moves.append((t, t, z, z1))
-                z, last_cut = z1, t
-        elif v and abs(z - WIDE) < 1e-6 and t - last_push >= PUSH_GAP:
-            nxt = min([j for j, _ in js if j > t] + [s1])
-            if nxt - t >= 3.0 and not ov(t, nxt):
-                moves.append((t, min(t + 4.0, nxt), z, z + PUSH))
-                z, last_push = z + PUSH, t
+    for t, kind, v in events:
+        if t < last - 1e-6:  # inside the previous move
+            continue
+        z1 = WIDE if z > (WIDE + CLOSE) / 2 else CLOSE  # overlays are laid out for the close framing too
+        if kind == "join" and (v or t - last >= HOLD):
+            a, b = max(s0, t - SWITCH / 2), min(s1, t + SWITCH / 2)
+        elif kind == "beat" and v and z == WIDE and t - last_push >= PUSH_GAP and \
+                min([j for j, _ in js if j > t] + [s1]) - t >= 3.0:
+            a, b = t, t + PUSH_S
+            last_push = t
+        else:
+            continue
+        moves.append((a, b, z, z1))
+        z, last = z1, b
     return moves or [(s0, s0, WIDE, WIDE)]
 
 
@@ -564,19 +569,20 @@ if __name__ == "__main__":
         assert keep_joins([[0.0, 1.01], [2.0, 3.0], [4.0, 5.0]]) == [1.0, 2.0]
         e = {"keep": [[1.0, 5.0], [7.0, 9.0]], "chunks": [[1.2, 4.9, "So here we go."], [5.5, 6.5, "But wait"], [7.1, 8.9, "But wait, 3 things?"]]}
         assert edl_beats(e) == [[0.2, 0], [4.0, 1]], edl_beats(e)
-        # the camera: static two-camera edit; visible jumps switch camera, invisible ones stay; few slow pushes
+        # the camera: locked off between smooth eased moves; visible jumps sit mid-move, invisible joins stay
         bt = [[0.0, 0], [3.1, 1], [6.4, 1], [10.2, 0], [14.0, 0], [17.5, 1], [21.0, 1], [26.0, 0]]
         jn = [[5.0, 1], [9.0, 0], [12.0, 1], [16.0, 0], [24.5, 1]]
         m = cam_plan(0.0, 30.0, jn, bt, [(14.5, 19.0)])
         zs = [zoom_at(m, t / FPS) for t in range(30 * FPS)]
-        assert all(WIDE - 1e-6 <= z <= CLOSE + PUSH + 1e-6 for z in zs), (min(zs), max(zs))
-        cuts = [t for t, b, _, _ in m if b <= t]
-        assert cuts[:2] == [5.0, 12.0] and 9.0 not in cuts, m  # visible joins switch, the invisible one stays
-        assert abs(zoom_at(m, 15.0) - WIDE) < 1e-6 or zoom_at(m, 15.0) == WIDE + PUSH, m  # wide under the overlay
+        assert all(WIDE - 1e-6 <= z <= CLOSE + 1e-6 for z in zs), (min(zs), max(zs))
+        assert all(b > a for a, b, _, _ in m), m  # no hard zoom cuts
+        mids = [(a + b) / 2 for a, b, _, _ in m if b - a < 1.0]
+        assert 5.0 in mids and 12.0 in mids and 9.0 not in mids, m  # visible joins move, the invisible one stays
+        assert max(abs(b - a) for a, b in zip(zs, zs[1:])) < 0.02  # smooth: under 2 % per frame
         moving = sum(abs(b - a) > 1e-5 for a, b in zip(zs, zs[1:]))
-        assert moving < 0.2 * len(zs), moving  # static most of the time
-        pushes = [t for t, b, _, _ in m if b > t]
-        assert all(b - a >= PUSH_GAP for a, b in zip(pushes, pushes[1:])), pushes
+        assert moving < 0.2 * len(zs), moving  # locked off most of the time
+        pushes = [a for a, b, _, _ in m if b - a > 1.0]
+        assert pushes and all(b - a >= PUSH_GAP for a, b in zip(pushes, pushes[1:])), m
         # retakes: same opening AND mostly the same line; a short false start; no match across real speech
         E = lambda k: [[i * 3.0, i * 3.0 + 2] for i in range(k)]
         W = lambda *t: [words(x) for x in t]

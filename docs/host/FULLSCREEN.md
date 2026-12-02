@@ -127,19 +127,19 @@ Cut away from the host back to B-roll **immediately** when the script transition
 * **100% Full-Screen Cutaway:** The talking-head A-roll always replaces the B-roll across the full 16:9 frame.
 * **Strictly NO Picture-in-Picture (PiP), NO corner webcam boxes, and NO split-screen** with the host.
 
-### Framing & Camera (owner rule 2026-12-02, pref #60: static two-camera studio look)
-Shot like a high-budget two-camera interview: the host is **static** almost all the time, on one of two framings,
-and zoom moves are rare and deliberate. No dissolves, no blends, no constant motion. `host.py` (cam_plan + camera)
-plans and renders it by itself:
+### Framing & Camera (owner rule 2026-12-02, pref #62: static two-camera look, smooth moves)
+Shot like a high-budget two-camera interview: the host is **locked off** almost all the time on one of two framings,
+and every change between them is a **smooth eased zoom** (cosine ease, sub-pixel), never a hard zoom cut, dissolve or
+blend. `host.py` (cam_plan + camera) plans and renders it by itself:
 * **Framing:** chest-up, eyes centred horizontally and on the upper third (36 % of the frame height). Set
   `"face": [x, y]` in cuts.json, the host's eyes as fractions of the frame, read from one still of host.mp4 (default
-  `[0.5, 0.42]`). Camera A (wide) 103 %, camera B (close-up) 120 %.
+  `[0.5, 0.42]`). Wide framing 103 %, close-up 120 %.
 * **Jump cuts:** the clean stage measures each join (frame change across it over the shot's normal frame-to-frame
-  change). A visible jump (>= 4x) becomes a hard cut between A and B on that exact frame: it reads as an angle change.
-  An invisible one stays on the same camera. After 10 s on one camera, the next join switches for variety.
-* **Strategic push-in:** on camera A only, an emphasis sentence (a number, a question, a contrast or reveal word) with
-  3 s of room gets one slow eased push-in (+6 % over up to 4 s); at most one per 15 s, never under an overlay.
-* Overlays are laid out to stay clear of the host on camera B too (check them at 120 %).
+  change). A visible jump (>= 4x) gets a quick 0.5 s eased zoom (wide <-> close) centred on it: the jump lands
+  mid-move, where it reads as camera motion. An invisible join stays put. A framing held 10 s changes at the next join.
+* **Strategic push-in:** on the wide framing, an emphasis sentence (a number, a question, a contrast or reveal word)
+  with 3 s of room gets a slow 1.6 s eased push-in to the close-up; at most one per 15 s.
+* Between moves the camera does not move. Overlays are laid out to stay clear of the host at 120 % too.
 
 ### Transitions & Audio Continuity
 * **Hard Cuts Only (~95%+ of edits):** Use crisp, instant hard cuts in and out of the host. Avoid cross-dissolves, fades, or flashy swooshes.
@@ -179,5 +179,5 @@ When the user provides a **talking human video**, an **edited footage video**, a
 * **Do NOT** use Picture-in-Picture (PiP), circular webcam cutouts, or split-screen host layouts.
 * **Do NOT** cut to the host mid-sentence unless landing on a deliberate dramatic pause before a twist (`"And they found... [CUT] almost nothing."`).
 * **Do NOT** leave the host on screen while reading raw multi-number statistics, reciting highlighted paper excerpts, or walking through a geographic map—cut back to edited footage immediately.
-* **Do NOT** add dissolves, blends or constant zoom motion on the host: static two-camera cuts, rare slow pushes.
+* **Do NOT** add dissolves, blends, hard zoom cuts or constant zoom motion on the host: locked-off framings, smooth eased moves between them.
 * **Do NOT** place host cuts on a fixed metronome interval (e.g., "every 30 seconds"); every cut must align with a narrative or verbal trigger.
