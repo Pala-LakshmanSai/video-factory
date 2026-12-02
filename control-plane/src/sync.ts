@@ -203,7 +203,8 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			if (!(days >= 1)) return bad("days must be 1 or more (younger files may belong to a push that has not committed yet)");
 			const s = b2(e);
 			if (!s) return bad("file storage is not configured", 503);
-			return Response.json(await blobGc(db, s, days, b.dry !== false));
+			const prefix = b.prefix === "footage" ? "footage" : "blobs";
+			return Response.json(await blobGc(db, s, days, b.dry !== false, prefix));
 		}
 		if (p === "/sync/access" || p === "/sync/access/revoke") {
 			if (!(await ownerOnly())) return bad("owner only", 403);

@@ -27,8 +27,8 @@ export function b2(e: unknown): Store | null {
 	return { client: new AwsClient({ accessKeyId: v.B2_KEY_ID, secretAccessKey: v.B2_APP_KEY, service: "s3", region }), base: `https://${v.B2_ENDPOINT}/${v.B2_BUCKET}` };
 }
 
-// "blobs": synced skill/kit files (garbage-collected against the index). "footage": footage-job bundles
-// (`vf footage`, style "footage"); gc never looks there.
+// "blobs": synced skill/kit files (garbage-collected against the index). "footage": footage-job bundles and stage
+// returns (`vf footage`, `vf stage`), deleted 3 days after their last use (the 5-min cron, src/index.ts).
 export type Prefix = "blobs" | "footage";
 
 async function link(s: Store, method: "GET" | "PUT", sha: string, prefix: Prefix = "blobs", checksum = false) {
@@ -55,6 +55,13 @@ export async function footageText(s: Store, sha: string) {
 	return r.status === 200 ? r.text() : null;
 }
 
+/** Reset an object's LastModified: S3 CopyObject onto itself with REPLACE metadata (server-side, up to 5 GB). */
+async function touch(s: Store, key: string) {
+	const bucket = new URL(s.base).pathname.replace(/^\/+|\/+$/g, "");
+	const r = await s.client.fetch(`${s.base}/${key}`, { method: "PUT", headers: { "x-amz-copy-source": `/${bucket}/${key}`, "x-amz-metadata-directive": "REPLACE" } });
+	if (!r.ok) console.error(`touch ${key}: ${r.status} ${(await r.text()).slice(0, 200)}`);
+}
+
 /** GET /sync/blob/<sha> → 302 to a signed download link; POST /sync/blob/<sha>/upload → {exists} or {url} to PUT.
  *  Same under /sync/footage/ with prefix "footage". */
 export async function blobRoute(req: Request, s: Store | null, parts: string[], prefix: Prefix = "blobs"): Promise<Response> {
@@ -64,7 +71,11 @@ export async function blobRoute(req: Request, s: Store | null, parts: string[], 
 	if (!action && req.method === "GET") return new Response(null, { status: 302, headers: { Location: await link(s, "GET", sha, prefix), "Cache-Control": "no-store" } });
 	if (action === "upload" && req.method === "POST") {
 		const head = await s.client.fetch(`${s.base}/${prefix}/${sha}`, { method: "HEAD" });
-		if (head.status === 200) return Response.json({ exists: true, asset: `b2:${sha}`, size: Number(head.headers.get("Content-Length") ?? 0) });
+		if (head.status === 200) {
+			// Re-used footage object: refresh its age (copy onto itself) so the 14-day cleanup never takes it from a live job.
+			if (prefix === "footage") await touch(s, `${prefix}/${sha}`);
+			return Response.json({ exists: true, asset: `b2:${sha}`, size: Number(head.headers.get("Content-Length") ?? 0) });
+		}
 		if (head.status !== 404) return bad(`storage check failed (${head.status})`, 502);
 		// R2 rejects bytes that do not hash to the name, so a file changed mid-upload never lands under the old hash.
 		// Footage clients opt in (?checksum=1): an older vf.mjs sends no checksum header and must keep working.
@@ -74,26 +85,36 @@ export async function blobRoute(req: Request, s: Store | null, parts: string[], 
 	return bad("not found", 404);
 }
 
-/** Delete stored files nothing in the index points at, older than `days`. */
-export async function blobGc(db: D1Database, s: Store, days: number, dry: boolean) {
-	const used = new Set((await db.prepare("SELECT DISTINCT asset FROM sync_files WHERE asset LIKE 'b2:%'").all<{ asset: string }>()).results.map((r) => r.asset.slice(3)));
+/**
+ * Delete stored objects older than `days`: under "blobs", those nothing in the sync index points at; under "footage"
+ * (footage bundles, stage returns: only needed while their job runs) all of them. A footage object re-used by a later
+ * upload check is touched (blobRoute), so a live job's files are never that old. At most `limit` deletes per call
+ * (one Worker run may make ~50 subrequests on the free plan); the next run continues. `startAfter` (a hex prefix of a
+ * sha) starts the listing mid-way: a run that reads only a few pages still reaches every object over time.
+ */
+export async function blobGc(db: D1Database, s: Store, days: number, dry: boolean, prefix: Prefix = "blobs", limit = Infinity, maxPages = Infinity, startAfter = "") {
+	const used = prefix === "blobs" ? new Set((await db.prepare("SELECT DISTINCT asset FROM sync_files WHERE asset LIKE 'b2:%'").all<{ asset: string }>()).results.map((r) => r.asset.slice(3))) : new Set<string>();
 	const cutoff = Date.now() - days * 86400_000;
 	const gone: string[] = [];
-	let kept = 0;
+	let kept = 0, keptBytes = 0, goneBytes = 0, pages = 0;
 	let token = "";
+	const key = new RegExp(`<Key>${prefix}/([0-9a-f]{64})</Key>`);
 	do {
-		const r = await s.client.fetch(`${s.base}?list-type=2&prefix=blobs/${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`);
+		const from = token ? `&continuation-token=${encodeURIComponent(token)}` : startAfter ? `&start-after=${prefix}/${startAfter}` : "";
+		const r = await s.client.fetch(`${s.base}?list-type=2&prefix=${prefix}/${from}`);
 		if (r.status !== 200) throw new Error(`list failed (${r.status})`);
 		const xml = await r.text();
+		pages++;
 		for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
-			const sha = /<Key>blobs\/([0-9a-f]{64})<\/Key>/.exec(m[1])?.[1];
+			const sha = key.exec(m[1])?.[1];
 			const at = Date.parse(/<LastModified>([^<]+)<\/LastModified>/.exec(m[1])?.[1] ?? "");
+			const size = Number(/<Size>(\d+)<\/Size>/.exec(m[1])?.[1] ?? 0);
 			if (!sha) continue;
-			if (used.has(sha) || !(at < cutoff)) kept++;
-			else gone.push(sha);
+			if (used.has(sha) || !(at < cutoff) || gone.length >= limit) (kept++, (keptBytes += size));
+			else (gone.push(sha), (goneBytes += size));
 		}
 		token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? (/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] ?? "") : "";
-	} while (token);
-	if (!dry) for (const sha of gone) await s.client.fetch(`${s.base}/blobs/${sha}`, { method: "DELETE" });
-	return { deleted: gone.length, kept, dry };
+	} while (token && pages < maxPages && gone.length < limit);
+	if (!dry) for (const sha of gone) await s.client.fetch(`${s.base}/${prefix}/${sha}`, { method: "DELETE" });
+	return { deleted: gone.length, deleted_bytes: goneBytes, kept, kept_bytes: keptBytes, complete: !token, dry };
 }
