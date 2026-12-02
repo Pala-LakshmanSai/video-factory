@@ -13,7 +13,7 @@ cuts.json:
    "face": [0.47, 0.41],                                      # full mode: the host's eyes (fraction of the frame)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to..."}],
    "overlays": [{"t0": 4.0, "t1": 9.0, "png": "ov/stat.png"}]}  # drawn OVER the host (full-frame transparent PNGs,
-                                                                  # path relative to cuts.json), 0.25 s fades
+                                                                  # path relative to cuts.json), 0.45 s fade in, 0.3 s out
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
 retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
 and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
@@ -325,8 +325,8 @@ def compose(broll, host, cuts, out):
     base = os.path.dirname(os.path.abspath(cuts))
     for o in c.get("overlays", []):  # graphics over the host: full-frame transparent PNGs with short fades
         args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{o['t1'] + 0.5:.3f}", "-i", os.path.join(base, o["png"])]
-        f = 0.25
-        fg.append(f"[{i}:v]format=rgba,fade=t=in:st={o['t0']:.3f}:d={f}:alpha=1,fade=t=out:st={o['t1'] - f:.3f}:d={f}:alpha=1[o{i}]")
+        fi, fo = o.get("fade", 0.45), 0.3  # the channel fades words over the presenter in over 0.4-0.5 s
+        fg.append(f"[{i}:v]format=rgba,fade=t=in:st={o['t0']:.3f}:d={fi}:alpha=1,fade=t=out:st={o['t1'] - fo:.3f}:d={fo}:alpha=1[o{i}]")
         fg.append(f"[{last}][o{i}]overlay=0:0:eof_action=pass:enable='between(t,{o['t0']:.3f},{o['t1']:.3f})'[w{i}]")
         last, i = f"w{i}", i + 1
     threads = os.environ.get("VF_THREADS", "0")
