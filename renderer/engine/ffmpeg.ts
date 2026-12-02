@@ -47,7 +47,8 @@ export async function durationOf(file: string): Promise<number> {
 }
 
 /** Owner pref #72: every final mix plays at one level, -14 LUFS integrated (YouTube's reference), true peak <= -1.5 dBTP. */
-export const LOUDNESS = { I: -14, TP: -1.5 };
+// TP is the limiter target: it sits 2 dB under the -1.5 dBTP delivery limit because the AAC encode adds ~1.6 dB of inter-sample peak.
+export const LOUDNESS = { I: -14, TP: -3.5 };
 
 /**
  * The -af filter that brings `file`'s first audio stream to LOUDNESS: two-pass loudnorm in linear mode (a plain gain,
