@@ -1,6 +1,6 @@
 ---
 name: critical-latitude-host-frequency
-description: Replicates the Critical Latitude YouTube editing rhythm for combining a talking-head host video (A-roll) with edited footage/motion graphics (B-roll). Governs exact host appearance frequency, clip durations, gap intervals, script-line triggers, cut-away rules, full-screen framing, and punch-in zoom cadence.
+description: Replicates the Critical Latitude YouTube editing rhythm for combining a talking-head host video (A-roll) with edited footage/motion graphics (B-roll). Governs exact host appearance frequency, clip durations, gap intervals, script-line triggers, cut-away rules, full-screen framing, and smooth camera motion.
 ---
 
 # Full-screen talking-head host (any style)
@@ -23,12 +23,11 @@ after the intro follows the rules in this file; the pacing benchmarks are measur
 **The video always opens on the host (pref #56):** frame 0 is the host, never footage, b-roll, a title card or a cold
 open. A style whose normal edit opens on a cold open moves it after the intro.
 
-**No flicker, ever (pref #57).** The clean stage leaves jump cuts in host.mp4 (its join times are tagged in the file).
-`host.py check` and `compose` put a 100 % / 120 % zoom toggle exactly on every join inside a host window (a planned
-zoom within 0.5 s of a join moves onto it) and refuse any two picture cuts (host in/out, zoom, jump cut) closer than
-0.5 s. A host in/out point near a join must sit exactly on the join, and the style video's own cut on the same
-frame. The clean stage keeps no piece shorter than 0.8 s. compose then scans its own output and fails on any two
-picture cuts closer than 0.4 s around the host (`host.py scan <video> <cuts.json>` does the same on any render).
+**No flicker, ever (pref #59).** The clean stage renders every join of host.mp4 as a 0.2 s cross-dissolve (no visible
+jump; the join times and sentence starts are tagged in the file) and keeps no piece shorter than 0.8 s. A host in/out
+point within 0.5 s of a join must sit exactly on the join, and the style video's own cut on the same frame
+(`host.py check` / `compose` refuse anything else). compose scans its own output and fails on any two picture cuts
+closer than 0.4 s around the host (`host.py scan <video> <cuts.json>` does the same on any render).
 Never render or deliver past a check or scan failure.
 
 ## Purpose & Input Contract
@@ -128,15 +127,20 @@ Cut away from the host back to B-roll **immediately** when the script transition
 * **100% Full-Screen Cutaway:** The talking-head A-roll always replaces the B-roll across the full 16:9 frame.
 * **Strictly NO Picture-in-Picture (PiP), NO corner webcam boxes, and NO split-screen** with the host.
 
-### Framing & Camera Scale (Two-Scale Punch-In System)
-Maintain a centered, eye-level, chest-up medium shot of the host. Use **two discrete zoom scales** to maintain visual momentum:
-* **Scale A — Base Wide / Medium (100%):** Default framing for ~70% of appearances and opening/closing shots.
-* **Scale B — Punch-In / Medium-Close (115% – 125%):** Used in ~30% of all host segments.
-
-**Punch-In Rules:**
-1. **Mandatory Internal Punch-In for Long Clips (> 8–10s):** Never hold a static single scale for more than **10 seconds**. Alternate `Wide ↔ Punch-In` every **4 – 10 seconds** cleanly on sentence boundaries or emphasis clauses (e.g., a 30s intro/CTA block alternates 4–5 times: `Punch-In → Wide → Punch-In → Wide → Punch-In`).
-2. **Emphasis Punch-In on Short/Medium Clips:** Cut directly into `Punch-In` (or step from `Wide → Punch-In` mid-clip) on rhetorical questions, dramatic twists, list-item launches, or personal caveats.
-3. **Hard Zoom Cut Only:** Switch scales via a clean jump-cut on a sentence boundary—never slow Ken Burns creeping zooms.
+### Framing & Camera Motion (owner rule 2026-12-02, pref #58: smooth, built for retention)
+The host never looks like a string of clips: one smooth camera per host window, never a hard zoom cut, never a
+static frame. `host.py` (zoom_plan + camera) plans and renders it by itself from the sentence starts tagged in host.mp4:
+* **Framing:** chest-up, eyes centred horizontally and on the upper third (36 % of the frame height) at every zoom
+  level. Set `"face": [x, y]` in cuts.json, the host's eyes as fractions of the frame, read from one still of host.mp4
+  (default `[0.5, 0.42]`). Base level 104 % (room to place the eyes), push 112 %, tight 122 %.
+* **Every sentence gets one eased move** (cosine ease in and out, sub-pixel, so slow moves never shimmer):
+  - a **slow push-in** (+7 % over the sentence) — the default, it pulls the viewer in;
+  - a **quick push-in** (0.6 s to 122 %) on an emphasis sentence: a number, a question, a contrast or reveal word
+    (but, never, only, truth, wrong, fake, ...); already tight, it stays in;
+  - an **eased pull-out** (0.8 s back to 104 %) once it is tight (after two pushes or a punch) or before an overlay,
+    then a slow drift in again. Overlays keep the host at 112 % or wider, so the graphic has its space.
+* Sentences longer than 6 s are split into more moves; moves are at least 2.5 s apart. The host keeps moving into the
+  cut to the footage (momentum into the cutaway).
 
 ### Transitions & Audio Continuity
 * **Hard Cuts Only (~95%+ of edits):** Use crisp, instant hard cuts in and out of the host. Avoid cross-dissolves, fades, or flashy swooshes.
@@ -161,12 +165,11 @@ When the user provides a **talking human video**, an **edited footage video**, a
    * Enforce a **minimum 3s B-roll gap** between consecutive host cuts (typical gap **12 – 45s**).
    * Never allow more than **90 – 130s** of uninterrupted B-roll without a host check-in; if a long explainer exceeds ~90s, insert a **2 – 4s Tier 3 micro-punch** on the nearest contrast, analogy, or transition sentence.
 4. **Assign Scale & Overlays:**
-   * Default to `Wide (100%)`.
-   * Any host segment **> 10s** must include alternating `Wide ↔ Punch-In (115–125%)` cuts every **4 – 10s** on sentence boundaries.
+   * Camera motion is automatic (Framing & Camera Motion above); set only `face`.
    * Flag Subscribe/Like overlay timestamps on Intro and Mid-Roll CTAs.
 5. **Output the Edit Plan:** Deliver a clean, timestamped **Cut Sheet / EDL** (and optional FFmpeg filtergraph or NLE XML/EDL if requested) using this schema:
 
-| Cut # | Start | End | Dur (s) | Gap (s) | Tier / Trigger Type | Scale / Punch-In Timing | Overlay | Exact Trigger Line (First 8–12 Words) |
+| Cut # | Start | End | Dur (s) | Gap (s) | Tier / Trigger Type | Camera (auto) | Overlay | Exact Trigger Line (First 8–12 Words) |
 | :---: | :---: | :---: | :---: | :---: | :--- | :--- | :--- | :--- |
 | 01 | 00:00.0 | 00:06.0 | 6.0 | — | Tier 3: Cold-Open Hook | Wide (100%) | None | "Out of all the amazing wildlife..." |
 
@@ -177,5 +180,5 @@ When the user provides a **talking human video**, an **edited footage video**, a
 * **Do NOT** use Picture-in-Picture (PiP), circular webcam cutouts, or split-screen host layouts.
 * **Do NOT** cut to the host mid-sentence unless landing on a deliberate dramatic pause before a twist (`"And they found... [CUT] almost nothing."`).
 * **Do NOT** leave the host on screen while reading raw multi-number statistics, reciting highlighted paper excerpts, or walking through a geographic map—cut back to edited footage immediately.
-* **Do NOT** hold a single static host shot longer than **10 seconds** without an internal `Wide ↔ Punch-In` scale cut.
+* **Do NOT** add hard zoom cuts or static holds on the host: the camera is one smooth eased move per sentence.
 * **Do NOT** place host cuts on a fixed metronome interval (e.g., "every 30 seconds"); every cut must align with a narrative or verbal trigger.

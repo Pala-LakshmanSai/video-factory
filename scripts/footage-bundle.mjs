@@ -177,6 +177,7 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 }
 /** Raw talking-head take -> clean host.mp4 (pauses to the pacing, retakes cut; repo scripts/host.py plan + cut). */
 export function cleanStage({ video, job, pacing = "medium", repo }) {
+	if (!["tight", "medium", "loose"].includes(pacing)) throw new Error(`pacing must be tight, medium or loose (got "${pacing}")`);
 	const model = WHISPER();
 	const withs = [`${resolve(video)}=in/${basename(video)}`, `${join(repo, "scripts", "host.py")}=host.py`];
 	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);

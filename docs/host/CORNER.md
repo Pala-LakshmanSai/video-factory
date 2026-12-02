@@ -16,5 +16,6 @@ their own corner rules (then replace this file).
   the box drawn in.
 - **Intro (pref #55, #56):** the video opens on the host (frame 0); the first ~30 s are the host full screen, same
   as full-screen mode (overlays only when needed); the corner box starts after it.
-- **No flicker (pref #57):** same join rules as full-screen mode (`host.py check` / `compose` enforce them).
+- **No flicker (pref #59):** same join rules as full-screen mode (`host.py check` / `compose` enforce them); the
+  full-screen intro gets the same smooth camera (pref #58, set `face`).
 - Audio as in full-screen mode: the voice is the host video's own audio.
