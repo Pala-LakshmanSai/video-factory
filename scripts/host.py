@@ -17,10 +17,11 @@ cuts.json:
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
 retakes removed (a line said again after a pause: the first try is cut, the last one kept). plan needs whisper-cli
 and WHISPER_MODEL (run it on a pod: `vf stage clean`). Then the clean host.mp4 is the voiceover for everything after.
-Jump cuts: cut() renders every join as a 0.2 s dissolve (no visible jump) and tags host.mp4 with the join times and the
-sentence starts. Full mode moves the camera smoothly (zoom_plan: eased push-ins, quick push-ins on emphasis sentences,
-eased pull-outs, never a hard zoom cut), framed on the host's eyes. check/compose refuse a host in/out point within
-0.5 s of a join unless it sits exactly on it. Plan keeps no piece under 0.8 s between two joins.
+Full mode is shot like a two-camera studio interview: a static wide (A) and a static close (B) framing on the host's
+eyes. cut() hard-cuts the kept pieces (no dissolves) and measures how visible each jump cut is; a visible one becomes a
+cut between the two cameras (it reads as an angle change), an invisible one stays on the same camera. A slow push-in
+is kept for a few emphasis lines only (cam_plan). check/compose refuse a host in/out point within 0.5 s of a join
+unless it sits exactly on it. Plan keeps no piece under 0.8 s between two joins.
 Times are in the style video's timeline. The style video's own audio is kept; the host picture is lined up with it
 per segment by cross-correlating the host's audio against the style video's audio (numpy), so a style that shifts
 the voice (inserted pauses, a trimmed head) still lands lip-sync.
@@ -31,8 +32,9 @@ W, H, FPS = 1920, 1080, 30
 SAFE = 96  # owner layout rule: everything >= 96 px inside the frame
 GAP = 0.5  # no host in/out point closer than this to a jump cut (unless exactly on it): flicker
 MIN_PIECE = 0.8  # clean stage: no kept piece shorter than this between two joins (two jump cuts in a row)
-DISSOLVE = 6  # frames: every jump cut in the clean host video is a 0.2 s dissolve
-WIDE, PUSH, TIGHT = 1.04, 1.12, 1.22  # full-mode camera: base (room to put the eyes on the upper third), push, tight
+WIDE, CLOSE = 1.03, 1.2  # the two static cameras (A wide: eyes on the upper third; B close-up), full mode
+PUSH, PUSH_GAP = 0.06, 15.0  # strategic slow push-in: +6 % over up to 4 s, at most one per 15 s
+JUMP = 4.0  # a join whose frame change is this many times the shot's normal frame-to-frame change is a visible jump
 EMPH = re.compile(r"\d|\?|!|\b(but|never|only|nobody|no one|truth|secret|wrong|fake|exactly|worst|biggest|every)\b", re.I)
 
 
@@ -95,51 +97,46 @@ def edl_beats(e):
     return out
 
 
-def zoom_plan(s0, s1, beats, overlays=()):
-    """Full mode: one smooth camera for a host window (style timeline), never static and never a hard zoom cut. Each
-    sentence (beat, 2.5-6 s) gets one eased move: a slow push-in (+7 %), a quick 0.6 s push to TIGHT on an emphasis
-    sentence, or an eased 0.8 s pull-out to WIDE once it is tight (two pushes, or a punch) or before an overlay (overlays keep it at PUSH or
-    wider). Returns [(t0, t1, z0, z1)], cosine-eased."""
-    em = {t: e for t, e in beats}
-    pts = []
-    for t in [s0] + sorted(t for t, _ in beats if s0 + 2.5 <= t <= s1 - 2.0):
-        if not pts or t - pts[-1] >= 2.5:
-            pts.append(t)
-    plan_ = []
-    for a, b in zip(pts, pts[1:] + [s1]):
-        n = max(1, math.ceil((b - a) / 6.0))
-        plan_ += [(a + (b - a) * i / n, a + (b - a) * (i + 1) / n, em.get(a, 0) if i == 0 else 0) for i in range(n)]
-    moves, z = [], WIDE + 0.02
-    for a, b, e in plan_:
-        cap = PUSH if any(o0 < b and o1 > a for o0, o1 in overlays) else TIGHT
-        if e and cap == TIGHT and z >= TIGHT - 0.06:  # already tight on an emphasis sentence: stay in
-            q, z1 = b, min(z + 0.02, TIGHT + 0.02)
-        elif e and cap == TIGHT and b - a >= 1.5:
-            q, z1 = min(a + 0.6, b), TIGHT
-        elif z >= TIGHT - 0.04 or z > cap - 0.03:
-            q, z1 = min(a + 0.8, b), WIDE
-        else:
-            q, z1 = b, min(z + 0.07, cap)
-        moves.append((a, q, z, z1))
-        z = z1
-        if b - q >= 0.8:  # keep drifting in after a quick move: the shot never freezes
-            moves.append((q, b, z, z + 0.02))
-            z += 0.02
-    return moves
+def cam_plan(s0, s1, joins, beats, overlays=()):
+    """Full mode: a static two-camera edit for a host window (style timeline). joins are [t, visible]: a visible jump
+    cut switches camera (wide <-> close, a hard cut that reads as an angle change); an invisible one stays, unless the
+    camera has held 10 s, then it switches there for variety. On the wide camera, an emphasis sentence (number,
+    question, contrast word) with 3 s of room gets one slow eased push-in (+6 %), at most one per 15 s and never under
+    an overlay. Returns moves [(t0, t1, z0, z1)]; t0 == t1 is a cut."""
+    ov = lambda a, b: any(o0 < b and o1 > a for o0, o1 in overlays)
+    js = sorted((t, v) for t, v in joins if s0 < t < s1)
+    moves, z, last_cut, last_push = [], WIDE, s0, -1e9
+    events = sorted([(t, "join", v) for t, v in js] + [(t, "beat", e) for t, e in beats if s0 <= t < s1 - 3.0])
+    for n, (t, kind, v) in enumerate(events):
+        if kind == "join":
+            hold = t - last_cut
+            if v or hold >= 10.0:
+                z1 = WIDE if z > (WIDE + CLOSE) / 2 else CLOSE  # overlays are laid out for the close camera too
+                moves.append((t, t, z, z1))
+                z, last_cut = z1, t
+        elif v and abs(z - WIDE) < 1e-6 and t - last_push >= PUSH_GAP:
+            nxt = min([j for j, _ in js if j > t] + [s1])
+            if nxt - t >= 3.0 and not ov(t, nxt):
+                moves.append((t, min(t + 4.0, nxt), z, z + PUSH))
+                z, last_push = z + PUSH, t
+    return moves or [(s0, s0, WIDE, WIDE)]
 
 
 def zoom_at(moves, t):
     z = moves[0][2]
     for t0, t1, z0, z1 in moves:
-        z += (z1 - z0) * (0.5 - 0.5 * math.cos(math.pi * min(1.0, max(0.0, (t - t0) / (t1 - t0)))))
+        u = (1.0 if t >= t0 else 0.0) if t1 <= t0 else min(1.0, max(0.0, (t - t0) / (t1 - t0)))
+        z += (z1 - z0) * (u if t1 <= t0 else 0.5 - 0.5 * math.cos(math.pi * u))
     return z
 
 
 def camera(moves, t0, face):
-    """ffmpeg perspective filter (sub-pixel, so slow moves never shimmer) following zoom_plan moves; the window keeps
-    the eyes centred and on 36 % of its height as far as the frame allows."""
-    T = f"({t0:.4f}+in/{FPS})"
-    Z = f"({moves[0][2]:.4f}" + "".join(f"+{z1 - z0:.4f}*(0.5-0.5*cos(PI*clip(({T}-{a:.4f})/{b - a:.4f},0,1)))" for a, b, z0, z1 in moves) + ")"
+    """ffmpeg perspective filter (sub-pixel, so a slow push never shimmers) following cam_plan moves; the window keeps
+    the eyes centred and on 36 % of its height as far as the frame allows. Cuts land on whole frames."""
+    T = f"({t0:.4f}+(in-1)/{FPS})"  # perspective counts input frames from 1
+    term = lambda a, b, z0, z1: (f"+{z1 - z0:.4f}*gte({T},{(round(a * FPS) - 0.5) / FPS:.4f})" if b <= a else
+                                 f"+{z1 - z0:.4f}*(0.5-0.5*cos(PI*clip(({T}-{a:.4f})/{b - a:.4f},0,1)))")
+    Z = f"({moves[0][2]:.4f}" + "".join(term(*m) for m in moves) + ")"
     X = f"clip({face[0]:.4f}*W-W/(2*{Z}),0,W-W/{Z})"
     Y = f"clip({face[1]:.4f}*H-0.36*H/{Z},0,H-H/{Z})"
     return (f"perspective=x0='{X}':y0='{Y}':x1='{X}+W/{Z}':y1='{Y}':x2='{X}':y2='{Y}+H/{Z}':x3='{X}+W/{Z}':y3='{Y}+H/{Z}'"
@@ -151,10 +148,13 @@ def full_look(c, n, s):
     return c["mode"] == "full" or (n == 0 and s["start"] <= 0.5 / FPS)
 
 
-def plan_of(c, n, s, beats, off=0.0):
-    """zoom_plan for segment n (style timeline); beats are host-timeline sentence starts."""
-    return zoom_plan(s["start"], s["end"], [[t - off, e] for t, e in beats or []],
-                     [(o["t0"], o["t1"]) for o in c.get("overlays", [])])
+def plan_of(c, n, s, tags, off=0.0):
+    """cam_plan for segment n (style timeline); tags hold host-timeline joins (+ jump visibility) and sentence starts.
+    Without measured jumps every join counts as visible."""
+    tags = tags or {}
+    vis = tags.get("visible") or [1] * len(tags.get("joins", []))
+    return cam_plan(s["start"], s["end"], [[t - off, v] for t, v in zip(tags.get("joins", []), vis)],
+                    [[t - off, e] for t, e in tags.get("beats", [])], [(o["t0"], o["t1"]) for o in c.get("overlays", [])])
 
 
 def picture(c, joins, offs=None):
@@ -183,7 +183,7 @@ def check(c, length):
     for i, s in enumerate(segs, 1):
         d = s["end"] - s["start"]
         tags = c.get("_tags") or {}
-        sc = (" ".join(f"{z1:.0%}@{a - s['start']:.1f}" for a, _, _, z1 in plan_of(c, i - 1, s, tags.get("beats")))
+        sc = (" ".join(f"{z1:.0%}@{a - s['start']:.1f}" for a, _, _, z1 in plan_of(c, i - 1, s, tags))
               if full_look(c, i - 1, s) else "box")
         gap = "-" if i == 1 else f"{s['start'] - prev:.1f}"
         print(f"| {i:02d} | {ts(s['start'])} | {ts(s['end'])} | {d:.1f} | {gap} | "
@@ -302,14 +302,14 @@ def compose(broll, host, cuts, out):
                f"geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                f"a='if(gt(abs(X-{bw}/2),{bw}/2-{r})*gt(abs(Y-{bh}/2),{bh}/2-{r}),"
                f"if(lte(hypot(abs(X-{bw}/2)-({bw}/2-{r}),abs(Y-{bh}/2)-({bh}/2-{r})),{r}),255,0),255)'", f"{x}:{y}")
-    # one host input per segment, seeked to its window; full-screen windows get the smooth camera (zoom_plan)
+    # one host input per segment, seeked to its window; full-screen windows get the two-camera edit (cam_plan)
     args, fg, last, i = ["-i", broll], [], "0:v", 1
     for n, (s, off) in enumerate(zip(c["segments"], offs)):
         a = s["start"] + off
         args += ["-ss", f"{max(0.0, a):.4f}", "-t", f"{s['end'] - s['start'] + 0.2:.4f}", "-i", host]
         t0 = s["start"] + max(0.0, -a)
         if full_look(c, n, s):
-            look, pos = fit + "," + camera(plan_of(c, n, s, tags.get("beats"), off), t0, face), "0:0"
+            look, pos = fit + "," + camera(plan_of(c, n, s, tags, off), t0, face), "0:0"
         else:
             look, pos = box
         fg.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},setpts=PTS+{t0:.4f}/TB,{look}[h{i}]")
@@ -333,7 +333,7 @@ def compose(broll, host, cuts, out):
     os.remove(fgf)
     flashes = flicker_scan(out, [(x["start"], x["end"]) for x in c["segments"]])
     if flashes:
-        sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #59)")
+        sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #61)")
     print(f"wrote {out} (flicker scan clean)")
 
 
@@ -341,12 +341,12 @@ def flicker_scan(path, windows=None, big=6.0, short=0.4):
     """Two picture cuts closer than `short` s (a flash, or a zoom and a jump cut stacked), around host windows
     when given (b-roll's own fast motion is not judged). Bare jump cuts change too little to see here: picture()
     prevents those by construction."""
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", "-vf", "scale=160:-1,format=gray,tblend=all_mode=difference,"
-                          "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-f", "null", "-"],
-                         capture_output=True, text=True, check=True).stdout
-    import re
-    t = [float(x) for x in re.findall(r"pts_time:([\d.]+)", out)]
-    y = [float(x) for x in re.findall(r"YAVG=([\d.]+)", out)]
+    import numpy as np  # exact pixel diffs of decoded frames (ffmpeg's tblend reported phantom changes on a cut)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", "-vf", f"fps={FPS},scale=160:90,format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    fr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.int16)
+    y = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2)).tolist()  # y[i]: change into frame i + 1
+    t = [(i + 1) / FPS for i in range(len(y))]
     cuts = [a for a, d in zip(t, y) if d > big]
     near = lambda x: windows is None or any(s - short <= x <= e + short for s, e in windows)
     return [a for a, b in zip(cuts, cuts[1:]) if b - a < short and (near(a) or near(b))]
@@ -501,35 +501,51 @@ def plan(raw, edl, pacing="medium"):
     print(f"wrote {edl} (check the retakes; edit 'keep' if one is wrong, then: host.py cut)")
 
 
+def jumps(path, joins):
+    """How visible each jump cut is: the frame change across the join over the median frame-to-frame change in the
+    second around it (talking head: ~1 for a seamless join, several times more for a head that jumps)."""
+    import numpy as np
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", "-vf", f"fps={FPS},scale=96:54,format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    fr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 54, 96).astype(np.float32)
+    d = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2))  # d[i]: change from frame i to i + 1
+    out = []
+    for j in joins:
+        k = round(j * FPS) - 1  # last frame of the piece before the join
+        if not 0 <= k < len(d):
+            out.append(9.9)
+            continue
+        near = np.concatenate([d[max(0, k - 15):k - 1], d[k + 2:k + 17]])
+        out.append(round(float(d[k] / max(0.3, np.median(near) if len(near) else 1.0)), 2))
+    return out
+
+
 def cut(raw, edl, out):
-    """Clean host video: the kept pieces, each join a DISSOLVE-frame cross-dissolve centred on it (the pieces run on
-    into the cut-out frames, so the length and the audio stay exactly as cut). Tags the joins and sentence starts."""
+    """Clean host video: the kept pieces hard-cut together (whole frames, so audio, video and tags agree). Tags the
+    joins, how visible each jump is (jumps) and the sentence starts."""
     e = json.load(open(edl))
-    e["keep"] = [[a, a + round((b - a) * FPS) / FPS] for a, b in e["keep"]]  # whole frames: audio = video = tags
-    keep, h, last = e["keep"], DISSOLVE // 2, len(e["keep"]) - 1
-    fg, cat, chain, acc = [], "", "", 0
+    e["keep"] = keep = [[a, a + round((b - a) * FPS) / FPS] for a, b in e["keep"]]
+    fg, cat = [], ""
     for n, (a, b) in enumerate(keep):
         f = min(0.006, (b - a) / 4)  # tiny audio fades: no clicks at the joins
-        k = round((b - a) * FPS) + (h if n else 0) + (h if n < last else 0)  # frames incl. the dissolve handles
-        lo = a - (h / FPS if n else 0)
-        fg.append(f"[0:v]trim=start={lo:.4f}:end={lo + (k + 2) / FPS:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS[v{n}];"
+        k = round((b - a) * FPS)
+        fg.append(f"[0:v]trim=start={a:.4f}:end={a + (k + 2) / FPS:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS[v{n}];"
                   f"[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d={f},afade=t=out:st={b - a - f:.4f}:d={f}[a{n}]")
-        cat += f"[a{n}]"
-        if n == 0:
-            chain, acc = "v0", k
-        else:
-            fg.append(f"[{chain}][v{n}]xfade=transition=fade:duration={DISSOLVE / FPS:.4f}:offset={(acc - DISSOLVE) / FPS:.4f}[x{n}]")
-            chain, acc = f"x{n}", acc + k - DISSOLVE
-    script = ";".join(fg) + f";{cat}concat=n={len(keep)}:v=0:a=1[a]"
-    fgf = out + ".filter.txt"
+        cat += f"[v{n}][a{n}]"
+    script = ";".join(fg) + f";{cat}concat=n={len(keep)}:v=1:a=1[v][a]"
+    fgf, tmp = out + ".filter.txt", out + ".tmp.mp4"
     open(fgf, "w").write(script)
-    tag = json.dumps({"joins": [round(j, 3) for j in keep_joins(keep)], "beats": edl_beats(e)}, separators=(",", ":"))
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", f"[{chain}]", "-map", "[a]",
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", "[v]", "-map", "[a]",
                     "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-metadata", "comment=" + tag,
-                    "-movflags", "+faststart", out], check=True)
+                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", tmp], check=True)
     os.remove(fgf)
-    print(f"wrote {out} ({probe_dur(out):.1f} s)")
+    joins = [round(j, 3) for j in keep_joins(keep)]
+    jv = jumps(tmp, joins)
+    tag = json.dumps({"joins": joins, "jumps": jv, "visible": [int(x >= JUMP) for x in jv], "beats": edl_beats(e)}, separators=(",", ":"))
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", tmp, "-c", "copy", "-metadata", "comment=" + tag,
+                    "-movflags", "+faststart", out], check=True)
+    os.remove(tmp)
+    print(f"wrote {out} ({probe_dur(out):.1f} s); jump cuts (visible >= {JUMP}): " + ", ".join(f"{t:.2f}:{x}" for t, x in zip(joins, jv)))
 
 
 if __name__ == "__main__":
@@ -542,22 +558,25 @@ if __name__ == "__main__":
         problems = check(c, length)
         print("\n" + ("rules OK" if not problems else "RULE BREAKS:\n- " + "\n- ".join(problems)))
         sys.exit(1 if problems else 0)
-    elif a[:1] == ["selftest"]:  # the flicker rules (pref #59)
+    elif a[:1] == ["selftest"]:  # the flicker rules (pref #61)
         seg = lambda: {"mode": "full", "segments": [{"start": 0.0, "end": 30.0}]}
         assert picture(seg(), [9.6, 20.0, 30.0]) == [] and picture(seg(), [29.8]) and picture(seg(), [0.2])
         assert keep_joins([[0.0, 1.01], [2.0, 3.0], [4.0, 5.0]]) == [1.0, 2.0]
         e = {"keep": [[1.0, 5.0], [7.0, 9.0]], "chunks": [[1.2, 4.9, "So here we go."], [5.5, 6.5, "But wait"], [7.1, 8.9, "But wait, 3 things?"]]}
         assert edl_beats(e) == [[0.2, 0], [4.0, 1]], edl_beats(e)
-        # the camera: always moving, within WIDE-TIGHT(+drift), quick push on emphasis, overlays keep it at PUSH or wider
-        bt = [[0.0, 0], [3.1, 0], [6.4, 1], [10.2, 0], [14.0, 0], [17.5, 1], [21.0, 0], [26.0, 0]]
-        m = zoom_plan(0.0, 30.0, bt, [(14.5, 19.0)])
+        # the camera: static two-camera edit; visible jumps switch camera, invisible ones stay; few slow pushes
+        bt = [[0.0, 0], [3.1, 1], [6.4, 1], [10.2, 0], [14.0, 0], [17.5, 1], [21.0, 1], [26.0, 0]]
+        jn = [[5.0, 1], [9.0, 0], [12.0, 1], [16.0, 0], [24.5, 1]]
+        m = cam_plan(0.0, 30.0, jn, bt, [(14.5, 19.0)])
         zs = [zoom_at(m, t / FPS) for t in range(30 * FPS)]
-        assert all(WIDE - 1e-6 <= z <= TIGHT + 0.041 for z in zs), (min(zs), max(zs))
-        assert max(abs(b - a) for a, b in zip(zs, zs[1:])) < 0.015  # no frame jumps more than 1.5 % (no zoom cut)
-        still = max(len(list(g)) for k, g in __import__("itertools").groupby(abs(b - a) < 1e-5 for a, b in zip(zs, zs[1:])) if k) if any(abs(b - a) < 1e-5 for a, b in zip(zs, zs[1:])) else 0
-        assert still < 3, still  # never static more than a couple of frames
-        assert zoom_at(m, 6.4 + 0.6) > TIGHT - 0.03  # the emphasis sentence is tight
-        assert all(zoom_at(m, t / 10) <= PUSH + 0.021 for t in range(146, 190))  # overlay window
+        assert all(WIDE - 1e-6 <= z <= CLOSE + PUSH + 1e-6 for z in zs), (min(zs), max(zs))
+        cuts = [t for t, b, _, _ in m if b <= t]
+        assert cuts[:2] == [5.0, 12.0] and 9.0 not in cuts, m  # visible joins switch, the invisible one stays
+        assert abs(zoom_at(m, 15.0) - WIDE) < 1e-6 or zoom_at(m, 15.0) == WIDE + PUSH, m  # wide under the overlay
+        moving = sum(abs(b - a) > 1e-5 for a, b in zip(zs, zs[1:]))
+        assert moving < 0.2 * len(zs), moving  # static most of the time
+        pushes = [t for t, b, _, _ in m if b > t]
+        assert all(b - a >= PUSH_GAP for a, b in zip(pushes, pushes[1:])), pushes
         # retakes: same opening AND mostly the same line; a short false start; no match across real speech
         E = lambda k: [[i * 3.0, i * 3.0 + 2] for i in range(k)]
         W = lambda *t: [words(x) for x in t]
