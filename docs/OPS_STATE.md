@@ -334,3 +334,11 @@ credits (balance now ~420, shared with other sessions). Final vs reference: luma
 11.6/11.5, 9.2/8.0 cuts/min, -15.7/-15.5 LUFS, all 11 dimensions 9. Log: style-kits/_refine/neo/2026-12-02/. Worker
 redeployed (version 0b5818d6, only the footage style summary and the acquire_gpu description changed; admission "1"
 kept; the live version before it, 6c205955, matched main).
+
+## Loudness (owner pref #72, 2026-12-02)
+Every final leaves the pod at -14 LUFS integrated, true peak <= -1.5 dBTP (`renderer/engine/ffmpeg.ts` `loudnessFilter`:
+plain gain + 4x-oversampled alimiter at -3.5 dB, up to 3 correction passes; loudnorm dropped because its dynamic-mode
+fallback landed 1.4 LU short on peaky mixes). Renderer image pinned sha256:d232b18a…c488 (commit 7b3ae51), control plane
+deployed. Already-finished videos were fixed with an audio-only pod job (`~/Downloads/.loudfix/run.sh`, video copied):
+Challenger, Tigress, Sampoong, Nonstick (was -43 LUFS: its sound mix came out 23 LU too quiet), neo/Amazon samples. Escobar
+already measured -14.2.

@@ -14,7 +14,7 @@
     "CP_URL": "https://video-factory.lakshmansai121.workers.dev",
     "MCP_RESOURCE": "https://video-factory.lakshmansai121.workers.dev/mcp",
     // Phase 4 CI output, e.g. docker.io/<user>/video-renderer:<git sha>
-    "RENDERER_IMAGE": "docker.io/lakshmansai121/video-renderer@sha256:3ed60fe9e96499a03b54a8355dde1989d6fc4b1863a1a69f13be32bab010b10a",
+    "RENDERER_IMAGE": "docker.io/lakshmansai121/video-renderer@sha256:d232b18a806c1ed5e61a684bfa982840aaa857a6bec099071b70c5286956c488",
     "ALLOWED_GITHUB_LOGIN": "Pala-LakshmanSai",
     // /sync/* accepts any GitHub token that can read this (private) repo; release assets there hold synced file bytes
     "SYNC_REPO": "Pala-LakshmanSai/video-factory",
