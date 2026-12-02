@@ -70,6 +70,14 @@ after ~20 min in rendering, so a footage job stuck far past its usual 2-5 min re
 reads it through `style_guide {style: "fathom"}` (docs/styles/fathom.md); `vf setup` fetches its whisper model and the
 shared sound library, and `scripts/check_setup.py` in the skill checks a machine. Worker 0a090871 (2026-11-29) only
 adds fathom to the footage style summary.
+**Fathom first full-length video (2026-12-02):** "How Did This Happen? The Challenger Explosion", 24:35, job
+j_376b79ee821b43c1: 29.2 GPU min, $0.43, preview ready ~27 min after submit (footage jobs report pct 0 the whole
+time; that is normal). Kie: ~1,050 credits stills + 2,576 clips. Lessons: (1) every skill `sound.js` `measure()` ran
+ffmpeg ebur128 through spawnSync with the 1 MB default buffer; a 20+ min file overflowed it, loudness came back null and
+the mix was 20 dB quiet: now `framelog=quiet` + 256 MB buffer in all skills (fathom throws if unmeasured). (2) A reused
+clip whose src + duration runs past the clip end makes FrameReader fail "no frames decoded"; the edit now slows such a
+reuse (to 0.4x) then starts it earlier. (3) Per pref #70, clips whose end morphs get a free code camera move on their
+still instead of a paid re-roll (25 of 130 in this video).
 
 **OverSimplified style (2026-11-29):** skill `~/.claude/skills/oversimplified` (synced; `vf track` with node_modules
 excluded), cloned from @OverSimplified (six most-viewed videos studied full length). Pictures from Kie.ai
