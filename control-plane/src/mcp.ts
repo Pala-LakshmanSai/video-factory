@@ -10,7 +10,7 @@ import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, t
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
 import { b2, footageExists, type Store } from "./blobs";
-import { retirePod, selectAndCreate } from "./selector";
+import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
 import { addPref, docNames, getDoc, groupPrefs, listPrefs, retirePref } from "./sync";
 
@@ -414,7 +414,7 @@ export function createServer() {
 			const { created, ...r } = await acquireGpu(env, db, a as never);
 			// Only a new job starts selection: a repeat call must not race a second selectAndCreate (two pods).
 			// A lost waitUntil is picked up by the watchdog's stuck-provisioning sweep.
-			if (created && r.state === "provisioning") waitUntil(selectAndCreate(env, db, r.job_id).then(() => undefined));
+			if (created && r.state === "provisioning") waitUntil(selectAndCreate(env, db, r.job_id, { budgetMs: SELECT_BUDGET_MS }).then(() => undefined));
 			return json(r);
 		},
 	);

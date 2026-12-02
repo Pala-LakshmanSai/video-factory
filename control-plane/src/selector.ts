@@ -116,6 +116,18 @@ const shortGpu = (id: string | null) => (id ?? "CPU").replace(/^NVIDIA (GeForce 
 export const UNCERTAIN_GIVE_UP_MS = 15 * 60_000;
 /** A claim with no POST in flight, idle this long, belongs to a run that stopped between POSTs: released. */
 export const IDLE_CLAIM_MS = 90_000;
+/**
+ * A held create the complete pod list has not shown for this long made nothing (RunPod lists a new pod within seconds;
+ * the reaper uses the same bound). The claim is released and a fresh selection runs with a NEW token, so even a pod that
+ * did appear later could never /hello: it is an untracked vf- pod the reaper deletes. Found live 2026-12-01
+ * (j_4a0c68ee7cc84396): a submit's selection was cut off mid-POST, the list said absent for 15 min and the job failed.
+ */
+export const ABSENT_CLEAR_MS = 5 * 60_000;
+/**
+ * Selection started from a request (submit_job, POST /sync/stage) runs in waitUntil, which Cloudflare cuts 30 s after
+ * the response: no create POST starts after this budget. The claim is released and the watchdog continues the job.
+ */
+export const SELECT_BUDGET_MS = 20_000;
 /** No capacity anywhere: a job this young is retried by the watchdog (every 90 s) instead of failing. */
 export const NO_CAPACITY_GRACE_MS = 10 * 60_000;
 
@@ -124,7 +136,8 @@ export const NO_CAPACITY_GRACE_MS = 10 * 60_000;
  * It is taken atomically before the first POST, re-checked before EVERY POST (fence), and cleared only on a
  * definite outcome, fenced on the same token. A claim found set by any other run means a create may have
  * happened: that run only looks the pod up by name. It never POSTs, and a negative list never clears the
- * hold (lists can lag). The hold ends when the pod is found (adopted) or after UNCERTAIN_GIVE_UP_MS (failed).
+ * hold before ABSENT_CLEAR_MS (lists can lag). The hold ends when the pod is found (adopted), when the list has not shown
+ * it for ABSENT_CLEAR_MS (released, fresh selection), or after UNCERTAIN_GIVE_UP_MS of failed lookups (job failed).
  * The claim is never granted while the job has an undeleted pod: a contender that passed the "no pod" preflight
  * before another run accepted its pod cannot take a fresh claim and POST a second pod.
  */
@@ -156,8 +169,9 @@ export const releaseClaim = (db: D1Database, jobId: string, c: string) => releas
  * No capacity: state -> failed (failed_no_capacity). ADMISSION_ENABLED != "1": nothing is created ("skipped").
  */
 export async function selectAndCreate(
-	env: Env, db: D1Database, jobId: string, opts: { rank?: string[]; gpuOnly?: boolean } = {},
+	env: Env, db: D1Database, jobId: string, opts: { rank?: string[]; gpuOnly?: boolean; budgetMs?: number } = {},
 ): Promise<"created" | "no_capacity" | "skipped" | "held"> {
+	const started = now();
 	const job = await getJob(db, jobId);
 	if (!job || (job.state !== "provisioning" && job.state !== "retrying")) return "skipped";
 	if (job.compute === "gpu") opts = { ...opts, gpuOnly: true }; // acquire_gpu compute "gpu": 3D footage bundles
@@ -204,6 +218,11 @@ export async function selectAndCreate(
 			if (r === "rejected_pending") return "held";
 			// Adopted pod was over the cap and is confirmed gone: the ambiguity is resolved, a fresh selection may follow.
 			await releaseClaim(db, job.id, job.create_claim);
+			job.create_claim = null;
+		} else if (found.state === "absent" && age >= ABSENT_CLEAR_MS) {
+			const r = await releaseClaim(db, job.id, job.create_claim);
+			if (r.meta.changes !== 1) return "held";
+			await logEvent(db, job.id, "create_hold_cleared", { age_s: Math.round(age / 1000) });
 			job.create_claim = null;
 		} else if (age >= UNCERTAIN_GIVE_UP_MS) {
 			await failJob(env, db, job, "failed_no_capacity", `create outcome still unknown after ${Math.round(age / 60000)} min`);
@@ -263,7 +282,18 @@ export async function selectAndCreate(
 
 	for (const a of attempts) {
 		// Fence: re-checked immediately before EVERY provider POST (v2 makes one POST per GPU type).
-		const res = await createPod(env, podBody(env, job, a, token), known, () => startPost(db, job.id, c));
+		let outOfTime = false;
+		const fence = async () => {
+			if (opts.budgetMs !== undefined && now() - started > opts.budgetMs) return !(outOfTime = true);
+			return startPost(db, job.id, c);
+		};
+		const res = await createPod(env, podBody(env, job, a, token), known, fence);
+		if (!res.ok && res.fenced && outOfTime) {
+			// Every POST so far got a definite answer (none in flight): release; the watchdog continues in 90 s.
+			await releaseClaim(db, job.id, c);
+			await logEvent(db, job.id, "selection_paused", { tier: a.computeTier, elapsed_s: Math.round((now() - started) / 1000) });
+			return "skipped";
+		}
 		if (!res.ok && res.fenced) {
 			await logEvent(db, job.id, "claim_lost", { tier: a.computeTier });
 			return "held"; // someone else owns admission now; no more POSTs from this run

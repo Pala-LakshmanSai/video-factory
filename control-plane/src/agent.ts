@@ -110,6 +110,7 @@ agentApp.post("/heartbeat", async (c) => {
 		await c.env.DB.prepare("UPDATE jobs SET token_expires_at = MAX(COALESCE(token_expires_at, 0), ?), ttl_min = MAX(ttl_min, ?) WHERE id = ?")
 			.bind(now() + runMin * 60_000, Math.ceil((now() - job.created_at) / 60_000) + runMin, job.id).run();
 	}
+	if (hb.stage === "render_stalled" && job.stage !== "render_stalled") await logEvent(c.env.DB, job.id, "render_stalled", {}); // pod self-destructs next
 	// Clear the command only if it is still the one we read (approve/revise may race).
 	const cmd = job.pending_cmd ?? "continue";
 	await c.env.DB

@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GPU_RANK, REGION_TIERS } from "../src/config";
 import { getJob } from "../src/db";
 import { deletePod, deps, listPods } from "../src/runpod";
-import { UNCERTAIN_GIVE_UP_MS, cpuAttempts, planAttempts, selectAndCreate } from "../src/selector";
+import { ABSENT_CLEAR_MS, UNCERTAIN_GIVE_UP_MS, cpuAttempts, planAttempts, selectAndCreate } from "../src/selector";
 import { GPU_FIRST, L40S, RTX4090, catalogOf, gpuFirst, json, makeEnv, mockFetch, v2list, v2pod } from "./helpers";
 
 deps.sleep = async () => {};
@@ -146,6 +146,24 @@ describe("selectAndCreate against a fake RunPod", () => {
 		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "booting", create_claim: null, create_posting: 0 });
 	});
 
+	it("request-started selection stops before its budget (waitUntil is cut at 30 s): claim released, nothing in flight", async () => {
+		let posts = 0;
+		const t0 = Date.now();
+		const clock = vi.spyOn(Date, "now").mockImplementation(() => t0 + posts * 8_000); // each refused POST "takes" 8 s
+		try {
+			mockFetch(
+				(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "AP-IN-1": { [RTX4090]: "HIGH" }, "EU-RO-1": { [RTX4090]: "HIGH" }, "US-TX-3": { [RTX4090]: "HIGH" } })) : undefined),
+				(u, i) => (i.method === "POST" && u.includes("runpod") ? (posts++, json({ error: "There are no longer any instances available" }, 400)) : undefined),
+			);
+			expect(await selectAndCreate(env, env.DB, "j1", { budgetMs: 20_000 })).toBe("skipped");
+		} finally {
+			clock.mockRestore();
+		}
+		expect(posts).toBe(3); // POSTs at 0, 8 and 16 s; none started past 20 s
+		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "provisioning", create_claim: null, create_posting: 0 });
+		expect(await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'selection_paused'").first()).toEqual({ n: 1 });
+	});
+
 	it("create 5xx is never replayed blindly: the pod RunPod made anyway is found by name and adopted", async () => {
 		let posts = 0;
 		const calls = mockFetch(
@@ -231,8 +249,25 @@ describe("selectAndCreate against a fake RunPod", () => {
 			expect(await selectAndCreate(env, env.DB, "j1")).toBe("held");
 		});
 
-		it("absent in the list for a long time (14 min) -> STILL held: a negative list never permits a replay", async () => {
-			await hold(14 * 60_000);
+		it("absent in the list for 5+ min -> claim released, fresh selection with a NEW token", async () => {
+			await hold(ABSENT_CLEAR_MS + 1000);
+			await env.DB.prepare("UPDATE jobs SET job_token_sha256 = 'h-before' WHERE id = 'j1'").run();
+			let posts = 0;
+			mockFetch(
+				(u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([])) : undefined),
+				(u) => (u.includes("/v2/catalog/datacenters") ? json(cat) : undefined),
+				(u, i) => (u === "https://rest.runpod.io/v1/pods" && i.method === "POST" ? (posts++, json({ id: "fresh", costPerHr: 0.6, machine: { gpuTypeId: RTX4090, dataCenterId: "AP-IN-1" } }, 201)) : undefined),
+			);
+			expect(await selectAndCreate(env, env.DB, "j1")).toBe("created");
+			expect(posts).toBe(1);
+			const job = (await getJob(env.DB, "j1"))!;
+			expect(job.state).toBe("booting");
+			expect(job.job_token_sha256).not.toBe("h-before");
+			expect(await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'create_hold_cleared'").first()).toEqual({ n: 1 });
+		});
+
+		it("absent in the list for under 5 min -> STILL held: lists can lag", async () => {
+			await hold(ABSENT_CLEAR_MS - 10_000);
 			const calls = mockFetch(
 				(u) => (u.startsWith("https://api.runpod.io/v2/pods?") ? json(v2list([])) : undefined),
 				(u) => (u.includes("/v2/catalog/datacenters") ? json(cat) : undefined),

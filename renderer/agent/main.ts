@@ -15,7 +15,7 @@ import { md5File, renderFinal, renderPreviews, TemplateError, type RenderInput }
 import { prepareVoice, silence } from "../engine/voice.ts";
 import { ControlPlane, Gone, Held } from "./cp.ts";
 import { fetchPackage } from "./package.ts";
-import { collectReturns, fetchBundle, previewFrames, runBundle, runCmd, uploadReturns } from "./footage.ts";
+import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, uploadReturns } from "./footage.ts";
 import { resumableUpload } from "./upload.ts";
 import { episodeSeconds, Scores } from "./score.ts";
 
@@ -269,6 +269,12 @@ async function main() {
 			return true;
 		} catch (e) {
 			if (e instanceof Gone) throw e;
+			if (e instanceof RenderStalled) {
+				// Hung on this pod (a retry here would hang too): say so, then go; the watchdog replaces the pod in ~1 min.
+				log(e.message);
+				await cp.heartbeat({ stage: "render_stalled", pct: 0 }).catch(() => undefined);
+				return selfDestruct("render stalled");
+			}
 			const te = e instanceof TemplateError ? e : null;
 			if (te && faults.renderErrorScene === te.scene) faults.renderErrorScene = null; // inject once
 			log(`${stage} failed:`, (e as Error).message);

@@ -8,7 +8,7 @@ import type { ScenePlan } from "../../packages/contract/src/index";
 import { b2 } from "./blobs";
 import { getJob, randomId } from "./db";
 import { acquireGpu, release, submitJob } from "./mcp";
-import { selectAndCreate } from "./selector";
+import { SELECT_BUDGET_MS, selectAndCreate } from "./selector";
 
 const bad = (msg: string, status = 400) => Response.json({ error: msg }, { status });
 const JOB = /^j_[0-9a-f]{16}$/;
@@ -47,7 +47,7 @@ export async function stageRoute(req: Request, e: Env, parts: string[], defer: (
 			await release(e, e.DB, job.job_id, defer);
 			return bad(String(sub.error));
 		}
-		if (job.state === "provisioning") defer(selectAndCreate(e, e.DB, job.job_id).then(() => undefined)); // watchdog retries a lost one
+		if (job.state === "provisioning") defer(selectAndCreate(e, e.DB, job.job_id, { budgetMs: SELECT_BUDGET_MS }).then(() => undefined)); // watchdog retries a lost one
 		return Response.json({ job_id: job.job_id, state: sub.state });
 	}
 	if (!JOB.test(id ?? "")) return bad("not found", 404);

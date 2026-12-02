@@ -2,7 +2,7 @@
 // (sha256-verified, kept across rerenders) -> run the skill's own render command with every vCPU -> the mp4.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, openAsBlob, readFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, openAsBlob, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { availableParallelism, cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -101,14 +101,37 @@ export function podVcpus(): number {
 export async function runBundle(dir: string, m: FootageManifest, log = console.log): Promise<string> {
 	const out = join(dir, m.out);
 	await rm(out, { force: true });
-	const { code, tail, limits } = await runCmd(dir, m, log);
+	const { code, tail, limits, stalled } = await runCmd(dir, m, log, 0, STALL_S);
+	if (stalled) throw new RenderStalled(`${m.skill} render hung: no output and no CPU for ${STALL_S} s`);
 	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
 	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
 	return out;
 }
 
+/**
+ * A render with no output and no CPU use for this long is hung, not working (seen 2026-12-01, j_9f381ded1a4049ce: a
+ * skill render sat at 0 % for 32 min on one pod; the same bundle took 2.5 min on another). It is stopped and the pod
+ * replaced, instead of holding a paid pod until the job's lease (2 h or more for skill videos) runs out. Footage
+ * renders only: a stage may wait silently on a remote API (Kie, Suno) for many minutes.
+ */
+export const STALL_S = Number(process.env.VF_STALL_S) || 900;
+export class RenderStalled extends Error {}
+
+/** CPU seconds used so far by the live processes of group `pgid` (Linux /proc; null elsewhere). */
+export function groupCpuS(pgid: number): number | null {
+	if (process.platform !== "linux") return null;
+	let ticks = 0;
+	for (const d of readdirSync("/proc")) {
+		if (!/^\d+$/.test(d)) continue;
+		const st = readOr(`/proc/${d}/stat`);
+		const f = st.slice(st.lastIndexOf(")") + 2).split(" "); // after "pid (comm) ": state ppid pgrp ...
+		if (Number(f[2]) === pgid) ticks += Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14]); // utime stime cutime cstime
+	}
+	return ticks / 100; // USER_HZ
+}
+
 /** The command itself: exit code, the last 8000 characters of its output, and the pod's limits line. */
-export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0): Promise<{ code: number; tail: string; limits: string; timedOut: boolean }> {
+export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0, stallS = 0): Promise<{ code: number; tail: string; limits: string; timedOut: boolean; stalled: boolean }> {
 	await mkdir(join(dir, m.cwd), { recursive: true }); // a stage that only reads --with files ships no job/ files
 	const n = podVcpus();
 	// VF_BUNDLE: the bundle root, for commands that point at shipped files outside their cwd (vf stage --with).
@@ -119,6 +142,8 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 	const argv = [...pin, ...m.cmd];
 	let tail = "";
 	let timedOut = false;
+	let stalled = false;
+	let active = Date.now();
 	const code = await new Promise<number>((resolve, reject) => {
 		// detached: its own process group, so the time limit stops the command and everything it started
 		const p = spawn(argv[0], argv.slice(1), { cwd: join(dir, m.cwd), env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
@@ -135,8 +160,24 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 			kill("SIGTERM");
 			setTimeout(() => kill("SIGKILL"), 15_000).unref();
 		}, limitS * 1000) : null;
-		p.on("close", () => limit && clearTimeout(limit));
+		let cpu = stallS > 0 ? groupCpuS(p.pid!) : null;
+		const watch = cpu !== null ? setInterval(() => {
+			const now = groupCpuS(p.pid!) ?? 0;
+			if (now - cpu! > 0.1) active = Date.now(); // a sleeping poll loop uses ~ms a minute; a hung one nothing
+			cpu = now;
+			if (Date.now() - active < stallS * 1000) return;
+			stalled = true;
+			clearInterval(watch!);
+			log(`no output and no CPU for ${stallS} s: the command is hung, stopping it`);
+			kill("SIGTERM");
+			setTimeout(() => kill("SIGKILL"), 15_000).unref();
+		}, Math.min(60_000, stallS * 250)) : null;
+		p.on("close", () => {
+			if (limit) clearTimeout(limit);
+			if (watch) clearInterval(watch);
+		});
 		const on = (d: Buffer) => {
+			active = Date.now();
 			tail = (tail + d).slice(-8000);
 			for (const l of String(d).split("\n")) if (l.trim()) log(`[${m.skill}] ${l}`);
 		};
@@ -145,7 +186,7 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 		p.on("error", reject);
 		p.on("close", (c) => resolve(c ?? -1));
 	});
-	return { code, tail, limits, timedOut };
+	return { code, tail, limits, timedOut, stalled };
 }
 
 /** Every regular file under the cwd-relative `returns` paths (files or folders; missing ones are skipped), as

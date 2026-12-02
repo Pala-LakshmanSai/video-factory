@@ -127,3 +127,22 @@ test("a file that cannot be uploaded is reported back; the rest are kept", async
 		s.close();
 	}
 });
+
+const linux = { skip: process.platform !== "linux" && "reads /proc" };
+
+test("hang detector: a silent command using no CPU is stopped and reported as stalled", linux, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "vf-stage-"));
+	mkdirSync(join(dir, "job"));
+	const t0 = Date.now();
+	const r = await runCmd(dir, manifest(["bash", "-c", "sleep 30 & sleep 30; wait"]), () => {}, 0, 2);
+	assert.equal(r.stalled, true);
+	assert.ok(Date.now() - t0 < 10_000, "stopped near the stall limit, children included");
+});
+
+test("hang detector: a silent command that is busy on the CPU is left alone", linux, async () => {
+	const dir = mkdtempSync(join(tmpdir(), "vf-stage-"));
+	mkdirSync(join(dir, "job"));
+	const r = await runCmd(dir, manifest(["bash", "-c", "end=$((SECONDS+4)); while [ $SECONDS -lt $end ]; do :; done"]), () => {}, 0, 1);
+	assert.equal(r.stalled, false);
+	assert.equal(r.code, 0);
+});
