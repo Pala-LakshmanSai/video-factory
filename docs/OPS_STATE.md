@@ -294,3 +294,24 @@ Host intro rule (2026-12-01, pref #55): talking-head videos open with ~30 s of h
 2-min j_207329239cfe4c7c, 1-min with intro j_e2e4252ac4db4cad (footage) + stage backup. Footage job j_9f381ded1a4049ce
 hung at 0 % for 35+ min on an RTX PRO 4500 GPU-fallback pod (no events after `rendering`); the same bundle as a stage
 rendered in 2.5 min. Cause not found.
+
+**Reliability audit round 5 (2026-12-02):** Worker 6c205955, renderer image `sha256:3ed60fe9e96499a03b54a8355dde1989d6fc4b1863a1a69f13be32bab010b10a` (5977e4f; qualify-image 46813319769 passed).
+- Admission: a submit's selection runs in waitUntil, which Cloudflare cuts 30 s after the response; under CPU scarcity
+  it was cut mid-POST, the create hold saw "absent" for 15 min and the job failed `failed_no_capacity`
+  (j_4a0c68ee7cc84396; also j_bb15243dd4b24261 on 11-15). Request-started selection now stops before 20 s (event
+  `selection_paused`, the watchdog continues in 90 s); a hold the full pod list has not shown for 5 min is released
+  (`create_hold_cleared`) and re-selected with a new token (a late pod could never /hello; the reaper deletes it).
+- Hung skill renders: no output and no CPU for 15 min (`VF_STALL_S`) -> the agent stops the command, sends
+  `render_stalled` and self-destructs; the watchdog replaces the pod in ~1 min (was: wait out the lease, now >= 2 h).
+- R2: footage/ (bundles, stage returns) was never cleaned: 20 GB on 12-02 (free tier 10 GB, ~15 GB in one busy day).
+  The 5-min cron deletes footage objects unused for 3 days (25 per run, random start); an upload check that finds
+  the object touches it (copy onto itself, verified live). Owner dry run: `POST /sync/blobs/gc {"days":3,"prefix":"footage"}`.
+  The account has used all 5 free cron triggers (other Workers): add jobs to an existing cron.
+- Host pipeline review (7 bugs: retake detection cutting real speech, joins tag drift on hand-edited keep, pause kept
+  before a dropped retake, no-op zoom marks hiding long holds, corner intro not full screen + corner gap rule, negative
+  audio offsets near 0 s, unvalidated --pacing): taken in by the host session's eased-camera rewrite (pref #58/#59;
+  the zoom-toggle fix is moot there).
+- Qualification on 3ed60fe9: flatglow j_1af497e404084bc0 (preview, approve, Drive, RTX 4090, $0.015); `vf stage check`
+  j_cd34a6cc2a0f455e ($0.028, created 17 s after the deploy so it still ran the old image: version rollout lag).
+- Checked fine: D1 32.8 MB, no live pods, no secrets in git history, failures of the last 7 days explained (stage
+  failures are skill-side missing bundle files).
