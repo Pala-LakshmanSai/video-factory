@@ -12,6 +12,10 @@ cuts.json:
    "corner": {"pos": "br", "w": 0.30},                        # corner mode only (defaults shown)
    "face": [0.47, 0.41],                                      # full mode: the host's eyes (fraction of the frame)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to..."}],
+   "camera": "static", "scale": 1.03,                         # optional: one locked framing, no moves (styles whose
+                                                              # reference never zooms, e.g. good-steward); default two-camera
+   "rules": {"share": [0.2, 0.3], "per_min": [3.0, 5.0], "min_gap": 1.5, "max_run": 75, "intro": [8, 12]},  # optional style pacing; intro = host hook length (default 25-35 s)
+                                                              # (after the intro); defaults are FULLSCREEN.md's
    "overlays": [{"t0": 4.0, "t1": 9.0, "png": "ov/stat.png"}]}  # drawn OVER the host (full-frame transparent PNGs,
                                                                   # path relative to cuts.json), 0.45 s fade in, 0.3 s out
 Raw host video first goes through plan + cut: pauses trimmed to the pacing's length (medium when none is given),
@@ -156,6 +160,9 @@ def full_look(c, n, s):
 def plan_of(c, n, s, tags, off=0.0):
     """cam_plan for segment n (style timeline); tags hold host-timeline joins (+ jump visibility) and sentence starts.
     Without measured jumps every join counts as visible."""
+    if c.get("camera") == "static":
+        z = float(c.get("scale", WIDE))
+        return [(s["start"], s["start"], z, z)]
     tags = tags or {}
     vis = tags.get("visible") or [1] * len(tags.get("joins", []))
     return cam_plan(s["start"], s["end"], [[t - off, v] for t, v in zip(tags.get("joins", []), vis)],
@@ -205,15 +212,18 @@ def check(c, length):
           f"median clip {statistics.median(durs):.1f} s, median gap {statistics.median(gaps) if gaps else 0:.1f} s, "
           f"longest b-roll run {max(gaps + edge):.1f} s")
     first = segs[0]
-    if first["start"] > 0.5 / FPS or not 25 <= first["end"] <= 35:
-        bad.append(f"intro: the video opens on the host (frame 0) and stays on it for about 30 s (25-35 s), "
-                   f"got {ts(first['start'])}-{ts(first['end'])} (pref #55)")
+    lo, hi = c.get("rules", {}).get("intro", [25, 35])  # a style may set its own hook length (good-steward: ~10 s)
+    if first["start"] > 0.5 / FPS or not lo <= first["end"] <= hi:
+        bad.append(f"intro: the video opens on the host (frame 0) and stays on it for {lo:g}-{hi:g} s, "
+                   f"got {ts(first['start'])}-{ts(first['end'])} (pref #55, or the style's rules.intro)")
     if c.get("_tags") is None:
         bad.append("jump cuts unknown: put cuts.json next to the clean host.mp4 (or its edl.json) so the joins can be checked")
     else:
         bad += picture(c, c["_tags"]["joins"])
+    R = c.get("rules", {})
+    mg = R.get("min_gap", 3)
     for a, b in zip(segs, segs[1:]):  # full: b-roll runs; corner: box-off windows (CORNER.md)
-        if b["start"] - a["end"] < 3: bad.append(f"b-roll gap {b['start'] - a['end']:.1f} s before {ts(b['start'])} (min 3 s)")
+        if b["start"] - a["end"] < mg: bad.append(f"b-roll gap {b['start'] - a['end']:.1f} s before {ts(b['start'])} (min {mg} s)")
     if c["mode"] != "full":
         return bad
     # pacing benchmarks are measured after the intro
@@ -226,11 +236,12 @@ def check(c, length):
     short = sum(d <= 4 for d in durs) / max(1, len(durs))
     print(f"short <=4 s {short:.0%}, medium 5-12 s {sum(4 < d <= 12 for d in durs) / max(1, len(durs)):.0%}, "
           f"long >=15 s {sum(d >= 15 for d in durs) / max(1, len(durs)):.0%}")
-    if rlen >= 90 and not 0.13 <= share <= 0.28: bad.append(f"host share after the intro {share:.0%} (rule 15-26 %)")
-    if rlen >= 180 and not 1.2 <= per_min <= 2.1: bad.append(f"{per_min:.2f} host cuts/min (rule 1.4-1.9)")
+    sh, pm = R.get("share", [0.13, 0.28]), R.get("per_min", [1.2, 2.1])
+    if rlen >= 90 and not sh[0] <= share <= sh[1]: bad.append(f"host share after the intro {share:.0%} (rule {sh[0]:.0%}-{sh[1]:.0%})")
+    if rlen >= 180 and not pm[0] <= per_min <= pm[1]: bad.append(f"{per_min:.2f} host cuts/min (rule {pm[0]}-{pm[1]})")
     runs = [(segs[0]["start"], 0.0)] + [(b["start"] - a["end"], a["end"]) for a, b in zip(segs, segs[1:])] + [(length - segs[-1]["end"], segs[-1]["end"])]
     for g, at in runs:
-        if g > 130: bad.append(f"{g:.0f} s of b-roll from {ts(at)} (hard ceiling 130 s; add a 2-4 s micro-punch)")
+        if g > R.get("max_run", 130): bad.append(f"{g:.0f} s of b-roll from {ts(at)} (hard ceiling {R.get('max_run', 130)} s; add a 2-4 s micro-punch)")
     return bad
 
 
@@ -352,7 +363,10 @@ def flicker_scan(path, windows=None, big=6.0, short=0.4):
     fr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.int16)
     y = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2)).tolist()  # y[i]: change into frame i + 1
     t = [(i + 1) / FPS for i in range(len(y))]
-    cuts = [a for a, d in zip(t, y) if d > big]
+    # a cut is a spike against its neighbours: continuous motion (pans, handheld real footage) changes every frame a
+    # little and is no cut; a real cut into or out of moving footage still stands out several times over
+    nb = lambda i: sorted(y[max(0, i - 3):i] + y[i + 1:i + 4])
+    cuts = [a for i, (a, d) in enumerate(zip(t, y)) if d > big and d > 2.5 * nb(i)[len(nb(i)) // 2]]
     near = lambda x: windows is None or any(s - short <= x <= e + short for s, e in windows)
     return [a for a, b in zip(cuts, cuts[1:]) if b - a < short and (near(a) or near(b))]
 
