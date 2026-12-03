@@ -363,3 +363,6 @@ each crossfade-looped to >= 7 min and loudness-matched one-to-one to the Buckley
 sound-library`). The 6 delivered videos (Challenger, Tigress, Sampoong, Nonstick, Mariana Trench, Escobar) had their
 cues remapped (`cues.js.buckley.bak` kept), were re-mixed and re-rendered with the current fathom/neo engines.
 New music for a video: Suno through the skill's `scripts/music.mjs` (instrumental) or pick from music/own by mood.
+Re-renders 2026-12-03 (own music + current fathom/neo engines): Mariana j_64728ff6b4b8470a, Escobar j_5e372dee63ce486d,
+Sampoong j_1c0d770e46b04554, Tigress j_d100681414054133, Challenger j_62c3242e507644a3, Nonstick j_15c681ec5a214ecc
+(49.8 GPU min, the longest); RunPod ≈ $2.85 renders + $0.33 sound stages. All finals -14.3 LUFS, full length.
