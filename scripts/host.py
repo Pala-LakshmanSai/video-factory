@@ -321,14 +321,16 @@ def compose(broll, host, cuts, out):
     # one host input per segment, seeked to its window; full-screen windows get the two-camera edit (cam_plan)
     args, fg, last, i = ["-i", broll], [], "0:v", 1
     for n, (s, off) in enumerate(zip(c["segments"], offs)):
-        a = s["start"] + off
-        args += ["-ss", f"{max(0.0, a):.4f}", "-t", f"{s['end'] - s['start'] + 0.2:.4f}", "-i", host]
-        t0 = s["start"] + max(0.0, -a)
+        # whole frames, seeked half a frame early: a seek between two frames drops the earlier one and runs the host a
+        # frame ahead, so a jump cut on the out point shows one frame before the style video's cut (a flash)
+        a = round((s["start"] + off) * FPS) / FPS
+        args += ["-ss", f"{max(0.0, a - 0.5 / FPS):.4f}", "-t", f"{s['end'] - s['start'] + 0.2:.4f}", "-i", host]
+        t0 = round(s["start"] * FPS) / FPS + max(0.0, -a)
         if full_look(c, n, s):
             look, pos = fit + "," + camera(plan_of(c, n, s, tags, off), t0, face), "0:0"
         else:
             look, pos = box
-        fg.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},setpts=PTS+{t0:.4f}/TB,{look}[h{i}]")
+        fg.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},setpts=PTS+round({t0:.4f}/TB),{look}[h{i}]")
         # whole frames, edges half a frame off: a window starting on a frame never misses it to float rounding
         en = f"between(t,{(round(s['start'] * FPS) - 0.5) / FPS:.4f},{(round(s['end'] * FPS) - 0.5) / FPS:.4f})"
         fg.append(f"[{last}][h{i}]overlay={pos}:eof_action=pass:enable='{en}'[v{i}]")
