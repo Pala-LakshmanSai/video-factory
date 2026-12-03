@@ -212,7 +212,7 @@ def check(c, length):
           f"median clip {statistics.median(durs):.1f} s, median gap {statistics.median(gaps) if gaps else 0:.1f} s, "
           f"longest b-roll run {max(gaps + edge):.1f} s")
     first = segs[0]
-    lo, hi = c.get("rules", {}).get("intro", [25, 35])  # a style may set its own hook length (good-steward: ~10 s)
+    lo, hi = c.get("rules", {}).get("intro", [25, 35])  # a style may set its own hook length (good-steward: always 10 s, pref #85)
     if first["start"] > 0.5 / FPS or not lo <= first["end"] <= hi:
         bad.append(f"intro: the video opens on the host (frame 0) and stays on it for {lo:g}-{hi:g} s, "
                    f"got {ts(first['start'])}-{ts(first['end'])} (pref #55, or the style's rules.intro)")
