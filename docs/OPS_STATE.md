@@ -350,3 +350,16 @@ fallback landed 1.4 LU short on peaky mixes). Renderer image pinned sha256:d232b
 deployed. Already-finished videos were fixed with an audio-only pod job (`~/Downloads/.loudfix/run.sh`, video copied):
 Challenger, Tigress, Sampoong, Mariana Trench (-15.8, TP -0.8), Nonstick (was -43 LUFS: its sound mix came out 23 LU too quiet), neo/Amazon samples. Escobar
 already measured -14.2.
+
+## Music: own tracks only (owner pref #84, 2026-12-02)
+YouTube Content-ID claimed the Mariana Trench upload (and others) for "Melody or lyrics": Undertow, I Walk With Ghosts,
+At The End Of All Things, Aphelion, Convergence = Scott Buckley tracks from the shared sound library (CC BY, but
+registered in Content ID). Fix: 36 original Suno instrumentals (Kie V4_5PLUS, ~680 credits) in the library's
+`music/own/<mood>/` (moods dark_bed / tension_pulse / neutral_ambient / reflective / relief, catalogued in library.json),
+each crossfade-looped to >= 7 min and loudness-matched one-to-one to the Buckley track it replaces
+(`music/own/RETIRED_MAP.json`; generator + prep in jobs/own-music/). Buckley files moved off the library to
+/Volumes/KIOXIA/retired-music/buckley; `fetch_library.py` no longer downloads them; every skill's `engine/sound.js`
+`find()` throws on a buckley path and aviation's `library.js` excludes them. Library re-published (`vf assets publish
+sound-library`). The 6 delivered videos (Challenger, Tigress, Sampoong, Nonstick, Mariana Trench, Escobar) had their
+cues remapped (`cues.js.buckley.bak` kept), were re-mixed and re-rendered with the current fathom/neo engines.
+New music for a video: Suno through the skill's `scripts/music.mjs` (instrumental) or pick from music/own by mood.
