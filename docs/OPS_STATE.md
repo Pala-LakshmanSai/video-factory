@@ -529,6 +529,8 @@ Footage previews after revise_scene showed the previous bundle on most frames: v
   still; lone props slide aside before the next lands. Check with the skill's `scripts/framestudy.py` (entry scan).
 - Living boards (host round 10, j_d02fe887ff5e4365): counters tick, pages type, highlighters swipe, tags swing, props slide in, themed
   motes drift through empty space and fade near every element (`motes()` in the skill's style/example/host/edit.js).
+- Host rounds 11-12 (j_e407f3abc28f4b2e, j_fe40ae7cf98242ee): full-frame illustrated story boards (S.person/S.face/
+  S.room, comic sound words), near-black tinted boards, motes removed, each photo at most twice per video. Pref #129.
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
