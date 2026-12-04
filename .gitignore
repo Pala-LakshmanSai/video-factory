@@ -23,3 +23,6 @@ vf-selftest-tmp/
 
 # synced by vf (R2), never git: factory secrets such as secrets/runpod.key
 /secrets/
+
+# style samples: synced by vf (root "samples"), never git
+/samples/

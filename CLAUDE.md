@@ -40,8 +40,12 @@ Exception, good-steward only (pref #123): YouTube excerpts of any licence, 1-6 s
 channel-credited on screen (the skill's `G.youtubeLook`); CC/stock clips with a verified owner play clean.
 
 ## Starting a video (owner, 2026-12-01)
+"Show me every style" (or any ask to see/compare styles): run `node scripts/vf.mjs samples` (opens a page with every
+style's ~90 s sample, synced root `samples`). A new style is not finished until `samples/<id>.mp4` exists (cut a
+~90 s 720p excerpt of its approved render on a pod) and is pushed.
 When the owner says "start" or asks for a new video, ask in order (AskUserQuestion): 1) talking-head video or the
-usual voiceover/script, 2) which style (every ready registry style + every skill style, critical-latitude included),
+usual voiceover/script, 2) which style (every ready registry style + every skill style, critical-latitude included; first run
+`node scripts/vf.mjs samples` so the owner can watch every style's sample in the browser),
 3) talking head only: full screen or corner, and pacing (tight/medium/loose, medium by default). The raw take is
 cleaned first (`vf stage clean`: pauses trimmed to the pacing, retakes cut keeping the last try); its audio is the voiceover; the host goes over
 the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, corner: docs/host/CORNER.md,

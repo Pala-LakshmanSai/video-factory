@@ -112,7 +112,7 @@ main() {
 
 	cat <<EOF
 
-Done. Open the Claude app > Code tab > open the folder $DIR > Trust, then type: which styles can you make?
+Done. Open the Claude app > Code tab > open the folder $DIR > Trust, then type: show me every style
 EOF
 }
 

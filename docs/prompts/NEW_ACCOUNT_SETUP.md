@@ -18,6 +18,8 @@ and kits stay in sync on their own (docs/SYNC.md).
    (team members: their personal line with `?key=vfk_...`). It installs and syncs everything, adds the Claude Code
    connector and proves the RunPod path once (about 1 cent). Re-running it is safe and only fills gaps.
 2. Claude app → Code tab → open the `video-factory` folder in your home folder → Trust.
+   Then say **"show me every style"**: a page opens with a short sample video of every style; pick one and say
+   "make a <style> video".
 
 claude.ai chats (optional): Settings → Connectors → Add custom connector, URL
 `https://video-factory.lakshmansai121.workers.dev/mcp`, sign in. No Project instructions needed: the connector

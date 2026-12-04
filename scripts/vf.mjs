@@ -20,7 +20,7 @@ import { homedir, hostname, userInfo } from "node:os";
 import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { cleanStage, doomsdayBundle, folderBundle, footagePlan, soundStage, stageBundle, voiceStage } from "./footage-bundle.mjs";
 
 const WIN = process.platform === "win32";
@@ -987,8 +987,10 @@ async function autoTrack(state) {
 /** Upload file bytes: big files one asset each, small files packed into ~64 MB assets (GitHub limits uploads per hour). */
 async function uploadAll(need, assets, report, total) {
 	// big files: one asset each; small files: packed into ~64 MB assets (few uploads, GitHub rate limits)
-	const big = need.filter((c) => c.size >= BIG);
-	const small = need.filter((c) => c.size < BIG);
+	// style samples always get their own object: list_styles hands out a plain signed link to each (no byte range)
+	const own = (c) => c.size >= BIG || c.root === "samples";
+	const big = need.filter(own);
+	const small = need.filter((c) => !own(c));
 	const groups = [];
 	for (const c of small) {
 		if (c.size === 0) (assets.set(c.sha, { asset: 0, off: null }), report.uploaded++);
@@ -1671,6 +1673,30 @@ function hookStop() {
 	if (!queued) spawnSelf(["push", "--quiet", "--log", "--auto"]);
 }
 
+// ---------------------------------------------------------------- style samples (synced root "samples" -> samples/)
+/** `vf samples`: a local page with every style's ~90 s sample (samples/<style>.mp4, synced to every machine), opened
+ *  in the browser, so a new user can watch them all and pick a style. Lists the styles that have no sample yet. */
+function samplesCmd() {
+	const dir = join(MAIN, "samples");
+	const have = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".mp4")).map((f) => f.slice(0, -4)).sort() : [];
+	const registry = [...readFileSync(join(REPO, "packages/contract/src/styles.ts"), "utf8").matchAll(/^ {2}"?([a-z0-9-]+)"?: \{ version/gm)].map((m) => m[1]).filter((id) => !["custom", "footage", "stage"].includes(id));
+	const skills = existsSync(join(homedir(), ".claude/skills")) ? readdirSync(join(homedir(), ".claude/skills")).filter((n) => existsSync(join(homedir(), ".claude/skills", n, "style")) && existsSync(join(homedir(), ".claude/skills", n, "SKILL.md"))) : [];
+	const missing = [...new Set([...registry, ...skills])].filter((id) => !have.includes(id)).sort();
+	const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+	const card = (id) => `<figure><video src="${esc(pathToFileURL(join(dir, id + ".mp4")).href)}" controls preload="metadata"></video><figcaption>${esc(id)}</figcaption></figure>`;
+	const html = `<!doctype html><meta charset="utf-8"><title>Video Factory styles</title><style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#111;color:#eee}h1{font-size:22px;margin:0 0 4px}p{color:#aaa;margin:0 0 20px}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:20px}figure{margin:0;background:#1c1c1c;border-radius:8px;overflow:hidden}
+video{width:100%;aspect-ratio:16/9;background:#000;display:block}figcaption{padding:10px 12px;font-weight:600}</style>
+<h1>Video Factory styles (${have.length})</h1><p>Watch any sample, then tell Claude: "make a &lt;style&gt; video".${missing.length ? ` No sample yet: ${esc(missing.join(", "))}.` : ""}</p>
+<main>${have.map(card).join("")}</main>`;
+	const out = join(LOCAL, "samples.html");
+	mkdirSync(LOCAL, { recursive: true });
+	writeFileSync(out, html);
+	console.log(`${have.length} style samples: ${out}${missing.length ? `\nno sample yet: ${missing.join(", ")}` : ""}`);
+	if (!flag("--no-open")) spawn(WIN ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open", WIN ? ["/c", "start", "", out] : [out], { detached: true, stdio: "ignore" }).unref();
+}
+
 // ---------------------------------------------------------------- main
 async function main() {
 	const [cmd, sub] = argv;
@@ -1682,6 +1708,7 @@ async function main() {
 	if (cmd === "hook" && sub === "bg-pull") return void spawnSelf(["pull", "--quiet", "--log"]);
 	if (cmd === "hook" && sub === "bg-pull-files") return bgPull();
 	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);
+	if (cmd === "samples") return samplesCmd();
 	if (cmd === "prefs") return console.log(await prefsText());
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {

@@ -30,7 +30,8 @@ retire_preference the id it replaces. Never keep preferences only in this chat.
 
 0. If the user did not name a style, or named one you're unsure is ready,
    call list_styles (read-only, rents nothing) and show the "ready" styles as
-   a short numbered list (label + one-line summary) and pass the chosen style's
+   a short numbered list (label + one-line summary + its sample link from
+   list_styles samples.links, so the user can watch it; skill styles too) and pass the chosen style's
    registry `id` (not its label) to acquire_gpu; "pending" styles are
    listed separately as "coming soon" and can't be used. Show "custom"
    (Custom kit package) separately as "Custom per-video look (from a style

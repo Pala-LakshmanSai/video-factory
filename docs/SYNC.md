@@ -12,6 +12,7 @@ preferences and instructions, kept current automatically. One credential: the ow
 | Owner preferences ("flatglow: captions never cover characters") | D1 table `prefs` in the control plane | Claude Code: printed into every session by the SessionStart hook, and a preference added or retired from any account while a session is open is announced with the next prompt (UserPromptSubmit hook). claude.ai: `project_brief` / `style_guide` MCP tools. Changes are instant. |
 | Skills (every `~/.claude/skills/<name>` listed under "server roots" by `vf status`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start and again (files only, at most once a minute, background) with each prompt in an open session; pushes after every turn (background). |
 | Live instructions for claude.ai Projects (`docs/PROJECT_INSTRUCTIONS.md`), style docs (`docs/styles/*.md`), prompts | git, published to D1 table `docs` by `.github/workflows/docs-sync.yml` | `project_brief`, `style_guide` |
+| Style samples (`samples/<style>.mp4`, ~90 s 720p each) | synced root `samples` (R2, one object per file) | every machine gets them on pull; `vf samples` opens a page of them; claude.ai gets a signed link per style in `list_styles` |
 | Ops facts about the live factory | `docs/OPS_STATE.md` (git) | git |
 
 Not synced on purpose: rendered videos and job folders (they go to Drive), YouTube reference downloads

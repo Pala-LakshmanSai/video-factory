@@ -166,7 +166,7 @@ function Install-VideoFactory {
 	try { $null | node scripts/vf.mjs setup @setupArgs | Out-Host } finally { Pop-Location } # stdin from nothing: never waits
 	if ($LASTEXITCODE -ne 0) { throw 'Setup is not finished yet: see what still needs fixing above.' }
 
-	Write-Host "`nDone. Open the Claude app > Code tab > open the folder $dir > Trust, then type: which styles can you make?" -ForegroundColor Green
+	Write-Host "`nDone. Open the Claude app > Code tab > open the folder $dir > Trust, then type: show me every style" -ForegroundColor Green
 }
 
 try { Install-VideoFactory } catch {
