@@ -26,6 +26,9 @@ letterbox bars. Every text must stand out clearly from what is behind it: contra
 plate behind text on light or busy backgrounds. This applies to registry styles, kit packages and the flat2d engine
 alike; flat2d enforces it in `engines/flat2d/tools/qa.mjs` (0 errors before packing) and the engine draws contrast
 plates automatically. Details: docs/ENGINE_FLAT2D.md "Layout and contrast".
+Text boxes (owner pref #92, blocker): every plate/card/tag/bubble is sized from its measured text, the text centred on
+both axes with equal padding (within 4 px), never touching or crossing the box edge, no offset/heavy shadow. Check each
+text card on an extracted still before rendering and in the render audit.
 
 ## Starting a video (owner, 2026-12-01)
 When the owner says "start" or asks for a new video, ask in order (AskUserQuestion): 1) talking-head video or the
