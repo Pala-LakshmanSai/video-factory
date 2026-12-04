@@ -754,7 +754,7 @@ async function fetchRoots(state) {
 
 // ---------------------------------------------------------------- pull
 async function pull(state) {
-	const report = { git: gitFastForward(), downloaded: 0, bytes: 0, deleted: 0, conflicts: [], errors: [] };
+	const report = { git: flag("--files-only") ? "git: not checked (mid-session pull)" : gitFastForward(), downloaded: 0, bytes: 0, deleted: 0, conflicts: [], errors: [] };
 	let roots = await fetchRoots(state);
 	// in a worktree, point its @repo folders (style-kits/) at the main checkout's synced copy
 	if (REPO !== MAIN)
@@ -1297,14 +1297,14 @@ const vf = join(repo, "scripts", "vf.mjs");
 const norm = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
 const here = norm(resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd()));
 if (repo && existsSync(vf) && here !== norm(repo) && !here.startsWith(norm(repo) + sep))
-	spawn(process.execPath, [vf, "hook", process.argv[2] === "stop" ? "stop" : "bg-pull"], { detached: true, stdio: "ignore", cwd: repo, windowsHide: true }).unref();
+	spawn(process.execPath, [vf, "hook", { stop: "stop", prompt: "bg-pull-files" }[process.argv[2]] ?? "bg-pull"], { detached: true, stdio: "ignore", cwd: repo, windowsHide: true }).unref();
 `;
 const userSettingsFile = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json");
 /** Machines set up before these hooks existed (or after the repo moved) get them at the next session start, unasked. */
 function userHooksCurrent() {
 	try {
 		const dir = join(homedir(), ".video-factory");
-		return readFileSync(join(dir, "hook.mjs"), "utf8") === USER_HOOK && readFileSync(join(dir, "repo"), "utf8") === MAIN && readFileSync(userSettingsFile(), "utf8").includes("video-factory/hook.mjs");
+		return readFileSync(join(dir, "hook.mjs"), "utf8") === USER_HOOK && readFileSync(join(dir, "repo"), "utf8") === MAIN && readFileSync(userSettingsFile(), "utf8").includes('video-factory/hook.mjs\\" prompt');
 	} catch {
 		return false;
 	}
@@ -1319,7 +1319,7 @@ function userHooks() {
 	let s = {};
 	if (existsSync(f)) s = JSON.parse(readFileSync(f, "utf8")); // unreadable settings: fail this step, never overwrite them
 	s.hooks ??= {};
-	for (const [event, arg] of [["SessionStart", "session-start"], ["Stop", "stop"]]) {
+	for (const [event, arg] of [["SessionStart", "session-start"], ["UserPromptSubmit", "prompt"], ["Stop", "stop"]]) {
 		const keep = (s.hooks[event] ?? []).filter((g) => !JSON.stringify(g).includes(".video-factory/hook.mjs") && !JSON.stringify(g).includes(".video-factory\\\\hook.mjs"));
 		s.hooks[event] = [...keep, { hooks: [{ type: "command", command: `node "${shim.split(sep).join("/")}" ${arg}`, timeout: 10 }] }];
 	}
@@ -1596,7 +1596,20 @@ function rememberPrefs(sid, prefs) {
 	writeJson(join(SEEN_D, `${sid}.json`), prefs.map((p) => p.id));
 	for (const f of readdirSync(SEEN_D)) if (Date.now() - (statOrNull(join(SEEN_D, f))?.mtimeMs ?? Date.now()) > 14 * 86400_000) rmSync(join(SEEN_D, f), { force: true });
 }
+/** Open sessions get other machines' skill/kit edits too: a background, files-only pull (git stays as the session
+ *  started, so code never shifts under it) at most once a minute. A local copy that differs is kept as a conflict,
+ *  never overwritten, so a skill being edited here is safe. */
+function bgPull() {
+	const f = join(REPO, ".vf", "local", "bg-pull-at");
+	try {
+		if (Date.now() - statSync(f).mtimeMs < 60_000) return;
+	} catch {}
+	mkdirSync(dirname(f), { recursive: true });
+	writeFileSync(f, "");
+	spawnSelf(["pull", "--quiet", "--log", "--files-only"]);
+}
 async function hookPrompt() {
+	bgPull();
 	const sid = hookSessionId();
 	if (!sid) return;
 	let prefs;
@@ -1639,6 +1652,7 @@ async function main() {
 	if (cmd === "hook" && sub === "stop") return hookStop();
 	if (cmd === "hook" && sub === "prompt") return hookPrompt();
 	if (cmd === "hook" && sub === "bg-pull") return void spawnSelf(["pull", "--quiet", "--log"]);
+	if (cmd === "hook" && sub === "bg-pull-files") return bgPull();
 	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);
 	if (cmd === "prefs") return console.log(await prefsText());
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
