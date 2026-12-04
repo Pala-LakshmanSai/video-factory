@@ -459,3 +459,12 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 j_f073c755833b404e (7.9 GPU min, $0.095), -14.2 LUFS, 176 shots, 24 PD/CC photos + 18 Kie stills. Wikimedia rate-limits
 the Mac IP (429 / robot policy): source.py now fetches 1920/1280 px thumbs instead of originals, and bulk searches run on
 a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&export=download&confirm=t`.
+
+## 2026-12-04 the-washington-chronicle: "Trump Sued the Wall Street Journal for $10 Billion..." (10:05)
+- Job jobs/wsj-twc (local only). Voice, Commons fetch (j_8b1bf44606ef45c5, $0.37), Kie 14 stills (j_94f926b154f14516),
+  sound (j_a703bcd0624240cb), render j_b657e239be414259 (2.5 GPU min, $0.04). First render j_e897082d821f49e4 failed:
+  bundle.sh only packs videos named as literal '<dir>/<file>.mp4' strings in edit.js (a template string is missed).
+- Commons gotchas: "President Trump Delivers Remarks, Oct. 6, 2026.webm" at ~300 s shows another speaker;
+  "United States Capitol Dome Restoration.webm" has title cards and an interviewee (s 2, 40, 60); the 1211 Avenue of
+  the Americas photos show tour buses and a news ticker. White House remarks videos carry a "TEXT POTUS" bar at the
+  bottom: cam scale >= 1.35 centred y 0.38 crops it.
