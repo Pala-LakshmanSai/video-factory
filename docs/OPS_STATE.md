@@ -454,3 +454,8 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
   in 195 s, -14.2/-14.2 LUFS. Added the missing caps/number cards, word+kicker chapter card, full-page letter (own
   generic seal), screenshot post, quote/portrait/source kickers, `fit:'contain'`; grade chron gamma 1.36/contrast
   0.85/sat 1.8. Commons "Robert Garcia, 2026.jpg" is a California assemblymember, NOT Rep. Robert Garcia: never use it.
+
+**washington-minutes "Huang DELETED His Messages With Trump" (2026-12-04, 13:24, all compute on RunPod):** footage job
+j_f073c755833b404e (7.9 GPU min, $0.095), -14.2 LUFS, 176 shots, 24 PD/CC photos + 18 Kie stills. Wikimedia rate-limits
+the Mac IP (429 / robot policy): source.py now fetches 1920/1280 px thumbs instead of originals, and bulk searches run on
+a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&export=download&confirm=t`.
