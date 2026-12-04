@@ -531,6 +531,8 @@ Footage previews after revise_scene showed the previous bundle on most frames: v
   motes drift through empty space and fade near every element (`motes()` in the skill's style/example/host/edit.js).
 - Host rounds 11-12 (j_e407f3abc28f4b2e, j_fe40ae7cf98242ee): full-frame illustrated story boards (S.person/S.face/
   S.room, comic sound words), near-black tinted boards, motes removed, each photo at most twice per video. Pref #129.
+- Host round 13 (j_6543f023a6844c93): walking people, tally grid, highlighted quote card; host on one locked framing
+  (owner pref #130: no punch-ins or zooms).
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
