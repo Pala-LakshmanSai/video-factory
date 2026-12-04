@@ -84,7 +84,7 @@ jobs:
         run: |
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path
           if (-not (Test-Path "$HOME\.video-factory\key")) { throw 'key file missing' }
-          foreach ($s in 'gta', 'aviation', 'paper-style', 'doomsday', 'fathom', 'toyautopsy', 'atrium', 'tactical-genius', 'agent-flappy', 'born-in-lore', 'meidastouch', 'critical-latitude', 'the-good-steward', 'consumer-exposed', 'the-washington-chronicle') { if (-not (Test-Path "$HOME\.claude\skills\$s\SKILL.md")) { throw "skill $s missing" } }
+          foreach ($s in 'gta', 'aviation', 'paper-style', 'doomsday', 'fathom', 'toyautopsy', 'atrium', 'tactical-genius', 'agent-flappy', 'born-in-lore', 'meidastouch', 'critical-latitude', 'the-good-steward', 'consumer-exposed', 'the-washington-chronicle', 'steve-talks-food') { if (-not (Test-Path "$HOME\.claude\skills\$s\SKILL.md")) { throw "skill $s missing" } }
           if (-not (Get-ChildItem style-kits -Recurse -File | Select-Object -First 1)) { throw 'style-kits empty' }
           node scripts/vf.mjs status
       - name: Claude Code hooks run on Windows (Git Bash, the way Claude Code runs them)

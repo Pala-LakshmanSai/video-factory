@@ -468,3 +468,14 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   "United States Capitol Dome Restoration.webm" has title cards and an interviewee (s 2, 40, 60); the 1211 Avenue of
   the Americas photos show tour buses and a news ticker. White House remarks videos carry a "TEXT POTUS" bar at the
   bottom: cam scale >= 1.35 centred y 0.38 crops it.
+
+## 2026-12-04 steve-talks-food: new skill style (channel clone, internal tests only)
+- Skill ~/.claude/skills/steve-talks-food (synced), work folder /Volumes/KIOXIA/steve-talks-food-work (outside git, never
+  published). Refine log: style-kits/_refine/steve-talks-food/2026-12-04/SUMMARY.md. Prefs #106-#108, #111, #117.
+- Faceless sample: 7 rounds, final j_dee48f62a6704c62 (luma/contrast/sat 89.8/100.6/12.7 vs 88.1/98.4/12.3, 18.8 vs
+  19.1 cuts/min, cuts a median 0.03 s from the reference's, -14.0 LUFS LRA 1.7).
+- Owner-take host test (pref #111): 5 rounds, final j_f51ba942a30c4818 (first 90 s: contrast 107.5 vs 106.4, 26 vs 24
+  cuts/min, -14.0 LUFS LRA 2.1, music 16.5 LU under the voice). Lessons: the voice must come from the WHOLE clean take
+  (`vf stage voice` after every clean); a raw take needs cues.voiceShape (LRA 15 -> 2); every board needs a big prop.
+- Spend: RunPod ~$1.63 (stages ~$1.29, 14 renders ~$0.34), Kie ~160 credits. Worker already serves the id
+  (list_styles / style_guide checked); not redeployed.
