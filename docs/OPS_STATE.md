@@ -508,6 +508,9 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   j_d55516661485497c). New `scripts/buildscan.py`: the channel's boards hold 4-12 s and gain one element per spoken word,
   with 0.3-2 s flash bursts between; ours went from 4 % to 27 % of board shots >= 4 s (longest 9.6 s), 22.7 vs 24
   cuts/min, music >= 10 LU under the voice. Pref #126. Extra spend ~$0.35 RunPod.
+- No-bounce entries (owner, same day, pref #128): host round 9 (j_1839eb3e0c56417b) after a frame-by-frame study of 4 reference
+  videos: engine `popScale` is a 3-frame ease-out grow with no overshoot, pills fade, stamps/big words slam, photo cards hold
+  still; lone props slide aside before the next lands. Check with the skill's `scripts/framestudy.py` (entry scan).
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
