@@ -9,8 +9,8 @@
 > claims. Where no free footage exists, use a drawn card or an AI still; never lower quality to comply (pref #95).
 
 ## Sound (owner pref #97, measured on 8 reference videos 2026-12-04)
-Final mix -14.2 LUFS. Voice -14.3 LUFS; music+sfx bed about 13 LU under it (-27.4 LUFS, range -30.9..-24.9), ducking
+Final mix -14.2 LUFS. Voice -14.3 LUFS; music+sfx bed 15-16 LU under it (about -29.6 LUFS; the reference range is 10.5-16.4 LU, but the owner found 13 LU overpowered the voice), ducking
 only ~4 dB under speech, full bass and bright top (bed vs 250-1k Hz: +17/+16/+9 dB lows, -9/-17 dB highs), music level
-changes by section (upbeat louder, somber quieter), ~26 sound effects per minute (whooshes on cuts, shutter, page turn,
+changes by section (upbeat louder, somber quieter), ~26-29 sound effects per minute, never more (whoosh on 1 of 2 cuts) (whooshes on cuts, shutter, page turn,
 pops). Every mix is measured with the skill's demucs check (`scripts/audio`) and must fall in the reference range.
 Exact settings: the skill's SKILL.md "Sound levels".
