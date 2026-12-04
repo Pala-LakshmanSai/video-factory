@@ -161,6 +161,7 @@ function Install-VideoFactory {
 
 	Step 'Sync skills, style kits, preferences, dependencies, voice and transcription models'
 	$setupArgs = @("$env:VF_SETUP_ARGS" -split '\s+' | Where-Object { $_ })
+	Add-UserPath (Join-Path $dir 'scripts\win-bin') # rsync stand-in: every skill's bundle.sh uses rsync, Windows has none
 	Push-Location $dir
 	try { $null | node scripts/vf.mjs setup @setupArgs | Out-Host } finally { Pop-Location } # stdin from nothing: never waits
 	if ($LASTEXITCODE -ne 0) { throw 'Setup is not finished yet: see what still needs fixing above.' }

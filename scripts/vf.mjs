@@ -1507,6 +1507,16 @@ async function setup(state, release = () => {}) {
 	if (mcp) say(`\nconnector for Claude Code: ${mcp}`);
 	const live = await fetchPrefs().catch(() => null);
 	say(live ? `\nlive owner preferences: ${live.length} (every Claude session here shows them; list: node scripts/vf.mjs prefs)` : "\nlive owner preferences: could not load (node scripts/vf.mjs prefs)");
+	// The RunPod path, once per machine (~1 cent, under 2 min), so nobody has to ask for "stage check" by hand.
+	const podOk = join(homedir(), ".video-factory", "runpod-ok");
+	if (!bad.length && !process.env.VF_CI && !existsSync(podOk))
+		await step("RunPod check (node scripts/vf.mjs stage check)", async () => {
+			say("\nRunPod check: one small pod job, about 1 cent, under 2 minutes...");
+			const out = execFileSync(process.execPath, [fileURLToPath(import.meta.url), "stage", "check"], { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10 * 60_000 });
+			if (!out.includes("RunPod path OK")) throw new Error(out.trim().split("\n").pop() || "no answer from the pod");
+			writeFileSync(podOk, new Date().toISOString());
+			say("RunPod path OK from this machine.");
+		});
 	writeJson(LAST_F, { at: Date.now(), kind: "setup", ...(rep ? summary(state, rep) : {}), bad });
 	return finishSetup(bad);
 }

@@ -10,16 +10,18 @@ with GitHub (Pala-LakshmanSai). A GitHub account with **Write** access also work
 Two parts, a few minutes each. After setup nothing needs re-pasting: preferences, instructions, styles, skills
 and kits stay in sync on their own (docs/SYNC.md).
 
-## Simplest and most reliable (3 steps, owner pref #31)
+## Simplest and most reliable (2 steps)
 
-1. Paste the install line yourself (not through Claude: it may ask for the computer password).
+1. Paste the install line yourself (it may ask for the computer password), sign in when asked, wait for "Done".
    Mac Terminal: `curl -fsSL https://video-factory.lakshmansai121.workers.dev/install | bash`
    Windows PowerShell: `irm https://video-factory.lakshmansai121.workers.dev/install.ps1 | iex`
-   (team members: their personal line with `?key=vfk_...`). Sign in when asked; wait for "Done".
+   (team members: their personal line with `?key=vfk_...`). It installs and syncs everything, adds the Claude Code
+   connector and proves the RunPod path once (about 1 cent). Re-running it is safe and only fills gaps.
 2. Claude app → Code tab → open the `video-factory` folder in your home folder → Trust.
-3. Say: `check the RunPod path`. It must answer "RunPod path OK from this machine."
 
-claude.ai (optional, chat-only): connector + Project, steps 3-4 below.
+claude.ai chats (optional): Settings → Connectors → Add custom connector, URL
+`https://video-factory.lakshmansai121.workers.dev/mcp`, sign in. No Project instructions needed: the connector
+itself tells Claude to load the live rules (project_brief) first.
 
 ## Minimal steps (4 + one check)
 
