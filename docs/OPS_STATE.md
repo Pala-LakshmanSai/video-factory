@@ -378,6 +378,14 @@ each piece cut in parallel with exact frame counts then concatenated, audio slic
 Homebrew python3 has no numpy). Blind checks took three rounds (103 → 9 → 2 fails); beats with no honest footage
 became drawn cards in edit.js (about 32). Rendered locally (free fallback, pref #7), b-roll 630-661 s + compose. Render audit failed 19/240 first time (portrait stills cover-cropped to the chin: pre-crop a 16:9 face region, the still `cam` y has no effect after media.js cover-crops; tags over documents; other channels' lower thirds), all passed after fixes. compose/scan flags 11 "flashes" that are false positives: one real host edge each plus duplicate-frame judder (0/11/0/8 diffs) in low-fps archive clips counted as a second cut. Loudness: loudnorm linear mode stopped at -14.7 (TP-limited); used volume +10.2 dB + alimiter 0.74 at 192 kHz → -14.1 LUFS / -1.7 dBTP.
 
+**gs3 text-box fix (2026-12-04, owner pref #92):** owner rejected an off-centre "1963" host callout. Cause: text drawn at
+hand-picked x/y inside fixed boxes (numCard's 3D extrusion on a small plate, guessed plate widths, `measureText().width`
+with letterSpacing). Fix: `G.calloutCard` (host callouts), statTag/keywordPop plates from ink bounds, and
+`engine/lib/cards.js` (`stack`/`bigCard`/`docCard`/`dealCard`) for drawn cards. Full audit (frames every 2 s + every text
+moment) also found pillar/letterbox bars on 8 clips (cropped to `*.nb.mp4`, footage.refix_93). RunPod footage jobs
+j_d2965b93487641b8 (CPU) and j_3d172ca5b5c5458c (GPU) both failed_no_capacity, $0; rendered locally. Background renders
+die when the Claude session ends: start long renders with `nohup … & disown`.
+
 **agent-flappy "Hitler's Private Life Explained in 24 Minutes" (2026-12-03, 26:07, ~357 beats, job folder jobs/hitler, bundle 271eba4a…):** RunPod footage jobs j_9574ac53fd6d442b, j_abbda1ca86c0424c and j_d5a472994eb74a30 (GPU) and CPU stage j_cf25ac0b8db94746 failed `failed_no_capacity`; local fallback render took 1510 s, measured -14.3 LUFS (agent-flappy `scripts/run.sh` now does the pref #72 two-pass loudnorm before rendering, both on pod and local). Kie (Nano Banana) refuses most Hitler expression edits (angry/happy/sleepy refused twice): use talk/base sprites plus drawn cues (a "Z z z" for sleepy). Era B mix uses own Suno beds (bed_dark/war/quirky/end, two takes each, in ~/AviationSoundLibrary/music/own with library.json entries tagged `own`).
 
 **agent-flappy era B pass (2026-12-03):** owner pref #91 (replaces #27/#32): their latest look, constant motion. New
