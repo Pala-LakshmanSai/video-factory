@@ -430,6 +430,11 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 - Prefs #100-#102. Worker redeployed (version 916fcc7a; only the footage summary and acquire_gpu description; the live
   version before matched main b3ebbdd; admission "1" kept). Wikimedia rate-limits full-size downloads (429): use the
   API thumburl at 1920 px, one request at a time.
+- Audit rounds 5-8 (frame-pair audit: 18 gaps + 22 missing families fixed in wm.js; new families stamp, calendar,
+  timeline, bars, vs, slots, equation, streetMap, clipFrame, loupe, exhibitTag, subscribe, endCard; 2 PD White House
+  clips): j_c1ed4f6bf45b44e0, j_b4edf449810143cd, j_26c077b3241e44b9, j_f7f3d8f8aecc4e8f ($0.15). A 7 % layer zoom
+  pushed edge cards out of the safe area: layers now push 1 % + 10 px, motion comes from the photo push/pan inside
+  frames. r8 vs reference: luma 83.3/83.5, contrast 126/130, motion 7.5/7.8, sat 11.4/12.1, 20.0/21.5 changes/min.
 
 ## 2026-12-04 the-washington-chronicle style (new skill style)
 - Cloned @TheWashingtonChronicle as the `the-washington-chronicle` skill (~/.claude/skills/the-washington-chronicle, synced):
