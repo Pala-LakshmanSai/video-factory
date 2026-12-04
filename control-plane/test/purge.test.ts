@@ -42,3 +42,25 @@ it("footage storage gc: objects unused for 14 days go, newer ones stay, at most 
 	const put = calls.find((c) => c.method === "PUT")!;
 	expect(put.headers["x-amz-copy-source"]).toBe(`/vf/footage/${sha("b")}`);
 });
+
+it("footage-batch: one request checks up to 20 objects (stored ones touched, missing ones get a PUT link)", async () => {
+	const { footageBatch } = await import("../src/blobs");
+	const sha = (c: string) => c.repeat(64);
+	const calls: { url: string; method: string }[] = [];
+	const store = {
+		base: "https://acct.r2.cloudflarestorage.com/vf",
+		client: {
+			fetch: async (url: string, init: RequestInit = {}) => {
+				calls.push({ url, method: init.method ?? "GET" });
+				return new Response(null, { status: init.method === "HEAD" && url.endsWith(sha("b")) ? 404 : 200 });
+			},
+			sign: async (u: string) => ({ url: u }),
+		},
+	} as unknown as Parameters<typeof footageBatch>[0];
+	const r = (await (await footageBatch(store, { shas: [sha("a"), sha("b")], checksum: true })).json()) as { results: Record<string, { exists: boolean; url?: string }> };
+	expect(r.results[sha("a")]).toEqual({ exists: true });
+	expect(r.results[sha("b")]).toMatchObject({ exists: false, checksum: true });
+	expect(r.results[sha("b")].url).toContain(`/footage/${sha("b")}`);
+	expect(calls.filter((c) => c.method === "PUT").map((c) => c.url)).toEqual([`${store.base}/footage/${sha("a")}`]); // the touch
+	expect((await footageBatch(store, { shas: Array(21).fill(sha("a")) })).status).toBe(400);
+});

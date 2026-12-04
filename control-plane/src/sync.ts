@@ -5,7 +5,7 @@
 // ("vfk_...", src/access.ts) instead of a GitHub token; managing keys and storage cleanup is owner-only. File bytes never pass through the Worker: clients move them to/from object storage (Cloudflare R2, or Backblaze B2) with signed links (src/blobs.ts), or GitHub release assets for older entries.
 
 import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
-import { B2_ASSET, b2, blobGc, blobRoute } from "./blobs";
+import { B2_ASSET, b2, blobGc, blobRoute, footageBatch } from "./blobs";
 import { constantTimeEqual } from "./db";
 import { stageRoute } from "./stage";
 
@@ -193,6 +193,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p === "/sync/info" && req.method === "GET") return Response.json({ storage: b2(e) ? "b2" : "github", user: keyUser ? `key:${keyUser.name}` : "github" });
 		if (p.startsWith("/sync/blob/")) return blobRoute(req, b2(e), p.slice("/sync/blob/".length).split("/"));
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
+		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
 		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).
 		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean));

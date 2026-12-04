@@ -9,7 +9,7 @@ import { BUNDLE_STYLES, STYLE_REGISTRY } from "../../packages/contract/src/style
 import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, type JobRow } from "./db";
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
-import { b2, footageExists, type Store } from "./blobs";
+import { b2, blobLink, footageExists, type Store } from "./blobs";
 import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
 import { addPref, docNames, getDoc, groupPrefs, listPrefs, retirePref } from "./sync";
@@ -293,6 +293,14 @@ async function skillDoc(db: D1Database, s: Store | null, style: string): Promise
 	const r = await s.client.fetch(`${s.base}/blobs/${row.asset.slice(3)}`, { headers });
 	return r.status === 200 || r.status === 206 ? r.text() : null;
 }
+/** One short sample video per style (`samples/<style>.mp4`, synced root "samples"), as signed links valid 1 h. */
+async function sampleLinks(db: D1Database, s: Store | null): Promise<Record<string, string>> {
+	if (!s) return {};
+	const r = await db.prepare("SELECT path, asset FROM sync_files WHERE root = 'samples' AND path LIKE '%.mp4' AND sha IS NOT NULL AND off IS NULL").all<{ path: string; asset: unknown }>();
+	const out: Record<string, string> = {};
+	for (const x of r.results) if (typeof x.asset === "string" && x.asset.startsWith("b2:")) out[x.path.slice(0, -4)] = await blobLink(s, x.asset.slice(3));
+	return out;
+}
 /** Every style made in Claude Code with a skill, live from the sync index: a synced skill with a SKILL.md and a style/
  *  bible (utility skills such as cut-silences have none). No hand-kept list, so a new style skill shows up on its first push. */
 async function skillStyles(db: D1Database): Promise<string[]> {
@@ -317,13 +325,16 @@ export function createServer() {
 				"List the video styles before asking the user to pick one (call before acquire_gpu when the user hasn't named a ready style). Read-only, rents nothing. Only status \"ready\" styles can be used; \"pending\" ones are imported but not yet qualified (see blocked).",
 			inputSchema: z.object({}),
 		},
-		async () =>
-			json({
-				styles: Object.entries(STYLE_REGISTRY).map(([id, s]) => ({ id, version: s.version, status: s.status, label: s.label, summary: s.summary, templates: s.templates, ...(s.blocked ? { blocked: s.blocked } : {}) })),
+		async () => {
+			const samples = await sampleLinks(db, b2(env)).catch(() => ({}) as Record<string, string>);
+			return json({
+				styles: Object.entries(STYLE_REGISTRY).map(([id, s]) => ({ id, version: s.version, status: s.status, label: s.label, summary: s.summary, templates: s.templates, ...(samples[id] ? { sample: samples[id] } : {}), ...(s.blocked ? { blocked: s.blocked } : {}) })),
 				skill_styles: { made_in: "Claude Code (style \"footage\" renders them; style_guide {id} returns the skill's live SKILL.md)", ids: await skillStyles(db) },
+				samples: { about: "A ~90 s sample video per style (link valid 1 h). Show each style with its sample link so the user can watch before picking.", links: samples },
 				new_style: "To add a new style, the user uploads the kit (.md/.zip) to the operator; it appears here as pending, then ready after its preview + final fixture pass.",
 				preferences: "Owner preferences are live: call project_brief once per chat and style_guide {style} before planning.",
-			}),
+			});
+		},
 	);
 
 	server.registerTool(

@@ -39,6 +39,8 @@ async function link(s: Store, method: "GET" | "PUT", sha: string, prefix: Prefix
 	return r.url;
 }
 
+/** Signed download link for one synced file stored on its own (not packed), e.g. a style sample video (valid 1 h). */
+export const blobLink = (s: Store, sha: string) => link(s, "GET", sha);
 /** Signed download links for footage objects (style "footage" pods). */
 export const footageLink = (s: Store, sha: string) => link(s, "GET", sha, "footage");
 /** Signed upload links for a style "stage" pod's output files (valid 1 h). */
@@ -83,6 +85,28 @@ export async function blobRoute(req: Request, s: Store | null, parts: string[], 
 		return Response.json({ exists: false, asset: `b2:${sha}`, url: await link(s, "PUT", sha, prefix, checksum), ...(checksum ? { checksum: true } : {}) });
 	}
 	return bad("not found", 404);
+}
+
+/** POST /sync/footage-batch {shas, checksum?}: blobRoute's upload check for up to 20 footage objects in one request
+ *  (each costs a HEAD and maybe a touch: 40 of the free plan's 50 subrequests). One Worker request per 20 bundle files
+ *  instead of one per file: per-file checks used up the 100k requests/day limit on 2026-12-04. */
+export async function footageBatch(s: Store | null, body: Record<string, unknown>): Promise<Response> {
+	if (!s) return bad("file storage is not configured on this server", 503);
+	const shas = body.shas;
+	if (!Array.isArray(shas) || !shas.length || shas.length > 20 || !shas.every((x) => typeof x === "string" && SHA.test(x))) return bad("shas: 1-20 sha256 hex strings");
+	const checksum = body.checksum === true;
+	const out: Record<string, unknown> = {};
+	await Promise.all(
+		shas.map(async (sha: string) => {
+			const head = await s.client.fetch(`${s.base}/footage/${sha}`, { method: "HEAD" });
+			if (head.status === 200) {
+				await touch(s, `footage/${sha}`);
+				out[sha] = { exists: true };
+			} else if (head.status === 404) out[sha] = { exists: false, url: await link(s, "PUT", sha, "footage", checksum), ...(checksum ? { checksum: true } : {}) };
+			else out[sha] = { error: `storage check failed (${head.status})` };
+		}),
+	);
+	return Response.json({ results: out });
 }
 
 /**

@@ -142,13 +142,41 @@ async function uploadBundle(entries, base) {
 	writeJson(CACHE_F, CACHE);
 	say(`footage bundle: ${entries.length} files, ${fmtB(total)}; uploading what the factory does not have yet`);
 	const bySha = new Map(entries.map(([rel, abs]) => [files[rel].sha256, [abs, files[rel].size]]));
-	const errs = await pool([...bySha], PAR, async ([sha, [abs, size]]) => {
-		if (typeof abs === "object") {
-			const r = await api("POST", `/sync/footage/${sha}/upload`);
-			if (!r.json.exists) throw new Error(`stored file ${sha} is missing from the factory: run \`vf setup\` on a machine that has it`);
-		} else if (await uploadFootage(abs, sha)) (sent++, (sentB += size));
-		if (++done % 20 === 0 || done === bySha.size) say(`  ${done}/${bySha.size} checked, ${sent} uploaded (${fmtB(sentB)})`);
+	// Request budget (the Worker's free plan allows 100k requests a day; one check per file used it up on 2026-12-04):
+	// files confirmed stored in the last 20 h are skipped (storage keeps footage 3 days after its last use), the rest
+	// are checked 20 per request.
+	const seenF = join(work, "seen.json"), seen = readJson(seenF, {}), now = Date.now();
+	for (const [k, t] of Object.entries(seen)) if (now - t > 20 * 3600_000) delete seen[k];
+	const todo = [...bySha].filter(([sha]) => !seen[sha]);
+	done = bySha.size - todo.length;
+	const batches = [];
+	for (let i = 0; i < todo.length; i += 20) batches.push(todo.slice(i, i + 20));
+	const errs = await pool(batches, 4, async (batch) => {
+		const r = await retry(async () => {
+			const x = await api("POST", "/sync/footage-batch", { shas: batch.map(([sha]) => sha), checksum: true });
+			if (x.status !== 200 && x.status !== 404) throw new Error(`upload check: ${x.status} ${x.json.error ?? ""}`);
+			return x;
+		}, "upload check");
+		for (const [sha, [abs, size]] of batch) {
+			const res = r.status === 404 ? null : r.json.results?.[sha]; // 404: an older server without the batch route
+			if (typeof abs === "object") {
+				if (!(res ?? (await api("POST", `/sync/footage/${sha}/upload`)).json)?.exists) throw new Error(`stored file ${sha} is missing from the factory: run \`vf setup\` on a machine that has it`);
+			} else if (!res || res.error) {
+				if (await uploadFootage(abs, sha)) (sent++, (sentB += size));
+			} else if (!res.exists) {
+				await retry(async () => {
+					const headers = res.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};
+					const put = await fetch(res.url, { method: "PUT", headers, body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
+					if (put.status !== 200) throw new Error(`upload ${abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
+				}, "upload");
+				(sent++, (sentB += size));
+			}
+			seen[sha] = now;
+		}
+		done += batch.length;
+		say(`  ${done}/${bySha.size} checked, ${sent} uploaded (${fmtB(sentB)})`);
 	});
+	writeJson(seenF, seen);
 	if (errs.length) throw new Error(`${errs.length} uploads failed (run the same command again to resume): ${errs[0][1].message}`);
 	const manifest = { ...base, files };
 	const mf = join(work, `manifest-${process.pid}.json`);
