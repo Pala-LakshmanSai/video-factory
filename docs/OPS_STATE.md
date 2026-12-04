@@ -413,3 +413,16 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 - RunPod job j_124aeba7a33147d1: 12.1 GPU min, $0.19; 1 h 34 min from Drive link to final (old way ~4 h).
 - Fixed on the way: bundle.sh now ships words.json; a host.mp4 cut outside host.py needs the joins tag
   (host.py compose refuses without it); beats must start on the snapped host edge or compose flags single-frame flashes.
+
+## 2026-12-04 washington-minutes style (new skill style)
+- Cloned @WashingtonMinutes as the `washington-minutes` skill (~/.claude/skills/washington-minutes, synced): fathom canvas
+  engine + new gfx/wm.js (navy desk, Barlow caps, credited PD/CC photo cards, documents, audio cards, cheque/people-grid
+  props, ticker, mask transitions), sound.js with per-cue loudness, scripts/mixstats.mjs (demucs bed bands),
+  scripts/compare.sh (side-by-side sheets + lab metrics), source.py for licence-checked photos.
+- Sample over their most-viewed video's first 3:15 (their voice, internal only), rounds 0-4: footage renders
+  j_9e445c5422734d44, j_7b1d39ee57c945ef, j_260cfdf744f84939, j_7220b21db5434bc7, j_48594fdec53d492b ($0.11 total);
+  stages (voice/demucs, Kie, 2 mix checks) ≈ $0.35; Kie 52 credits. Final vs reference: luma 86.2/83.5, sat 12.3/12.1,
+  motion 6.7/7.8, 19.7/21.5 changes/min, -14.0/-14.7 LUFS. Log: style-kits/_refine/washington-minutes/2026-12-04/.
+- Prefs #100-#102. Worker redeployed (version 916fcc7a; only the footage summary and acquire_gpu description; the live
+  version before matched main b3ebbdd; admission "1" kept). Wikimedia rate-limits full-size downloads (429): use the
+  API thumburl at 1920 px, one request at a time.
