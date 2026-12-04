@@ -219,7 +219,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
 		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).
-		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean), undefined, await who());
+		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean), undefined, await who(), by);
 		if (p === "/sync/blobs/gc" && req.method === "POST") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			const b = await body();

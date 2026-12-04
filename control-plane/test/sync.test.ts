@@ -185,6 +185,30 @@ describe("what a team key may not do", () => {
 		expect(u.kie).toEqual([expect.objectContaining({ by: "key:Va", calls: 1 })]);
 		expect(u.calls).toHaveLength(1);
 	});
+	it("report(): each video gets its folder's pod steps and AI items with Kie's credits; the rest is flagged", async () => {
+		const { report } = await import("../src/usage");
+		const ins = (id: string, style: string, title: string, project: string | null, cost: number) =>
+			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, project, client, cost_usd, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 60, 'key:Va', ?, 'pc/va', ?, ?, ?)")
+				.bind(id, id, title, style, project, cost, Date.now(), Date.now()).run();
+		await ins("j_v", "footage", "Titanic", "/home/va/jobs/titanic", 0.5);
+		await ins("j_s1", "stage", "voice fathom titanic", "/home/va/jobs/titanic", 0.1);
+		await ins("j_s2", "stage", "stage fathom other", null, 0.2); // older step: folder from its title
+		const kie = (task: string, project: string) =>
+			env.DB.prepare("INSERT INTO kie_calls (at, by, path, model, task_id, project, status, host) VALUES (?, 'key:Va', 'api/v1/jobs/createTask', 'nano-banana', ?, ?, 200, 'pc/va')").bind(Date.now(), task, project).run();
+		await kie("t1", "/home/va/jobs/titanic");
+		await kie("t2", "/home/va/side-project");
+		mockFetch((u) => (u.startsWith("https://api.kie.ai/api/v1/jobs/recordInfo") ? json({ code: 200, data: { taskId: "t1", state: "success", creditsConsumed: 6 } }) : undefined));
+		(env as unknown as Record<string, string>).KIE_API_KEY = "kie-secret";
+		const ro = ((await (await req("/sync/access", { method: "POST", json: { name: "Va", role: "read" } })).json()) as { key: string }).key;
+		expect((await req("/sync/kie/api/v1/jobs/recordInfo?taskId=t1", {}, ro)).status).toBe(200);
+		const r = await report(env.DB, 7);
+		const v = r.videos.find((x) => x.id === "j_v")!;
+		expect(v.steps.map((s) => s.id)).toEqual(["j_s1"]);
+		expect(v.ai).toMatchObject({ count: 1, credits: 6, usd: 0.03, unpriced: 0 });
+		expect(v.total_usd).toBeCloseTo(0.63);
+		expect(r.loose.map((l) => l.folder).sort()).toEqual(["other", "side-project"]);
+		expect(r.people.find((p) => p.id === "key:Va")).toMatchObject({ role: "va", videos: 1, steps: 2, gens: 2, machines: ["pc/va"] });
+	});
 	it("rejects names Windows cannot hold", () => {
 		for (const p of ["a:b", "x/CON", "nul.txt", "a?", "dir./f", "f ", "a|b"]) expect(validPath(p)).toBe(false);
 		for (const p of ["SKILL.md", "scripts/run.py", "con-test/a", "a.b.c"]) expect(validPath(p)).toBe(true);

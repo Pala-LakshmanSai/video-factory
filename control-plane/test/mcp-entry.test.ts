@@ -130,7 +130,8 @@ describe("routing", () => {
 		await e.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, brief, cost_usd, created_at, updated_at) VALUES ('j_u1', 'u1', 'done', 'Titanic <b>', 'footage', '{}', 60, 'key:Va', 'Why the ship sank', 0.42, ?, ?)").bind(Date.now(), Date.now()).run();
 		await e.DB.prepare("INSERT INTO kie_calls (at, by, path, model, project, status) VALUES (?, 'key:Va', 'api/v1/jobs/createTask', 'nano-banana', 'jobs/titanic', 200)").bind(Date.now()).run();
 		const html = await (await req("/admin/usage", { headers: { Cookie: cookie } })).text();
-		for (const x of ["key:Va", ">VA<", "Titanic &#60;b&#62;", "Why the ship sank", "$0.42", "jobs/titanic", "nano-banana"]) expect(html).toContain(x);
+		for (const x of ['"key:Va"', '"role":"va"', "Titanic \\u003cb>", "Why the ship sank", "0.42", '"folder":"titanic"', "nano-banana"]) expect(html).toContain(x);
+		expect(html).not.toContain("Titanic <b>"); // data is embedded as JSON with < escaped
 	});
 
 	it("everything else goes to the OAuth provider / GitHub handler", async () => {

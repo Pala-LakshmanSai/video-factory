@@ -117,7 +117,7 @@ async function footageCmd() {
 	mkdirSync(dirname(resolve(planFile)), { recursive: true });
 	writeJson(planFile, plan);
 	console.log(`bundle ${msha} (${b.seconds.toFixed(2)} s video)\nscene_plan: ${planFile}\n` +
-		`Next (MCP): acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
+		`Next (MCP): acquire_gpu {style:"footage", title, brief, project:"${resolve(opt("--dir") ?? dirname(resolve(argv[1] ?? ".")))}", voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
 		` -> wait_job until preview -> approve -> wait_job until done.`);
 }
 
@@ -223,7 +223,7 @@ async function stageCmd() {
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
 		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
-		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), project: job, ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);

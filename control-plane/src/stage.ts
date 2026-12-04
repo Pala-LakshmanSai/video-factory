@@ -19,7 +19,7 @@ export const stagePlan = (bundle: string, skill: string, minutes: number): Scene
 	scenes: [{ n: 1, template: "bundle", props: { bundle, skill }, duration_s: minutes * 60, narration: "", transition: "cut" }],
 });
 
-export async function stageRoute(req: Request, e: Env, parts: string[], defer: (p: Promise<unknown>) => void = waitUntil, by = "unknown"): Promise<Response> {
+export async function stageRoute(req: Request, e: Env, parts: string[], defer: (p: Promise<unknown>) => void = waitUntil, by = "unknown", client: string | null = null): Promise<Response> {
 	const [id, action] = parts;
 	if (!id && req.method === "POST") {
 		const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -31,7 +31,7 @@ export async function stageRoute(req: Request, e: Env, parts: string[], defer: (
 		try {
 			// The client's request key makes a retried POST (response lost) find the same job instead of renting a second pod.
 			const key = typeof b.request_key === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(b.request_key) ? `stage_${b.request_key}` : randomId("stage_");
-			job = await acquireGpu(e, e.DB, { style: "stage", title, voiceover: { none: true }, chat_key: key, by, brief: typeof b.brief === "string" ? b.brief.slice(0, 1000) : undefined, ...(b.compute ? { compute: "gpu" as const } : {}) });
+			job = await acquireGpu(e, e.DB, { style: "stage", title, voiceover: { none: true }, chat_key: key, by, client, brief: typeof b.brief === "string" ? b.brief.slice(0, 1000) : undefined, project: typeof b.project === "string" ? b.project : undefined, ...(b.compute ? { compute: "gpu" as const } : {}) });
 		} catch (err) {
 			return bad((err as Error).message, 409);
 		}
