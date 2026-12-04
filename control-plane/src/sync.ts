@@ -217,6 +217,17 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		}
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
+		// `vf assets publish`: keep a shared asset's files forever (the footage cleanup skips them); not for read-only keys
+		if (p === "/sync/footage-keep" && req.method === "POST") {
+			if (keyUser?.role === "read") return bad("read-only access key", 403);
+			const b = await body();
+			const shas = Array.isArray(b.shas) ? b.shas.filter((x) => typeof x === "string" && SHA.test(x)) : [];
+			if (!shas.length || shas.length > 5000) return bad("shas: 1-5000 sha256 hex strings");
+			const label = String(b.label ?? "asset").slice(0, 80);
+			for (let i = 0; i < shas.length; i += 50)
+				await db.batch(shas.slice(i, i + 50).map((s) => db.prepare("INSERT INTO kept_footage (sha, label, at) VALUES (?, ?, ?) ON CONFLICT(sha) DO UPDATE SET label = excluded.label").bind(s, label, Date.now())));
+			return Response.json({ kept: shas.length });
+		}
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
 		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).
 		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean), undefined, await who(), by);

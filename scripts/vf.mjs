@@ -1266,6 +1266,9 @@ async function publishAsset(name) {
 	writeFileSync(mf, JSON.stringify({ v: 1, name, files: out }));
 	const sha = await hashFile(mf);
 	await uploadFootage(mf, sha);
+	// never let the footage cleanup take a shared asset (it did once: new machines fell back to slow sources)
+	const keep = await api("POST", "/sync/footage-keep", { label: name, shas: [sha, ...Object.values(out).map((f) => f.sha)] });
+	if (keep.status !== 200) throw new Error(`could not mark ${name} as kept: ${keep.json.error ?? keep.status}`);
 	const all = readJson(ASSETS_F, {});
 	all[name] = { sha, files: Object.keys(out).length, bytes };
 	writeFileSync(ASSETS_F, JSON.stringify(all, null, 1) + "\n");

@@ -33,8 +33,15 @@ const oauth = new OAuthProvider<Env>({
 			const props = (ctx as unknown as { props?: Props }).props;
 			const login = props?.login ?? "";
 			const hash = props?.keyHash ?? null; // sessions from before keyHash existed are checked by name only
-			if (login.startsWith("key:") && !(await e.DB.prepare("SELECT 1 FROM access_keys WHERE name = ? AND revoked_at IS NULL AND (? IS NULL OR key_hash = ?)").bind(login.slice(4), hash, hash).first()))
-				return new Response("access key revoked", { status: 401 });
+			if (login.startsWith("key:")) {
+				// by the key itself when the session knows it, so renaming a key (owner) keeps its sign-ins working
+				const row = hash
+					? await e.DB.prepare("SELECT name FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL").bind(hash).first<{ name: string }>()
+					: await e.DB.prepare("SELECT name FROM access_keys WHERE name = ? AND revoked_at IS NULL").bind(login.slice(4)).first<{ name: string }>();
+				if (!row) return new Response("access key revoked", { status: 401 });
+				props!.login = `key:${row.name}`; // the key's current name, for who-made-what
+				props!.name = row.name;
+			}
 			return mcpHandler(req, e, ctx);
 		},
 	} satisfies ExportedHandler<Env>,

@@ -117,7 +117,9 @@ export async function footageBatch(s: Store | null, body: Record<string, unknown
  * sha) starts the listing mid-way: a run that reads only a few pages still reaches every object over time.
  */
 export async function blobGc(db: D1Database, s: Store, days: number, dry: boolean, prefix: Prefix = "blobs", limit = Infinity, maxPages = Infinity, startAfter = "") {
-	const used = prefix === "blobs" ? new Set((await db.prepare("SELECT DISTINCT asset FROM sync_files WHERE asset LIKE 'b2:%'").all<{ asset: string }>()).results.map((r) => r.asset.slice(3))) : new Set<string>();
+	const used = prefix === "blobs"
+		? new Set((await db.prepare("SELECT DISTINCT asset FROM sync_files WHERE asset LIKE 'b2:%'").all<{ asset: string }>()).results.map((r) => r.asset.slice(3)))
+		: new Set((await db.prepare("SELECT sha FROM kept_footage").all<{ sha: string }>()).results.map((r) => r.sha)); // published shared assets never expire
 	const cutoff = Date.now() - days * 86400_000;
 	const gone: string[] = [];
 	let kept = 0, keptBytes = 0, goneBytes = 0, pages = 0;
