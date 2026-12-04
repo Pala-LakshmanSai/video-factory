@@ -527,6 +527,8 @@ Footage previews after revise_scene showed the previous bundle on most frames: v
 - No-bounce entries (owner, same day, pref #128): host round 9 (j_1839eb3e0c56417b) after a frame-by-frame study of 4 reference
   videos: engine `popScale` is a 3-frame ease-out grow with no overshoot, pills fade, stamps/big words slam, photo cards hold
   still; lone props slide aside before the next lands. Check with the skill's `scripts/framestudy.py` (entry scan).
+- Living boards (host round 10, j_d02fe887ff5e4365): counters tick, pages type, highlighters swipe, tags swing, props slide in, themed
+  motes drift through empty space and fade near every element (`motes()` in the skill's style/example/host/edit.js).
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
