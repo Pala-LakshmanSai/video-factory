@@ -10,20 +10,16 @@ with GitHub (Pala-LakshmanSai). A GitHub account with **Write** access also work
 Two parts, a few minutes each. After setup nothing needs re-pasting: preferences, instructions, styles, skills
 and kits stay in sync on their own (docs/SYNC.md).
 
-## Paste-in prompt (any Claude account, any Mac or Windows PC)
+## Simplest and most reliable (3 steps, owner pref #31)
 
-Paste into Claude Code (any folder). Team members first replace the two install lines with their personal ones.
+1. Paste the install line yourself (not through Claude: it may ask for the computer password).
+   Mac Terminal: `curl -fsSL https://video-factory.lakshmansai121.workers.dev/install | bash`
+   Windows PowerShell: `irm https://video-factory.lakshmansai121.workers.dev/install.ps1 | iex`
+   (team members: their personal line with `?key=vfk_...`). Sign in when asked; wait for "Done".
+2. Claude app → Code tab → open the `video-factory` folder in your home folder → Trust.
+3. Say: `check the RunPod path`. It must answer "RunPod path OK from this machine."
 
-```
-Set this computer up for Video Factory and check it works.
-1. If there is no Video Factory checkout here yet (default ~/video-factory), run the installer:
-   Mac: curl -fsSL https://video-factory.lakshmansai121.workers.dev/install | bash
-   Windows (PowerShell): irm https://video-factory.lakshmansai121.workers.dev/install.ps1 | iex
-   If it already exists, run `node scripts/vf.mjs setup` inside it instead. Fix everything listed under "still to fix".
-2. In the checkout run `node scripts/vf.mjs status` (no conflicts, skill roots listed), `node scripts/vf.mjs prefs`
-   (live preferences print) and `node scripts/vf.mjs stage check` (must print "RunPod path OK from this machine.").
-3. Tell me in one line what passed, then tell me to open that folder in Claude Code and trust it.
-```
+claude.ai (optional, chat-only): connector + Project, steps 3-4 below.
 
 ## Minimal steps (4 + one check)
 
