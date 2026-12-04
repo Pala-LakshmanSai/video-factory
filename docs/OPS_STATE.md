@@ -436,6 +436,7 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
   j_12cfc49a57454164, j_302bd2c1610444e6, j_1b37de12c7b44180. Final vs reference: luma 60.0/60.1, contrast 67.9/66.1,
   sat 8.4/12.3 (their TV studio footage, not usable), 11.1/11.1 cuts/min, -14.2/-14.2 LUFS.
 - Spend: RunPod ~$0.69 (renders + 3 sound stages + asset stages), Kie 16 credits (~$0.08). Prefs #103-105.
-- Engine fix worth porting: compositor applyGrade now clamps before writing to the Uint8Array (sat > 1 wrapped bright
-  reds to green). Same latent bug in agent-flappy, born-in-lore, consumer-exposed, atrium, oversimplified,
-  critical-latitude, steve-talks-food. Log: style-kits/_refine/the-washington-chronicle/2026-12-04/.
+- Engine fix: compositor applyGrade clamps before writing to the Uint8Array (sat > 1 wrapped bright reds to green).
+  Ported 2026-12-04 to agent-flappy, atrium, born-in-lore, consumer-exposed, critical-latitude, meidastouch,
+  oversimplified, steve-talks-food, tactical-genius, toyautopsy (aviation, good-steward, the-good-steward already
+  clamped). Log: style-kits/_refine/the-washington-chronicle/2026-12-04/.
