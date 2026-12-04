@@ -12,5 +12,5 @@
 Final mix -14.2 LUFS. Voice -14.3 LUFS; music+sfx bed 15-16 LU under it (about -29.6 LUFS; the reference range is 10.5-16.4 LU, but the owner found 13 LU overpowered the voice), ducking
 only ~4 dB under speech, full bass and bright top (bed vs 250-1k Hz: +17/+16/+9 dB lows, -9/-17 dB highs), music level
 changes by section (upbeat louder, somber quieter), ~26-29 sound effects per minute, never more (whoosh on 1 of 2 cuts) (whooshes on cuts, shutter, page turn,
-pops). Every mix is measured with the skill's demucs check (`scripts/audio`) and must fall in the reference range.
+pops). Strict voice floor: the bed never comes within 14 LU of the voice anywhere the voice talks (`gapMin: 14`, enforced every 0.1 s by the skill's sound.js; whole-video check `scripts/audio/floor.sh`: under 1 s of speech below 12 LU). Every mix is measured with the skill's demucs check (`scripts/audio`) and must fall in the reference range.
 Exact settings: the skill's SKILL.md "Sound levels".
