@@ -401,3 +401,7 @@ really RunPod 402 "balance too low": the old account's balance was -$0.002. The 
 `no_funds` with the balance (b3ebbdd). The factory moved to a new RunPod account (owner's key, $50 on 2026-12-04):
 Worker `RUNPOD_API_KEY` and `RUNPOD_REGISTRY_AUTH_ID` (new `vf-dockerhub` entry, made by the `runpod-registry`
 workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.runpod/config.toml` on the Mac.
+
+## 2026-12-04 toyautopsy amazon v3
+- Final: job j_57d47f872e534bd7 (9.2 GPU min, $0.15), 25:35, mix -14.2 LUFS. Gap-study upgrades are in the skill (SKILL.md "Lessons 2026-12-04").
+- YouTube bot-walls RunPod IPs: YouTube fetches (yt-dlp sections, storyboards, subs) run on the Mac; all rendering, QA, sound and page measuring on pods.
