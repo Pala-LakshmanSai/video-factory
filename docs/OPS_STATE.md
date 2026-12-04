@@ -440,3 +440,8 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
   Ported 2026-12-04 to agent-flappy, atrium, born-in-lore, consumer-exposed, critical-latitude, meidastouch,
   oversimplified, steve-talks-food, tactical-genius, toyautopsy (aviation, good-steward, the-good-steward already
   clamped). Log: style-kits/_refine/the-washington-chronicle/2026-12-04/.
+- Audit rounds 5-6 (owner asked for a full gap audit): j_5a3e701726a94752 ($0.016), j_7f3f8b3d721947e5 ($0.050), sound
+  remix j_8e4b4d00e2d340d2 ($0.022). Round 6 vs reference: luma 59.0/60.1, contrast 66.4/67.1, sat 8.2/12.4, 32/31 cuts
+  in 195 s, -14.2/-14.2 LUFS. Added the missing caps/number cards, word+kicker chapter card, full-page letter (own
+  generic seal), screenshot post, quote/portrait/source kickers, `fit:'contain'`; grade chron gamma 1.36/contrast
+  0.85/sat 1.8. Commons "Robert Garcia, 2026.jpg" is a California assemblymember, NOT Rep. Robert Garcia: never use it.
