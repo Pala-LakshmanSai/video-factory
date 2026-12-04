@@ -463,6 +463,14 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 j_f073c755833b404e (7.9 GPU min, $0.095), -14.2 LUFS, 176 shots, 24 PD/CC photos + 18 Kie stills. Wikimedia rate-limits
 the Mac IP (429 / robot policy): source.py now fetches 1920/1280 px thumbs instead of originals, and bulk searches run on
 a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&export=download&confirm=t`.
+v2 (owner: "not close to their storytelling and pacing"): 8-reference study -> BRAND.md rules 11-20 (real PD soundbites
+12-20 %, cold open on a clip, WHERE IT STANDS + checklist, EXHIBIT bars, no same layout twice), new scripts/splice.mjs
+(bites into the voice track, splice_map.json) and audit_edit.mjs; bundle.sh now packs splice_map.json. 13 bites (4 White
+House, 9 Senate Banking webcast banking120326), 882 s. Finding a long hearing's bites: do NOT whisper the whole 3.5 h
+webcast on a pod (hit the 60/75 min limits twice); take a YouTube upload's captions on the Mac (text only), whisper 3 x 2 min
+webcast windows on a pod to get the offset (webcast = captions + 714.3 s here), then cut/whisper only the bite windows (5 min, $0.07).
+v2 render j_f68b87f4de254011 (30.4 GPU min, $0.70, 14:42), Drive 1WrDEAWFKBFx3yISlhkXJUC2wkIXZpgV3 (public link), replaces v1 in ~/Downloads.
+Footage previews after revise_scene showed the previous bundle on most frames: verify the downloaded final, not the previews.
 
 ## 2026-12-04 the-washington-chronicle: "Trump Sued the Wall Street Journal for $10 Billion..." (10:05)
 - Job jobs/wsj-twc (local only). Voice, Commons fetch (j_8b1bf44606ef45c5, $0.37), Kie 14 stills (j_94f926b154f14516),
@@ -493,6 +501,14 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   (first render j_b302831509e14c02 had stamps over portraits and the subscribe pill over a title; fixed). RunPod ≈ $0.44 total.
 - Commons 429s on originals: originals under 1280 px fetch via the standard 500px thumb (jobs/epstein-vote/tools/wget.py logic);
   larger ones via 1280/1920 thumbs.
+- v2 (owner: "not close to WM storytelling/pacing"): studied the channel's popular videos (jobs/wm-study), wrote BRAND.md STRICT
+  RULES 1-10 + SKILL.md blocker section (pref #120), wm.js tracker/documentStrips page. Edit rebuilt (edit.v1.js kept):
+  dated titles, EXHIBIT bars, running tracker (bill status), 10 PD soundbites (pref #122; clips/ins.json, 117 s = 12 %):
+  Massie House floor Sept 1 2026 + Nov 18 2025 (C-SPAN logo/chyron cropped in the cut) and Massie's own Dec 18 2025 video.
+  Dropped the Commons Bondi-hearing clip (C-SPAN cameras). Voice rebuilt on a pod by clips/voice.sh (insert at 0 needs no
+  narrator part; fixed). Gotcha: `{...W.scene(...)}` breaks clip shots (compositor sets clipFrame on the copy): use
+  Object.assign. Final j_cbed34df9c024c18 (16:43, -14.2 LUFS), Drive 1rjid5SD-DtRZAuVSuhtlpd_jNLE0GiEI. v2 RunPod ≈ $1.5
+  (incl. $0.50 lost to a full-length word-level whisper timeout: transcribe short windows instead).
 
 ## 2026-12-04 steve-talks-food: new skill style (channel clone, internal tests only)
 - Skill ~/.claude/skills/steve-talks-food (synced), work folder /Volumes/KIOXIA/steve-talks-food-work (outside git, never
@@ -520,3 +536,9 @@ compose flicker scan flags jittery handheld clips and fine weave textures next t
 swapping the shot did. (4) The job edit.js must find the engine at `../skill/engine/lib` in pod stages (bundle.sh rewrites
 it for renders only). (5) Blind sheets letterbox portrait stills; "bars" fails on stills are sheet-only. Many brand and
 generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 9.7%.
+
+- 2026-12-04 the-washington-chronicle, huang-twc cut 2 ("Nvidia's CEO Told Senators 'I Don't Recall'..."): rebuilt after the
+  4-video reference study (pref #121, BRAND.md "Storytelling and pacing: STRICT rules"): people-first, Anton caps, 0 AI
+  stills, 262 shots (30 under 2 s), 7 PD Senate Banking soundbites spliced into the voice (jobs/huang-twc/splice.json,
+  tmap.js maps narrator time -> output time; bundle.sh ships both). 14:16, GPU job j_944829a4c62c4b51 (4.4 min, $0.07),
+  Drive 1fMRljuq-Mhb2IgyaPamr4kIC4ni7QEQN.
