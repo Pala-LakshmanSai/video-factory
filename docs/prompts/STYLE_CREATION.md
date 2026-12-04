@@ -11,7 +11,7 @@ STYLE NAME: <short id, lowercase-with-dashes, e.g. money-noir>
 WHAT IT SHOULD LOOK LIKE: <one paragraph: genre, mood, what's on screen, who it's for>
 REFERENCES: <YouTube channel URL and/or video URLs and/or a kit file in style-kits/, or "none">
 
-Work on your own from start to finish; ask me only before anything that costs money (cloud GPU renders, image
+Work on your own from start to finish; ask me only when a video would cost more than $15 (no AI footage) or $30 (AI footage) in total (cloud GPU renders, image
 qualification) or needs a sign-in. Never reduce render parallelism.
 
 0. Ground yourself. Run `scripts/vf pull`, then read: CLAUDE.md, docs/SYNC.md, the live preferences

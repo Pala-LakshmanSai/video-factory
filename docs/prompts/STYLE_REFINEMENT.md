@@ -13,7 +13,7 @@ CHANNEL: <YouTube channel URL, e.g. https://www.youtube.com/@kurzgesagt>
 ROUNDS: <max rounds, default 4>
 SAMPLE TOPIC: <optional; otherwise pick one typical for the channel>
 
-Work on your own through every round; ask me only before anything that costs money (cloud GPU renders, renderer
+Work on your own through every round; ask me only when a video would cost more than $15 (no AI footage) or $30 (AI footage) in total (cloud GPU renders, renderer
 image qualification) or needs a sign-in. Render samples on this machine at full parallelism; never lower the
 renderer's worker count or resolution to save time.
 
