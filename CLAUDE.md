@@ -51,6 +51,12 @@ cleaned first (`vf stage clean`: pauses trimmed to the pacing, retakes cut keepi
 the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, corner: docs/host/CORNER.md,
 `scripts/host.py check` before rendering, `vf footage --host`).
 
+## Setup guide / new person (owner, 2026-12-05)
+Before giving an install line or key, ask (AskUserQuestion) whether it is for a VA or for the owner/a team member.
+VA: `node scripts/vf.mjs access add "<name>" --read-only` (every style, no changes to styles/kits/preferences, no API keys:
+Kie runs through the factory and is logged). Member: the same without `--read-only`. What each person made:
+`node scripts/vf.mjs usage` (docs/SYNC.md "VAs").
+
 ## Rendering
 RunPod is the default and only place for renders and compute (owner pref #124): never fall back to the Mac; on a pod
 failure fix the cause and retry on RunPod. Never reduce render parallelism to save effort: local renders go through `renderer/engine/render.ts` (`renderFinal`

@@ -38,6 +38,7 @@ as `~/.runpod/config.toml`; renders use the Worker's own `RUNPOD_API_KEY` (docs/
 | `gc [--days 30] [--yes]` | Delete stored file versions nothing uses any more (keeps storage small). |
 | `access add "<name>" [--read-only]` / `access list` / `access remove "<name>"` | Owner: give a team member a personal access key (prints their Windows/Mac install line and connector steps), list keys with their role, revoke one. A `--read-only` key makes videos with every style (pull, renders, pod stages) but cannot change skills, kits, samples or preferences. |
 | `prefs --history` | Every preference, retired ones too, with who added and who retired it (from 2026-12-05 on). |
+| `usage [--days 30] [--by key:<name>]` | Owner: every video each person started (time, title, brief, style, state, GPU cost) and their Kie.ai generations per project folder; `--by` lists that person's generations one by one with the prompt. |
 | `migrate-storage` | Owner, once: move stored files from GitHub release assets to the server's object storage (R2). Safe to re-run. |
 
 ## How it stays reliable
@@ -107,3 +108,15 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
   `docs/prompts/NEW_ACCOUNT_SETUP.md` (part B) once. Even without it, the connector's server instructions tell
   Claude to call `project_brief` first, and `acquire_gpu` / `list_styles` point at the live `style_guide`.
 - `GET /team` serves the team guide `docs/team-setup.html`; `GET /install` serves `scripts/install.sh` as published by `docs publish` (CI, on every push to main touching it).
+
+## VAs (read-only keys, owner 2026-12-05)
+
+`vf access add "<name>" --read-only` makes a VA key. A VA machine pulls every style and makes videos, but:
+- it changes nothing shared: commits, roots and preferences answer 403 (MCP `add_preference` too; only the owner retires);
+- it never receives an API key: `/sync/files` leaves out `secrets/*.key` and the `vf-secrets` root, and any stored
+  object holding a key is refused (key files are never packed with other files; `vf push` re-stores old packs that were);
+- the styles' `kie.mjs` / `music.mjs` find no key file and go through `/sync/kie/api/v1/...` with the machine's access key
+  (`~/.video-factory/kie.json`, written at session start); the Worker adds the factory's `KIE_API_KEY` secret and logs
+  every paid call in `kie_calls` (who, when, model, project folder, prompt);
+- every job records `created_by` and `brief` (MCP `acquire_gpu` requires `brief`; `vf stage --brief`).
+The owner reads it all with `vf usage`. Members (owner's team) keep the key files and call Kie directly.

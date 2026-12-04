@@ -223,7 +223,7 @@ async function stageCmd() {
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
 		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
-		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
@@ -336,6 +336,13 @@ async function pool(items, n, fn) {
 // Team members sign in with a personal access key (the installer saves it to ~/.video-factory/key); the owner and
 // CI use a GitHub token. GitHub API calls (old release-asset storage, gc of it) always need the GitHub token.
 const KEY_FILE = join(homedir(), ".video-factory", "key");
+// Machines with an access key but no Kie key file (VAs) reach Kie through the factory: the style's kie.mjs/music.mjs
+// read this file and send the access key, and the factory logs who generated what (control-plane/src/usage.ts).
+function writeKieProxy() {
+	const f = join(homedir(), ".video-factory", "kie.json");
+	const want = { api: `${CFG.api}/sync/kie/api/v1` };
+	if (JSON.stringify(readJson(f, null)) !== JSON.stringify(want)) writeJson(f, want);
+}
 const KEY_RE = /^vfk_[A-Za-z0-9]{32}$/;
 function accessKey() {
 	let k = process.env.VF_KEY ?? "";
@@ -934,14 +941,17 @@ async function push(state, opts = {}) {
 	if (opts.only) for (const n of [...roots.keys()]) if (n !== opts.only) roots.delete(n);
 	const { changes, notes, held } = await localChanges(state, roots, opts);
 	notes.unshift(...tracked);
+	const reseal = opts.only ? [] : (await resealChanges(state, roots)).filter((c) => !changes.some((x) => x.root === c.root && x.path === c.path));
+	if (reseal.length) notes.push(`re-stored ${reseal.length} file(s) so no key file shares a pack`);
 	const report = { pull: pr, uploaded: 0, bytes: 0, committed: 0, notes, conflicts: [], errors: [...held] };
-	if (!changes.length) return saveState(state), report;
+	if (!changes.length && !reseal.length) return saveState(state), report;
 	const assets = assetIndex(state);
-	const need = [...new Map(changes.filter((c) => c.sha && !assets.has(c.sha)).map((c) => [c.sha, c])).values()];
+	for (const c of reseal) assets.delete(c.sha);
+	const need = [...new Map([...changes.filter((c) => c.sha && !assets.has(c.sha)), ...reseal].map((c) => [c.sha, c])).values()];
 	const total = need.reduce((a, c) => a + c.size, 0);
 	if (need.length) say(`uploading ${need.length} file(s), ${fmtB(total)}`);
 	await uploadAll(need, assets, report, total);
-	await commitChanges(state, changes, assets, report);
+	await commitChanges(state, [...changes, ...reseal], assets, report);
 	if (report.conflicts.length) {
 		// someone else changed these first: pull marks real conflicts (or no-ops when identical) for `vf resolve`
 		await pull(state);
@@ -984,11 +994,30 @@ async function autoTrack(state) {
 	return notes;
 }
 
+const secretFile = (root, path) => root === "vf-secrets" || /(^|\/)secrets\/[^/]+\.key$/.test(path); // same rule as the Worker's (src/usage.ts)
+
+/** Files packed together with a key file (synced before 2026-12-05): uploaded again (keys on their own, the rest in new
+ *  packs) so a read-only key can pull every file without ever being handed a pack that holds a key. */
+async function resealChanges(state, roots) {
+	const bad = new Set(Object.entries(state.files).filter(([k, f]) => f.off != null && secretFile(...splitKey(k))).map(([, f]) => String(f.asset)));
+	if (!bad.size) return [];
+	const out = [];
+	for (const [k, f] of Object.entries(state.files)) {
+		if (!bad.has(String(f.asset)) || state.conflicts[k]) continue;
+		const [root, path] = splitKey(k);
+		const r = roots.get(root);
+		const abs = r && join(resolveTarget(r.target), path);
+		if (abs && statOrNull(abs)?.size === f.size && (await hashFile(abs)) === f.sha) out.push({ root, path, sha: f.sha, size: f.size, mode: f.mode, prev: f.sha, abs });
+	}
+	return out;
+}
+
 /** Upload file bytes: big files one asset each, small files packed into ~64 MB assets (GitHub limits uploads per hour). */
 async function uploadAll(need, assets, report, total) {
 	// big files: one asset each; small files: packed into ~64 MB assets (few uploads, GitHub rate limits)
 	// style samples always get their own object: list_styles hands out a plain signed link to each (no byte range)
-	const own = (c) => c.size >= BIG || c.root === "samples";
+	// key files (secrets/*.key, vf-secrets) too: a pack is fetched whole, and read-only (VA) keys must never get a key
+	const own = (c) => c.size >= BIG || c.root === "samples" || secretFile(c.root, c.path);
 	const big = need.filter(own);
 	const small = need.filter((c) => !own(c));
 	const groups = [];
@@ -1594,11 +1623,12 @@ async function hookSessionStart() {
 			`SYNC CONFLICTS (${nc}; both sides changed these; run \`node scripts/vf.mjs resolve <root:path> --keep local|remote\`, or \`resolve --all --keep ...\`): ` +
 				last.conflicts.slice(0, 10).join(", ") + (nc > 10 ? `, and ${nc - 10} more (node scripts/vf.mjs status)` : ""),
 		);
+	if (accessKey()) writeKieProxy();
 	if (accessKey())
 		try { // the key's role, for hookStop (read-only keys never push) and this line
 			const info = await api("GET", "/sync/info");
 			if (info.status === 200) writeJson(join(LOCAL, "role.json"), { role: info.json.role ?? "member" });
-			if (info.json?.role === "read") lines.push("This machine has a READ-ONLY access key: make videos with every style, but changes to skills, kits and preferences stay on this machine (ask the owner to change a style).");
+			if (info.json?.role === "read") lines.push("This machine has a READ-ONLY (VA) access key: make videos with every style, but changes to skills, kits and preferences stay on this machine (ask the owner to change a style). API keys are not on this machine by design: the style scripts use Kie.ai through the factory (~/.video-factory/kie.json), which logs every call. Every video started here is logged for the owner: always pass a real title and brief (acquire_gpu brief, `vf stage --title ... --brief ...`).");
 		} catch {}
 	if (accessKey())
 		lines.push("This machine uses a team access key: it cannot push to git. Do not commit to the repo here; share new styles as skills (they sync by themselves) and preferences with `vf pref add`.");
@@ -1684,6 +1714,27 @@ function hookStop() {
 // ---------------------------------------------------------------- style samples (synced root "samples" -> samples/)
 /** `vf samples`: a local page with every style's ~90 s sample (samples/<style>.mp4, synced to every machine), opened
  *  in the browser, so a new user can watch them all and pick a style. Lists the styles that have no sample yet. */
+// vf usage [--days 30] [--by key:<name>]   owner only: every video each person started (when, title, brief, style,
+// cost) and their Kie.ai generations by project; --by lists that person's generations one by one with the prompt.
+async function usageCmd() {
+	const by = opt("--by");
+	const r = await api("GET", `/sync/usage?days=${Number(opt("--days", 30))}${by ? `&by=${encodeURIComponent(by)}` : ""}`);
+	if (r.status !== 200) throw new Error(r.json.error ?? `usage: ${r.status}`);
+	const t = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+	const who = new Map();
+	const of = (n) => who.get(n) ?? who.set(n, { jobs: [], kie: [] }).get(n);
+	for (const j of r.json.jobs) of(j.created_by ?? "(not recorded, before 2026-12-05)").jobs.push(j);
+	for (const k of r.json.kie) of(k.by).kie.push(k);
+	console.log(`since ${t(r.json.since)} UTC`);
+	for (const [name, x] of who) {
+		const cost = x.jobs.reduce((a, j) => a + (j.cost_usd ?? 0), 0);
+		console.log(`\n== ${name}: ${x.jobs.length} job(s), $${cost.toFixed(2)} GPU, ${x.kie.reduce((a, k) => a + k.calls, 0)} Kie generation(s)`);
+		for (const j of x.jobs) console.log(`  ${t(j.created_at)}  ${j.style.padEnd(8)} ${j.state.padEnd(9)} $${(j.cost_usd ?? 0).toFixed(2)}  ${j.title}${j.brief ? `\n      ${j.brief}` : ""}`);
+		for (const k of x.kie) console.log(`  kie ${String(k.calls).padStart(4)} x ${k.model ?? "?"}  ${k.project ?? "(no project)"}  ${t(k.first_at)} .. ${t(k.last_at)}`);
+	}
+	for (const c of r.json.calls ?? []) console.log(`  ${t(c.at)}  ${c.model ?? c.path}  ${c.project ?? ""}  ${c.prompt ?? ""}`.slice(0, 300));
+}
+
 function samplesCmd() {
 	const dir = join(MAIN, "samples");
 	const have = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".mp4")).map((f) => f.slice(0, -4)).sort() : [];
@@ -1725,6 +1776,7 @@ async function main() {
 		return;
 	}
 	if (cmd === "prefs") return console.log(await prefsText());
+	if (cmd === "usage") return usageCmd();
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {
 		const [scope, ...words] = argv.slice(2).filter((a) => !a.startsWith("--"));

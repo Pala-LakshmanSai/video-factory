@@ -156,6 +156,35 @@ describe("what a team key may not do", () => {
 		expect((await req("/sync/roots?name=gta", { method: "DELETE" })).status).toBe(200); // the owner can
 		expect((await req("/sync/blobs/gc", { json: { days: 0 } })).status).toBe(400);
 	});
+	it("read-only (VA) keys never get a key file, use Kie through the logged proxy; the owner sees usage", async () => {
+		const ro = ((await (await req("/sync/access", { method: "POST", json: { name: "Va", role: "read" } })).json()) as { key: string }).key;
+		const files = [
+			{ root: "fathom", path: "secrets/kie.key", sha: A, size: 32, asset: `b2:${C}`, off: 0, prev: null },
+			{ root: "fathom", path: "SKILL.md", sha: B, size: 10, asset: `b2:${C}`, off: 32, prev: null },
+		];
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "fathom", target: "~/.claude/skills/fathom" } })).status).toBe(200);
+		expect((await req("/sync/commit", { json: { changes: files } })).status).toBe(200);
+		const seen = (k?: string) => req("/sync/files?since=0", {}, k).then((r) => r.json() as Promise<{ rows: { path: string }[] }>).then((j) => j.rows.map((r) => r.path));
+		expect(await seen()).toContain("secrets/kie.key");
+		expect(await seen(ro)).toEqual(["SKILL.md"]);
+		expect((await req(`/sync/blob/${C}`, {}, ro)).status).toBe(403); // the pack that holds the key
+		let sent: string | null = null;
+		mockFetch((u, i) => {
+			if (u !== "https://api.kie.ai/api/v1/jobs/createTask") return undefined;
+			sent = new Headers(i.headers).get("Authorization");
+			return json({ code: 200, data: { taskId: "t1" } });
+		});
+		(env as unknown as Record<string, string>).KIE_API_KEY = "kie-secret";
+		const r = await syncRoute(new Request("https://cp.test/sync/kie/api/v1/jobs/createTask", { method: "POST", headers: { Authorization: `Bearer ${ro}`, "X-VF-Project": "fathom/jobs/titanic" }, body: JSON.stringify({ model: "nano-banana", input: { prompt: "a ship" } }) }), env);
+		expect(await r.json()).toMatchObject({ data: { taskId: "t1" } });
+		expect(sent).toBe("Bearer kie-secret");
+		expect((await req("/sync/kie/../../x", {}, ro)).status).toBe(404);
+		expect(await env.DB.prepare("SELECT by, model, task_id, project, prompt FROM kie_calls").first()).toEqual({ by: "key:Va", model: "nano-banana", task_id: "t1", project: "fathom/jobs/titanic", prompt: "a ship" });
+		expect((await req("/sync/usage", {}, ro)).status).toBe(403);
+		const u = (await (await req("/sync/usage?by=key:Va")).json()) as { kie: { by: string; calls: number }[]; calls: unknown[] };
+		expect(u.kie).toEqual([expect.objectContaining({ by: "key:Va", calls: 1 })]);
+		expect(u.calls).toHaveLength(1);
+	});
 	it("rejects names Windows cannot hold", () => {
 		for (const p of ["a:b", "x/CON", "nul.txt", "a?", "dir./f", "f ", "a|b"]) expect(validPath(p)).toBe(false);
 		for (const p of ["SKILL.md", "scripts/run.py", "con-test/a", "a.b.c"]) expect(validPath(p)).toBe(true);

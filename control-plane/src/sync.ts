@@ -8,6 +8,7 @@ import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
 import { B2_ASSET, b2, blobGc, blobRoute, footageBatch } from "./blobs";
 import { constantTimeEqual } from "./db";
 import { stageRoute } from "./stage";
+import { kieProxy, secretFile, usage } from "./usage";
 
 const SHA = /^[0-9a-f]{64}$/;
 const ROOT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -143,7 +144,7 @@ async function commit(db: D1Database, changes: Change[], by: string) {
 	return raced.length ? { ok: false, ver, conflicts: raced, applied: changes.length - raced.length } : { ok: true, ver, applied: changes.length };
 }
 
-async function files(db: D1Database, q: URLSearchParams) {
+async function files(db: D1Database, q: URLSearchParams, readOnly = false) {
 	const since = Math.max(0, Number(q.get("since")) || 0);
 	const [cv, cr] = (q.get("after") ?? "").split(":").map(Number);
 	const limit = Math.min(PAGE, Math.max(1, Number(q.get("limit")) || PAGE));
@@ -154,7 +155,9 @@ async function files(db: D1Database, q: URLSearchParams) {
 				.bind(since, cv, cv, cr || 0, limit)
 				.all()
 		: await db.prepare("SELECT rowid AS rid, root, path, sha, size, mode, asset, off, ver FROM sync_files WHERE ver > ? ORDER BY ver, rowid LIMIT ?").bind(since, limit).all();
-	return { head, rows: rows.results, more: rows.results.length === limit };
+	// read-only (VA) keys never get the paid API keys: they use them through the factory (/sync/kie)
+	const list = readOnly ? rows.results.filter((r) => !secretFile(String(r.root), String(r.path))) : rows.results;
+	return { head, rows: list, more: rows.results.length === limit };
 }
 
 // Owner-only actions (access keys, storage cleanup): a GitHub token whose user is ALLOWED_GITHUB_LOGIN.
@@ -184,7 +187,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	const who = async () => (keyUser ? `key:${keyUser.name}` : (await ownerOnly()) ? "owner" : "github");
 	// Read-only keys use the factory (pull, renders, pod stages) but change nothing shared: no file commits or
 	// uploads, no preferences, no roots.
-	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/");
+	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/") || p.startsWith("/sync/kie/");
 	if (keyUser?.role === "read" && req.method !== "GET" && !renderPath) return bad("read-only access key: this machine can use the styles but not change them (ask the owner)", 403);
 	const db = e.DB;
 	const by = (req.headers.get("X-VF-Client") ?? "unknown").slice(0, 120);
@@ -197,12 +200,26 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	};
 	try {
 		if (p === "/sync/info" && req.method === "GET") return Response.json({ storage: b2(e) ? "b2" : "github", user: keyUser ? `key:${keyUser.name}` : "github", role: keyUser?.role ?? "member" });
-		if (p.startsWith("/sync/blob/")) return blobRoute(req, b2(e), p.slice("/sync/blob/".length).split("/"));
+		if (p.startsWith("/sync/blob/")) {
+			const parts = p.slice("/sync/blob/".length).split("/");
+			// a stored object that holds a key (or a pack containing one) is never handed to a read-only key
+			if (keyUser?.role === "read" && SHA.test(parts[0])) {
+				const held = await db.prepare("SELECT root, path FROM sync_files WHERE asset = ?").bind(`b2:${parts[0]}`).all<{ root: string; path: string }>();
+				if (held.results.some((r) => secretFile(r.root, r.path))) return bad("not available to a read-only key", 403);
+			}
+			return blobRoute(req, b2(e), parts);
+		}
+		// Kie.ai through the factory: machines without the key (VAs) generate here, every paid call logged (src/usage.ts)
+		if (p.startsWith("/sync/kie/")) return kieProxy(req, e, await who(), p.slice("/sync/kie/".length));
+		if (p === "/sync/usage" && req.method === "GET") {
+			if (!(await ownerOnly())) return bad("owner only", 403);
+			return Response.json(await usage(db, Number(url.searchParams.get("days") ?? 30), url.searchParams.get("by")));
+		}
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
 		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).
-		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean));
+		if (p === "/sync/stage" || p.startsWith("/sync/stage/")) return stageRoute(req, e, p.slice("/sync/stage".length).split("/").filter(Boolean), undefined, await who());
 		if (p === "/sync/blobs/gc" && req.method === "POST") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			const b = await body();
@@ -251,7 +268,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			await db.batch([db.prepare("DELETE FROM sync_roots WHERE name = ?").bind(name), db.prepare("DELETE FROM sync_files WHERE root = ?").bind(name)]);
 			return Response.json({ ok: true }); // machines keep their local copy; nothing syncs for this root any more
 		}
-		if (p === "/sync/files" && req.method === "GET") return Response.json(await files(db, url.searchParams));
+		if (p === "/sync/files" && req.method === "GET") return Response.json(await files(db, url.searchParams, keyUser?.role === "read"));
 		if (p === "/sync/commit" && req.method === "POST") {
 			const r = await commit(db, (await body()).changes as Change[], by);
 			return "error" in r ? bad(r.error!) : Response.json(r, { status: r.ok ? 200 : 409 });

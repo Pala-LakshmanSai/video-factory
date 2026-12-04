@@ -47,7 +47,7 @@ const call = async (name: string, args: Record<string, unknown>) => (await rpc("
 const textOf = (r: { content?: Block[] }) => r.content![0].text!;
 const jsonOf = (r: { content?: Block[] }) => JSON.parse(textOf(r).split("\n")[0]);
 
-const ACQ = { style: "explainer", title: "My Video", voiceover: { text: "Hi. Bye." }, chat_key: "chatkeyA" };
+const ACQ = { style: "explainer", title: "My Video", voiceover: { text: "Hi. Bye." }, chat_key: "chatkeyA", brief: "A short test video about nothing." };
 const PLAN = {
 	style: "explainer", fps: 30, resolution: "1920x1080",
 	scenes: [
@@ -137,7 +137,7 @@ describe("tools/list", () => {
 			expect(JSON.parse(JSON.stringify(t.inputSchema))).toEqual(t.inputSchema); // plain JSON, no zod leftovers
 		}
 		const a = tools.acquire_gpu.inputSchema;
-		expect(a.required!.sort()).toEqual(["chat_key", "style", "title", "voiceover"]);
+		expect(a.required!.sort()).toEqual(["brief", "chat_key", "style", "title", "voiceover"]);
 		expect(a.properties!.style.type).toBe("string"); // readiness is checked in acquire (same-chat replay of a hidden style still answers)
 		expect(a.properties!.voiceover.anyOf!.map((s) => s.required)).toEqual([["text"], ["drive_file_id"], ["none"]]);
 		expect(a.properties!.voiceover.anyOf!.every((s) => s.additionalProperties === false)).toBe(true); // never both
@@ -183,6 +183,8 @@ describe("tools/call", () => {
 		await Promise.all(pending.splice(0));
 		expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/v1/pods"))).toHaveLength(1);
 		expect((await getJob(stubEnv.DB, out.job_id))!.state).toBe("booting");
+		// the owner's log: who started it and what it is about
+		expect(await stubEnv.DB.prepare("SELECT created_by, brief FROM jobs WHERE id = ?").bind(out.job_id).first()).toEqual({ created_by: "owner", brief: ACQ.brief });
 
 		const again = jsonOf(await call("acquire_gpu", { ...ACQ, title: "other" }));
 		expect(again).toEqual({ job_id: out.job_id, state: "booting" });
