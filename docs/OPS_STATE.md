@@ -156,7 +156,7 @@ j_163b471deb8340ee; RunPod $0.13 total, Kie 780 credits (~$3.9; balance 9,245 af
 bed level and cuts within ~2 points (28.3 vs 28.0 changes/min). Prefs #33-34. Worker ba983d00 adds born-in-lore to the
 footage summaries. Round 6 (rigged limbs: arm cut-outs from armless edits, scripts/rig.mjs + toon.js rigDraw) j_9247bbbe79854c58 $0.031, Kie 78 credits. Rounds 7-10 restyle (chibi childhood cast, airbrushed puppets, relit by sets, busts, signs, pills; every Kie/key/rig/mix/compare step as a vf stage): r7 j_bcdbf96596be4a2f, r8 j_65d417fbc8394efd, r9 j_b1ecc1f461b34d21, r10 j_6341e7f12239463a (~$0.19 renders + ~$0.47 stages), Kie 690 credits (balance 8,555); r10 luma 74.3 vs 74.3, sat 13.4 vs 13.0, contrast 81.2 vs 78.6. Pref #37. Log: style-kits/_refine/born-in-lore/2026-12-01/. Round 11: commander rigged (armless re-rolled with the erase prompt, skill example/b4.json, 18 credits + $0.06 stages), j_ed6ee4378d024748 $0.046.
 
-**Pod stages, all compute on RunPod (2026-12-01):** owner pref #35 (replaces #13): every compute stage of every skill
+**Pod stages, all compute on RunPod (2026-12-01):** owner pref #124 (was #35, replaces #13): every compute stage of every skill
 style runs on a pod, the Mac only orchestrates, so 10+ videos in one chat never slow it. Registry style `stage` +
 `vf stage` (docs/KIT_WORKFLOW.md "Pod stages"): one pod job runs one command over an uploaded bundle and returns files
 into the job folder (no preview/approve/Drive). Worker 315eca98 (D1 migration 0008 `jobs.result_json`; routes
@@ -436,6 +436,9 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
   clips): j_c1ed4f6bf45b44e0, j_b4edf449810143cd, j_26c077b3241e44b9, j_f7f3d8f8aecc4e8f ($0.15). A 7 % layer zoom
   pushed edge cards out of the safe area: layers now push 1 % + 10 px, motion comes from the photo push/pan inside
   frames. r8 vs reference: luma 83.3/83.5, contrast 126/130, motion 7.5/7.8, sat 11.4/12.1, 20.0/21.5 changes/min.
+- Story-grammar families added to wm.js for rules 5/14/16/18/19 (checklist, term, answer, tally, sigLine, pair, portraitRow,
+  redact; chapter band text moved to x 130; photo captions shrink to fit the card; sting ignores o.name, pref #119).
+  Layout-checked on RunPod with style/example/families.js (j_6eff6d66f2084fda, j_6528fed944e24b88).
 
 ## 2026-12-04 the-washington-chronicle style (new skill style)
 - Cloned @TheWashingtonChronicle as the `the-washington-chronicle` skill (~/.claude/skills/the-washington-chronicle, synced):
