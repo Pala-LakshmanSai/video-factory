@@ -533,6 +533,9 @@ Footage previews after revise_scene showed the previous bundle on most frames: v
   S.room, comic sound words), near-black tinted boards, motes removed, each photo at most twice per video. Pref #129.
 - Host round 13 (j_6543f023a6844c93): walking people, tally grid, highlighted quote card; host on one locked framing
   (owner pref #130: no punch-ins or zooms).
+- Sound round 14 (j_d29d0ff163bc4bd6, 2026-12-05): channel sound studied on 24 windows; own synthesized kit in the
+  skill (style/sfx, scripts/audio/kit.py), hand-spotted beats with music drops into sub booms (pref #132); mix within
+  the reference spread (gap 14.5 LU, effects -7.7 dB vs voice). Final in ~/Downloads (round 14, sound design).
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
