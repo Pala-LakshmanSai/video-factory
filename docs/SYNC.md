@@ -10,7 +10,7 @@ preferences and instructions, kept current automatically. One credential: the ow
 |---|---|---|
 | Code, registry styles (`renderer/styles/`), engines, docs, `CLAUDE.md`, prompts | git (`main` on GitHub) | Claude Code: SessionStart hook fast-forwards `main`. claude.ai: CI publishes `docs/**` live (below). |
 | Owner preferences ("flatglow: captions never cover characters") | D1 table `prefs` in the control plane | Claude Code: printed into every session by the SessionStart hook, and a preference added or retired from any account while a session is open is announced with the next prompt (UserPromptSubmit hook). claude.ai: `project_brief` / `style_guide` MCP tools. Changes are instant. |
-| Skills (every `~/.claude/skills/<name>` listed under "server roots" by `vf status`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start, pushes after every turn (background). |
+| Skills (every `~/.claude/skills/<name>` listed under "server roots" by `vf status`) and `style-kits/` | file index in D1 (`sync_files`), bytes in Cloudflare R2 (bucket `video-factory-files`, on a separate Cloudflare account; older versions in GitHub release assets) | `scripts/vf` pulls on session start and again (files only, at most once a minute, background) with each prompt in an open session; pushes after every turn (background). |
 | Live instructions for claude.ai Projects (`docs/PROJECT_INSTRUCTIONS.md`), style docs (`docs/styles/*.md`), prompts | git, published to D1 table `docs` by `.github/workflows/docs-sync.yml` | `project_brief`, `style_guide` |
 | Ops facts about the live factory | `docs/OPS_STATE.md` (git) | git |
 
@@ -96,8 +96,7 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
   pulls ~0.9 GB, so on 2026-11-25 downloads stopped with 403 `AccessDenied` "download bandwidth or transaction
   (Class B) cap exceeded". Moved to R2 the same day.
 - Sessions started outside this repo (video job folders): `vf setup` adds two user-level Claude Code hooks
-  (`~/.claude/settings.json` → `~/.video-factory/hook.mjs`) that pull skill updates at session start and push skill
-  edits after each turn, silently and in the background; they do nothing inside this repo or when it is unreachable.
+  (`~/.claude/settings.json` → `~/.video-factory/hook.mjs`) that pull skill updates at session start and with each prompt (at most once a minute) and push skill edits after each turn, silently and in the background; they do nothing inside this repo or when it is unreachable.
   Those sessions see no preference text, so every style skill's SKILL.md starts with a "Live owner preferences come
   first" step (the connector's `style_guide`, or `vf prefs`); new skills must keep it. `vf hooks` re-installs them
   (needed only if the repo folder moves).
