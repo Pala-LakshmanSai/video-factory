@@ -6,6 +6,8 @@ Video Factory (repo Pala-LakshmanSai/video-factory, private) is fully set up and
 
 - Live Worker: https://video-factory.lakshmansai121.workers.dev. Since 2026-11-16 (commit 3ec4bdd) ADMISSION_ENABLED="1" is the owner's production intent (committed in wrangler.jsonc; boot timeout 10 min); FAULTS/DEV_ROUTES "0". Plain `wrangler deploy` preserves it — never deploy admission off unless asked. Sunday benchmark runs when admission is on ($2 budget). Owner gave +$5 spend authority with no further approval prompts (2026-11-16).
 - Sealed `claude` runs (gta/aviation/paper-style `run_sealed.py`) fail instantly when that CLI account hits its weekly limit: check each run.log for `rate_limit` before trusting a part, and fall back to a general-purpose subagent given the run folder's PROMPT.md (2026-11-16).
+- Cloudflare Workers Paid since 2026-12-05 (account lakshmansai121): the free plan's 100k requests/day ran out on 2026-12-04 (per-file footage upload checks); uploads now check 20 files per request and skip files confirmed in the last 20 h.
+- Style samples (2026-12-05): 27 of 29 styles in synced root `samples` (`vf samples`, list_styles links). Missing: discovery (its example plan has only test thumbnails; needs a real-photo sample), wonny (skill still being built). Registry samples are the short example plans (15-31 s).
 - Renderer image pinned by digest on Docker Hub lakshmansai121/video-renderer (owner kept Docker Hub; do not switch to GHCR).
 - Deploy order for control-plane changes: `wrangler d1 migrations apply --remote` first, then `wrangler deploy`, admission stays "0".
 - Production qualification PASSED 2026-11-16 (job j_60e660d0ac1947b0, auto done, $0.0385, pod deletion confirmed in RunPod Audit Log). Recorded in docs/SETUP.md.
