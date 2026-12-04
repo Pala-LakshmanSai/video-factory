@@ -405,3 +405,11 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 ## 2026-12-04 toyautopsy amazon v3
 - Final: job j_57d47f872e534bd7 (9.2 GPU min, $0.15), 25:35, mix -14.2 LUFS. Gap-study upgrades are in the skill (SKILL.md "Lessons 2026-12-04").
 - YouTube bot-walls RunPod IPs: YouTube fetches (yt-dlp sections, storyboards, subs) run on the Mac; all rendering, QA, sound and page measuring on pods.
+
+## 2026-12-04 good-steward gs4 trial (any-licence YouTube, NOT adopted)
+- Owner trial of looser rules on the first 10 min of a 30-min take: any-licence YouTube clips 4-6 s, slight zoom +
+  brightness, corner brackets, channel-name credit bottom-right. Rules live only in jobs/gs4/trial/ (source.py,
+  accuracy.py); pipeline and prefs still follow #94 until the owner decides.
+- RunPod job j_124aeba7a33147d1: 12.1 GPU min, $0.19; 1 h 34 min from Drive link to final (old way ~4 h).
+- Fixed on the way: bundle.sh now ships words.json; a host.mp4 cut outside host.py needs the joins tag
+  (host.py compose refuses without it); beats must start on the snapped host edge or compose flags single-frame flashes.
