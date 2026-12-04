@@ -46,6 +46,18 @@ cd control-plane && for s in RUNPOD_API_KEY RUNPOD_REGISTRY_AUTH_ID GOOGLE_CLIEN
 ```
 `RUNPOD_REGISTRY_AUTH_ID`: RunPod → Settings → Container Registry Auth → your Docker Hub `runpod-pull` entry's id.
 
+### Changing the RunPod key (or RunPod account)
+The key lives in four places; set all of them (owner, 2026-12-04):
+1. Worker: `npx wrangler secret put RUNPOD_API_KEY` (this is what renders use).
+2. GitHub: `gh secret set RUNPOD_API_KEY`, then run the `runpod-registry` workflow (Actions tab or
+   `gh workflow run runpod-registry.yml`): it registers the Docker Hub pull credential (the renderer image is private)
+   with that account as `vf-dockerhub` and prints its id; put it in `npx wrangler secret put RUNPOD_REGISTRY_AUTH_ID`.
+   A new account without it fails every pod create.
+3. Synced copy: `secrets/runpod.key` in the repo (git-ignored, synced by `vf` as root `vf-secrets`); every machine,
+   new ones included, gets it on the next pull, and `vf setup` writes `~/.runpod/config.toml` from it.
+4. This machine: `~/.runpod/config.toml` (or just run `scripts/vf setup`).
+A job whose pod creates all get RunPod 402 fails as `no_funds` with the balance (not "no capacity"): add funds.
+
 ## 4. Renderer image to Docker Hub (Phase 4)
 
 GitHub repo → Settings → Secrets and variables → Actions: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` (`gha-push`).

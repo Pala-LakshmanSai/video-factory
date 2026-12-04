@@ -386,3 +386,10 @@ views, bubbles placed off faces, stamps, effects, war maps, archive frames), `sc
 `scripts/pace.py` (cuts at scene 0.2/0.1/0.06, motion, still share). 100 s test over the Hitler voice: 19.2 cuts/min,
 motion 5.6, 22 % still frames (theirs 13-21, 4.4-7.2, 19-25 %); colour 113/128/17.6 (theirs ~112/125/18). 60 fps now
 default; 100 s renders locally in ~170 s. Log: style-kits/_refine/agent-flappy/2026-12-03/SUMMARY.md.
+
+## RunPod account switched (2026-12-04)
+Since about 2026-12-02 every "failed_no_capacity" (the good-steward Amazon, agent-flappy Hitler and spicychip jobs) was
+really RunPod 402 "balance too low": the old account's balance was -$0.002. The control plane now reports that as
+`no_funds` with the balance (b3ebbdd). The factory moved to a new RunPod account (owner's key, $50 on 2026-12-04):
+Worker `RUNPOD_API_KEY` and `RUNPOD_REGISTRY_AUTH_ID` (new `vf-dockerhub` entry, made by the `runpod-registry`
+workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.runpod/config.toml` on the Mac.

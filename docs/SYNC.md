@@ -17,7 +17,9 @@ preferences and instructions, kept current automatically. One credential: the ow
 Not synced on purpose: rendered videos and job folders (they go to Drive), YouTube reference downloads
 (`~/.cache/vf-refs`, other people's videos), dependency folders (`node_modules`, `.venv`, `venv`), and secrets, with one exception: the image skills'
 `secrets/kie.key` syncs on purpose (owner, 2026-12-01), so every machine can generate images; anyone with sync access
-can read it, and revoking a key does not take back a copy already downloaded.
+can read it, and revoking a key does not take back a copy already downloaded. The same holds for the factory's
+RunPod key, `secrets/runpod.key` in the repo (root `vf-secrets`, git-ignored, owner 2026-12-04): `vf setup` installs it
+as `~/.runpod/config.toml`; renders use the Worker's own `RUNPOD_API_KEY` (docs/SETUP.md "Changing the RunPod key").
 
 ## Commands (`scripts/vf <cmd>`, or `node scripts/vf.mjs <cmd>`)
 

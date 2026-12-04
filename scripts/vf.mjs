@@ -1338,6 +1338,20 @@ function connectMcp() {
 	run(claude, ["mcp", "add", "--transport", "http", "--scope", "user", "video-factory", `${CFG.api}/mcp`, ...(key ? ["--header", `Authorization: Bearer ${key}`] : [])], { stdio: "ignore", timeout: 60_000 });
 	return key ? "added (signed in with your access key)" : "added (Claude asks you to sign in with GitHub the first time it uses it; type /mcp if needed)";
 }
+// The factory's RunPod key syncs as secrets/runpod.key (root vf-secrets, git-ignored, owner 2026-12-04); renders use
+// the Worker's own copy (secret RUNPOD_API_KEY), this one is for runpodctl and scripts on this machine.
+function installRunpodKey() {
+	const src = join(REPO, "secrets", "runpod.key");
+	if (!existsSync(src)) return "not synced yet (secrets/runpod.key missing)";
+	const key = readFileSync(src, "utf8").trim();
+	const dir = join(homedir(), ".runpod"), cfg = join(dir, "config.toml");
+	const want = `apikey = '${key}'\napiurl = 'https://api.runpod.io/graphql'\n`;
+	if (existsSync(cfg) && readFileSync(cfg, "utf8") === want) return "up to date (~/.runpod/config.toml)";
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	writeFileSync(cfg, want, { mode: 0o600 });
+	return "installed (~/.runpod/config.toml)";
+}
+
 async function setup(state, release = () => {}) {
 	const bad = [];
 	const step = async (what, fn) => {
@@ -1375,6 +1389,8 @@ async function setup(state, release = () => {}) {
 		for (const e of rep.errors) bad.push(`sync: ${e}`);
 		for (const c of rep.conflicts ?? []) bad.push(`sync conflict: ${c} (scripts/vf resolve)`);
 	}
+
+	await step("RunPod key", () => say(`  RunPod key: ${installRunpodKey()}`));
 
 	const skills = state.roots.filter((r) => r.target.startsWith("~/.claude/skills/")).map((r) => resolveTarget(r.target));
 	const names = new Set(skills.map((s) => s.split(sep).at(-1)));
