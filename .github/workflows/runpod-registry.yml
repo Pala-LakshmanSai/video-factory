@@ -1,0 +1,27 @@
+name: runpod-registry
+# Registers the Docker Hub pull credential (the renderer image is private) with the RunPod account that the
+# repo secret RUNPOD_API_KEY belongs to, and prints the registry auth id for the Worker's RUNPOD_REGISTRY_AUTH_ID.
+# Run after switching RunPod accounts (docs/SETUP.md "Changing the RunPod key"). Idempotent: reuses an existing one.
+on:
+  workflow_dispatch:
+jobs:
+  register:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create or reuse the registry auth
+        env:
+          RP: ${{ secrets.RUNPOD_API_KEY }}
+          DU: ${{ secrets.DOCKERHUB_USERNAME }}
+          DT: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          q() { curl -sf https://api.runpod.io/graphql -H "Content-Type: application/json" -H "Authorization: Bearer $RP" -d "$1"; }
+          id=$(q '{"query":"query { myself { containerRegistryCreds { id name } } }"}' | jq -r '.data.myself.containerRegistryCreds[] | select(.name=="vf-dockerhub") | .id' | head -1)
+          if [ -z "$id" ]; then
+            body=$(jq -nc --arg u "$DU" --arg p "$DT" '{query:"mutation($i: SaveRegistryAuthInput!) { saveRegistryAuth(input: $i) { id name } }", variables:{i:{name:"vf-dockerhub", username:$u, password:$p}}}')
+            r=$(q "$body"); echo "$r" | jq -c '.errors // empty'
+            id=$(echo "$r" | jq -r '.data.saveRegistryAuth.id')
+          fi
+          test -n "$id" && test "$id" != null
+          echo "RUNPOD_REGISTRY_AUTH_ID=$id"
+          echo "RUNPOD_REGISTRY_AUTH_ID=\`$id\`" >> "$GITHUB_STEP_SUMMARY"
