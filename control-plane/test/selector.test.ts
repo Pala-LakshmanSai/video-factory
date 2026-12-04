@@ -118,6 +118,24 @@ describe("selectAndCreate against a fake RunPod", () => {
 		expect(await env.DB.prepare("SELECT COUNT(*) n FROM events WHERE kind = 'rate_limited'").first()).toEqual({ n: 1 });
 	});
 
+	it("402 (balance too low) is 'no_funds' with the balance, never 'no capacity'; one POST, no other tiers tried", async () => {
+		let posts = 0;
+		mockFetch(
+			(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "EU-RO-1": { [RTX4090]: "HIGH" }, "EU-SE-1": { [RTX4090]: "HIGH" } })) : undefined),
+			(u) => (u.includes("graphql") ? json({ data: { myself: { clientBalance: 0.42 } } }) : undefined),
+			(u, i) => (i.method === "POST" && u.includes("runpod") ? (posts++, json({ error: "Your account balance is too low to rent a pod." }, 402)) : undefined),
+		);
+		await env.DB.prepare("UPDATE jobs SET created_at = ? WHERE id = 'j1'").bind(Date.now() - 60_000).run();
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("skipped"); // new job: waits in case funds arrive
+		expect(await getJob(env.DB, "j1")).toMatchObject({ state: "provisioning", create_claim: null });
+		await env.DB.prepare("UPDATE jobs SET created_at = ? WHERE id = 'j1'").bind(Date.now() - 11 * 60_000).run();
+		expect(await selectAndCreate(env, env.DB, "j1")).toBe("no_capacity");
+		const job = (await getJob(env.DB, "j1"))!;
+		expect(job.state).toBe("failed");
+		expect(JSON.parse(job.error_json!)).toMatchObject({ code: "no_funds", message: expect.stringContaining("$0.42") });
+		expect(posts).toBe(2); // one per run: the first 402 stops the run
+	});
+
 	it("no capacity for a NEW job -> retried by the watchdog (skipped), not failed; an old one fails", async () => {
 		mockFetch(
 			(u) => (u.includes("/v2/catalog/datacenters") ? json(catalogOf({ "EU-RO-1": { [RTX4090]: "HIGH" } })) : undefined),

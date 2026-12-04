@@ -6,7 +6,7 @@ import {
 	COMPUTE_TIERS, CONSTANTS, CPU_FLAVORS, DEV_DUMMY_IMAGE, EXCLUDED_GPUS, GPU_RANK, MAX_REPLACEMENTS, REGION_TIERS, getConfig, norm,
 } from "./config";
 import { activePod, getJob, jobCost, logEvent, markDeletePending, markPodDeleted, now, randomId, sha256Hex, updateJob, type JobRow } from "./db";
-import { catalog, cpuCatalog, createPod, deletePod, lookupPodByName, type CpuType, type CreatedPod } from "./runpod";
+import { balance, catalog, cpuCatalog, createPod, deletePod, lookupPodByName, type CpuType, type CreatedPod } from "./runpod";
 import { faultArg, hasFault } from "./faults";
 import { IllegalTransition, isTerminal, transition } from "./state";
 
@@ -312,6 +312,17 @@ export async function selectAndCreate(
 			await releaseClaim(db, job.id, c);
 			await logEvent(db, job.id, "rate_limited", { tier: a.computeTier });
 			return "skipped";
+		}
+		if (!res.ok && res.status === 402) {
+			// The account cannot pay for a pod (RunPod answers 402 for every pod, every region): never call that
+			// "no capacity". Say so with the balance; a new job still waits the grace period in case funds arrive.
+			const b = await balance(env).catch(() => null);
+			const bal = b === null ? "unknown" : `$${b.toFixed(2)}`;
+			await releaseClaim(db, job.id, c);
+			await logEvent(db, job.id, "no_funds", { tier: a.computeTier, balance: b, detail: res.body });
+			if (job.dev_mode !== "bench" && job.state === "provisioning" && now() - job.created_at < NO_CAPACITY_GRACE_MS) return "skipped";
+			await failJob(env, db, job, "no_funds", `RunPod balance too low to rent a pod (balance ${bal}): add funds at runpod.io, then retry`);
+			return "no_capacity";
 		}
 		if (!res.ok) {
 			await logEvent(db, job.id, "create_failed", { tier: a.computeTier, dcs: a.dataCenterIds, ...(a.vcpuCount ? { cpu: a.cpuFlavorIds, vcpu: a.vcpuCount } : {}), status: res.status, detail: res.body });

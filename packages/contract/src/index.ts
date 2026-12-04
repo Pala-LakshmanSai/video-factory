@@ -29,6 +29,7 @@ export type Voiceover =
 /** Error codes carried in `error` (SPEC §8, §10 + Extensions). */
 export type ErrorCode =
   | "failed_no_capacity"     // SPEC §8
+  | "no_funds"               // Extension: RunPod refused every pod with 402 (account balance too low)
   | "render_errors"          // SPEC §10 "3 render errors"
   | "budget"                 // SPEC §10 "budget" / §11 max cost per job
   | "drive_auth"             // Extension
