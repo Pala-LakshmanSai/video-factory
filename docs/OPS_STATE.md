@@ -504,6 +504,10 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   (`vf stage voice` after every clean); a raw take needs cues.voiceShape (LRA 15 -> 2); every board needs a big prop.
 - Spend: RunPod ~$1.63 (stages ~$1.29, 14 renders ~$0.34), Kie ~160 credits. Worker already serves the id
   (list_styles / style_guide checked); not redeployed.
+- Slow board builds (owner, same day): host rounds 6-8 (j_6af54dd1fb0e4abe, j_2e2a27352511463f, final
+  j_d55516661485497c). New `scripts/buildscan.py`: the channel's boards hold 4-12 s and gain one element per spoken word,
+  with 0.3-2 s flash bursts between; ours went from 4 % to 27 % of board shots >= 4 s (longest 9.6 s), 22.7 vs 24
+  cuts/min, music >= 10 LU under the voice. Pref #126. Extra spend ~$0.35 RunPod.
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the

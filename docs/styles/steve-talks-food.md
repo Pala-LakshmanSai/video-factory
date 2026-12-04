@@ -35,6 +35,9 @@ follow it with wait_job as usual.
   new element every 1-2 s. Every board carries one big bright prop designed for the video (never type alone on a
   gradient: only ~14 % of the channel's frames are that flat). Dark boards are maroon, green or brown, never charcoal;
   stamps on dark boards are yellow ink (red on maroon fails contrast). A board's first element is on at frame 0.
+  Builds are slow like the channel's (pref #126): one board holds 4-12 s for one idea, only its first element is on at
+  frame 0 and every other element lands on its own spoken word (~1 a second); between builds, 0.3-2 s photo flash
+  bursts cut on single words. Never a complete board that cuts after ~2 s (`scripts/buildscan.py` checks it).
 - **Photo cards:** white-bordered, tilted -4..+4°, slow push and sideways drift, floating over the same picture blurred
   and darkened; a pill under the card, credit bottom-right.
 - **Countdown entry card** (red diagonal with #N, the item in red Anton, black date pill, hazard tape), **NEXT UP**
