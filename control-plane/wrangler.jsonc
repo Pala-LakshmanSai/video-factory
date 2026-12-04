@@ -16,6 +16,8 @@
     // Phase 4 CI output, e.g. docker.io/<user>/video-renderer:<git sha>
     "RENDERER_IMAGE": "docker.io/lakshmansai121/video-renderer@sha256:d232b18a806c1ed5e61a684bfa982840aaa857a6bec099071b70c5286956c488",
     "ALLOWED_GITHUB_LOGIN": "Pala-LakshmanSai",
+    // how the dashboard names the GitHub owner sign-in (this Mac); owner keys show under their own names
+    "OWNER_NAME": "Lakshman Mac",
     // /sync/* accepts any GitHub token that can read this (private) repo; release assets there hold synced file bytes
     "SYNC_REPO": "Pala-LakshmanSai/video-factory",
     // synced skill/kit bytes (src/blobs.ts); secrets B2_KEY_ID + B2_APP_KEY via `wrangler secret put`

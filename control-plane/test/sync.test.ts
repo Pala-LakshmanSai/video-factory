@@ -209,6 +209,14 @@ describe("what a team key may not do", () => {
 		expect(r.loose.map((l) => l.folder).sort()).toEqual(["other", "side-project"]);
 		expect(r.people.find((p) => p.id === "key:Va")).toMatchObject({ role: "va", videos: 1, steps: 2, gens: 2, machines: ["pc/va"] });
 	});
+	it("an owner key has the owner's powers", async () => {
+		const o = ((await (await req("/sync/access", { method: "POST", json: { name: "Sujal Windows", role: "owner" } })).json()) as { key: string; role: string });
+		expect(o.role).toBe("owner");
+		expect((await req("/sync/access", {}, o.key)).status).toBe(200);
+		expect((await req("/sync/usage", {}, o.key)).status).toBe(200);
+		const p = (await (await req("/sync/prefs", { json: { scope: "global", text: "owner key rule" } }, o.key)).json()) as { id: number };
+		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "x" } }, o.key)).status).toBe(200);
+	});
 	it("rejects names Windows cannot hold", () => {
 		for (const p of ["a:b", "x/CON", "nul.txt", "a?", "dir./f", "f ", "a|b"]) expect(validPath(p)).toBe(false);
 		for (const p of ["SKILL.md", "scripts/run.py", "con-test/a", "a.b.c"]) expect(validPath(p)).toBe(true);

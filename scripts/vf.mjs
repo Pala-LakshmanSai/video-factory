@@ -1145,18 +1145,18 @@ async function accessCmd(sub, name) {
 		if (r.status !== 200) throw new Error(r.json.error ?? `access list: ${r.status}`);
 		const d = (t) => (t ? new Date(t).toISOString().slice(0, 10) : "-");
 		if (!r.json.keys.length) return console.log("no access keys yet: node scripts/vf.mjs access add \"Name\"");
-		for (const k of r.json.keys) console.log(`${k.revoked_at ? "removed" : "active "}  ${k.name.padEnd(24)} ${(k.role === "read" ? "read-only" : "member").padEnd(9)}  made ${d(k.created_at)}  last used ${d(k.last_used_at)}`);
+		for (const k of r.json.keys) console.log(`${k.revoked_at ? "removed" : "active "}  ${k.name.padEnd(24)} ${(k.role === "read" ? "read-only" : k.role === "owner" ? "owner" : "member").padEnd(9)}  made ${d(k.created_at)}  last used ${d(k.last_used_at)}`);
 		return;
 	}
-	if (!name || (sub !== "add" && sub !== "remove")) throw new Error('usage: vf access add "Name" [--read-only] | vf access remove "Name" | vf access list');
+	if (!name || (sub !== "add" && sub !== "remove")) throw new Error('usage: vf access add "Name" [--read-only | --owner] | vf access remove "Name" | vf access list');
 	// --read-only: uses every style and renders, but cannot change skills, kits, samples or preferences
-	const r = await api("POST", sub === "add" ? "/sync/access" : "/sync/access/revoke", { name, ...(flag("--read-only") ? { role: "read" } : {}) });
+	const r = await api("POST", sub === "add" ? "/sync/access" : "/sync/access/revoke", { name, ...(flag("--read-only") ? { role: "read" } : flag("--owner") ? { role: "owner" } : {}) });
 	if (r.status !== 200) throw new Error(r.json.error ?? `access ${sub}: ${r.status}`);
 	if (sub === "remove") return console.log(`removed ${name}'s access: their key stops working everywhere now`);
 	const k = r.json.key;
 	// Kept this short on purpose (owner): the installer does everything else (Claude app, tools, sync, checks) and only
 	// prints "Done" when setup is complete.
-	console.log(`Access for ${name} is ready${r.json.role === "read" ? " (read-only: can make videos, cannot change styles or preferences)" : ""}. Keep this private: anyone with it gets in (until you run: node scripts/vf.mjs access remove "${name}").
+	console.log(`Access for ${name} is ready${r.json.role === "read" ? " (read-only: can make videos, cannot change styles or preferences)" : r.json.role === "owner" ? " (owner: everything the owner can do, including keys, the usage dashboard and retiring preferences)" : ""}. Keep this private: anyone with it gets in (until you run: node scripts/vf.mjs access remove "${name}").
 
 Send ${name} this message:
 ----------------------------------------------------------------

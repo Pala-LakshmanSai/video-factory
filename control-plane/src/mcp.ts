@@ -314,7 +314,7 @@ async function caller(db: D1Database): Promise<{ by: string; owner: boolean; rea
 	const login = String(getMcpAuthContext()?.props?.login ?? "");
 	if (login.startsWith("key:")) {
 		const row = await db.prepare("SELECT role FROM access_keys WHERE name = ? AND revoked_at IS NULL").bind(login.slice(4)).first<{ role: string }>();
-		return { by: login, owner: false, read: row?.role === "read" };
+		return { by: login, owner: row?.role === "owner", read: row?.role === "read" };
 	}
 	const owner = !!login && login.toLowerCase() === String(env.ALLOWED_GITHUB_LOGIN ?? "").toLowerCase();
 	return { by: owner ? "owner" : login ? `github:${login}` : "claude.ai", owner, read: false };

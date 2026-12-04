@@ -182,7 +182,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	const ciDocs = p === "/sync/docs" && req.method === "PUT" && !!docsToken && constantTimeEqual(tok, docsToken);
 	const keyUser = tok.startsWith("vfk_") ? await checkAccessKey(e.DB, tok) : null;
 	if (!ciDocs && !keyUser && !(await repoAuth(req, e))) return bad("unauthorized: send your access key, or a GitHub token with Write access to the sync repo", 401);
-	const ownerOnly = async () => !keyUser && !ciDocs && (await ownerAuth(tok, e));
+	const ownerOnly = async () => keyUser?.role === "owner" || (!keyUser && !ciDocs && (await ownerAuth(tok, e)));
 	// Who made a change: "key:<name>" for team keys, "owner" or "github" (a Write collaborator) otherwise.
 	const who = async () => (keyUser ? `key:${keyUser.name}` : (await ownerOnly()) ? "owner" : "github");
 	// Read-only keys use the factory (pull, renders, pod stages) but change nothing shared: no file commits or
@@ -234,7 +234,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			if (req.method === "GET") return Response.json({ keys: await listKeys(db) });
 			const b = await body();
-			const r = p === "/sync/access" ? await createKey(db, String(b.name ?? "").trim(), b.role === "read" ? "read" : "member") : await revokeKey(db, String(b.name ?? ""));
+			const r = p === "/sync/access" ? await createKey(db, String(b.name ?? "").trim(), b.role === "read" || b.role === "owner" ? b.role : "member") : await revokeKey(db, String(b.name ?? ""));
 			return "error" in r ? bad(r.error!) : Response.json(r);
 		}
 		if (p === "/sync/roots" && req.method === "GET") {

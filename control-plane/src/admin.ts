@@ -140,7 +140,7 @@ adminApp.get("/admin/usage/logout", () => new Response(null, { status: 303, head
 adminApp.get("/admin/usage", async (c) => {
 	if (!(await usageSession(c))) return c.html(loginPage(), 401);
 	const days = [1, 7, 30, 90].includes(Number(c.req.query("days"))) ? Number(c.req.query("days")) : 7;
-	return c.html(usagePage(await report(c.env.DB, days), days));
+	return c.html(usagePage(await report(c.env.DB, days, String((c.env as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner")), days));
 });
 
 adminApp.post("/admin/fault", async (c) => {

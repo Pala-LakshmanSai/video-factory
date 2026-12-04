@@ -84,11 +84,15 @@ const addAi = (a: Ai, k: KieRow) => {
 
 /** Everything the dashboard shows: people with roles, each video with its cost breakdown (render, pod steps, AI
  *  generations from the same job folder), and activity not tied to any video. */
-export async function report(db: D1Database, days: number) {
+export async function report(db: D1Database, days: number, ownerName = "Owner") {
 	const t = since(days);
-	const jobs = (await jobsSince(db, t)).results;
+	// the owner's own access key (this Mac's connector) is the same person as the owner's GitHub sign-in
+	const same = (id: string | null) => (id === `key:${ownerName}` ? "owner" : id);
+	const jobs = (await jobsSince(db, t)).results.map((j) => ({ ...j, created_by: same(j.created_by) }));
 	const kie = (await db.prepare("SELECT at, by, model, project, host, credits, state, prompt FROM kie_calls WHERE at > ? ORDER BY at DESC LIMIT 20000").bind(t).all<KieRow>()).results;
-	const keys = (await db.prepare("SELECT name, role, created_at, revoked_at, last_used_at FROM access_keys ORDER BY created_at").all<{ name: string; role: string; created_at: number; revoked_at: number | null; last_used_at: number | null }>()).results;
+	for (const k of kie) k.by = same(k.by)!;
+	// keys for automated checks (CI ...) are not people
+	const keys = (await db.prepare("SELECT name, role, created_at, revoked_at, last_used_at FROM access_keys WHERE name NOT LIKE 'CI %' AND name != ? ORDER BY created_at").bind(ownerName).all<{ name: string; role: string; created_at: number; revoked_at: number | null; last_used_at: number | null }>()).results;
 
 	const step = (j: JobRow) => ({ id: j.id, at: j.created_at, title: j.title, state: j.state, usd: j.cost_usd ?? 0, client: j.client });
 	const videos = jobs
@@ -129,17 +133,17 @@ export async function report(db: D1Database, days: number) {
 
 	// people: the owner, every access key (removed ones too), and anyone else seen in the period
 	const role = new Map<string, string>([["owner", "owner"]]);
-	for (const k of keys) role.set(`key:${k.name}`, k.revoked_at ? "removed" : k.role === "read" ? "va" : "team");
+	for (const k of keys) role.set(`key:${k.name}`, k.revoked_at ? "removed" : k.role === "read" ? "va" : k.role === "owner" ? "owner" : "team");
 	const person = new Map<string, { id: string; name: string; role: string; created_at: number | null; last_used_at: number | null; revoked_at: number | null; machines: Set<string>; videos: number; steps: number; gens: number; gpu_usd: number; ai_usd: number; last: number }>();
 	const of = (id: string) => {
 		if (!person.has(id)) {
 			const k = keys.find((x) => `key:${x.name}` === id);
-			person.set(id, { id, name: id === "owner" ? "You (owner)" : id.replace(/^key:/, ""), role: role.get(id) ?? (id === "unknown" ? "unknown" : "github"), created_at: k?.created_at ?? null, last_used_at: k?.last_used_at ?? null, revoked_at: k?.revoked_at ?? null, machines: new Set(), videos: 0, steps: 0, gens: 0, gpu_usd: 0, ai_usd: 0, last: k?.last_used_at ?? 0 });
+			person.set(id, { id, name: id === "owner" ? ownerName : id.replace(/^key:/, ""), role: role.get(id) ?? (id === "unknown" ? "unknown" : "github"), created_at: k?.created_at ?? null, last_used_at: k?.last_used_at ?? null, revoked_at: k?.revoked_at ?? null, machines: new Set(), videos: 0, steps: 0, gens: 0, gpu_usd: 0, ai_usd: 0, last: k?.last_used_at ?? 0 });
 		}
 		return person.get(id)!;
 	};
 	of("owner");
-	for (const k of keys) of(`key:${k.name}`);
+	for (const k of keys) if (!k.revoked_at) of(`key:${k.name}`); // removed keys show only if they did something in the period
 	for (const j of jobs) {
 		const p = of(j.created_by ?? "unknown");
 		if (j.style === "stage") p.steps++;

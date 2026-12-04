@@ -17,7 +17,7 @@ function newKey() {
 }
 
 /** The key's owner name, or null if the key is unknown or revoked. */
-export type Role = "member" | "read";
+export type Role = "member" | "read" | "owner"; // owner: the same powers as the owner's GitHub sign-in (keys, usage, retiring)
 export async function checkAccessKey(db: D1Database, key: string): Promise<{ name: string; role: Role } | null> {
 	if (!KEY_RE.test(key)) return null;
 	const h = await sha256hex(key);
@@ -29,7 +29,7 @@ export async function checkAccessKey(db: D1Database, key: string): Promise<{ nam
 /** New key for a name; replaces any earlier key for that name (the old one stops working). */
 export async function createKey(db: D1Database, name: string, role: Role = "member") {
 	if (!NAME_RE.test(name)) return { error: "name: 1-40 letters, digits, spaces or . _ @ -" };
-	if (role !== "member" && role !== "read") return { error: 'role: "member" or "read"' };
+	if (role !== "member" && role !== "read" && role !== "owner") return { error: 'role: "member", "read" or "owner"' };
 	const key = newKey();
 	await db
 		.prepare("INSERT INTO access_keys (name, key_hash, created_at, role) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at, role = excluded.role, revoked_at = NULL, last_used_at = NULL")
