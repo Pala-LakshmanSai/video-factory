@@ -293,9 +293,10 @@ async function skillDoc(db: D1Database, s: Store | null, style: string): Promise
 	const r = await s.client.fetch(`${s.base}/blobs/${row.asset.slice(3)}`, { headers });
 	return r.status === 200 || r.status === 206 ? r.text() : null;
 }
-/** Every style made in Claude Code with a skill: the synced skill folders that carry the live-preferences step. */
+/** Every style made in Claude Code with a skill, live from the sync index: a synced skill with a SKILL.md and a style/
+ *  bible (utility skills such as cut-silences have none). No hand-kept list, so a new style skill shows up on its first push. */
 async function skillStyles(db: D1Database): Promise<string[]> {
-	const r = await db.prepare("SELECT DISTINCT root FROM sync_files WHERE path = 'SKILL.md' AND sha IS NOT NULL ORDER BY root").all<{ root: string }>();
+	const r = await db.prepare("SELECT DISTINCT s.root FROM sync_files s WHERE s.path = 'SKILL.md' AND s.sha IS NOT NULL AND EXISTS (SELECT 1 FROM sync_files b WHERE b.root = s.root AND b.path LIKE 'style/%' AND b.sha IS NOT NULL) ORDER BY s.root").all<{ root: string }>();
 	return r.results.map((x) => x.root);
 }
 
@@ -319,6 +320,7 @@ export function createServer() {
 		async () =>
 			json({
 				styles: Object.entries(STYLE_REGISTRY).map(([id, s]) => ({ id, version: s.version, status: s.status, label: s.label, summary: s.summary, templates: s.templates, ...(s.blocked ? { blocked: s.blocked } : {}) })),
+				skill_styles: { made_in: "Claude Code (style \"footage\" renders them; style_guide {id} returns the skill's live SKILL.md)", ids: await skillStyles(db) },
 				new_style: "To add a new style, the user uploads the kit (.md/.zip) to the operator; it appears here as pending, then ready after its preview + final fixture pass.",
 				preferences: "Owner preferences are live: call project_brief once per chat and style_guide {style} before planning.",
 			}),
@@ -401,7 +403,7 @@ export function createServer() {
 		"acquire_gpu",
 		{
 			description:
-				"Call for a new video request once the style is known, before planning: rents a fresh GPU while you plan. style is a registry id from list_styles (e.g. \"explainer\"), not its label; style \"custom\" means per-video code: call upload_package and set scene_plan.package before submit_job; style \"footage\" (doomsday, gta, aviation, paper-style, fathom, oversimplified, toyautopsy, atrium, tactical-genius, agent-flappy, born-in-lore, meidastouch, critical-latitude, the-good-steward, consumer-exposed, neo, washington-minutes, the-washington-chronicle, steve-talks-food skill renders) takes voiceover {none: true} and the scene_plan that `vf footage` prints. Only ready styles are accepted, so call list_styles first if the user hasn't picked one. Pass a random 8-letter chat_key you make once per chat and reuse it on any repeat call (same chat -> same job). Returns {job_id, state} in under 1 s. " + NEXT.acquire,
+				"Call for a new video request once the style is known, before planning: rents a fresh GPU while you plan. style is a registry id from list_styles (e.g. \"explainer\"), not its label; style \"custom\" means per-video code: call upload_package and set scene_plan.package before submit_job; style \"footage\" (every skill style in list_styles skill_styles) takes voiceover {none: true} and the scene_plan that `vf footage` prints. Only ready styles are accepted, so call list_styles first if the user hasn't picked one. Pass a random 8-letter chat_key you make once per chat and reuse it on any repeat call (same chat -> same job). Returns {job_id, state} in under 1 s. " + NEXT.acquire,
 			inputSchema: z.object({
 				style: z.string().min(1).max(64).describe("registry id of a ready style from list_styles"),
 				title: z.string().min(1).max(200),

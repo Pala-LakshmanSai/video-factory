@@ -33,7 +33,7 @@ For flat2d videos this is enforced by `engines/flat2d/tools/qa.mjs`: packing wai
    + `tokens.json`.
 3. Write `scene_plan.json` with `"style": "custom"`, template ids = your html names, transitions cut|fade|slide,
    one job (one GPU) per video, any length.
-4. Check stills locally (render a few frames through `renderer/engine` with `stylesDir` = parent of the package).
+4. Check stills on a pod (`vf stage`; render a few frames through `renderer/engine` with `stylesDir` = parent of the package).
 5. `node scripts/pack-style.mjs <package-dir> scene_plan.json` → `.tar.gz` + `.b64` (≤ 8 MiB, no symlinks, no URLs).
 6. MCP: `upload_package {name, data_b64}` → `package_id`; `acquire_gpu {style: "custom", …}`;
    `submit_job` with `scene_plan.package = package_id`; `wait_job` preview → review → `revise_scene` if needed →
@@ -48,7 +48,7 @@ then sign in with GitHub when prompted (only the allowed login gets in).
 
 The skill styles render with their own scripts (ffmpeg/python/node) over downloaded footage, not in the Chromium
 engine. Registry style `footage` runs that same script on a pod: one GPU job per video at any length, every vCPU
-(`VF_THREADS` = the pod's CPU quota from cgroup, the command pinned to that many cores; scripts use it instead of `os.cpu_count()`). Local render stays the fallback.
+(`VF_THREADS` = the pod's CPU quota from cgroup, the command pinned to that many cores; scripts use it instead of `os.cpu_count()`). Never render locally (owner pref #124): a failed pod job is fixed and retried on RunPod.
 
 1. Make the edit as usual (doomsday: `edit.json`; others: the part's work folder with its render command).
 2. `node scripts/vf.mjs footage <job>/edit.json --plan-out <job>/cloud/scene_plan.json` (doomsday: ships only what
@@ -117,10 +117,9 @@ demucs venv on first use; `UV_TORCH_BACKEND=auto`), python3 numpy/scipy/soundfil
 | Footage download / catalog / cut | | `vf stage --job <job> --skill <id> --only footage --cmd '["python3","../skill/scripts/footage/<script>.py",...]' --get footage` |
 | Sound mix | `vf stage sound --job <job> --skill <id>` | (inside the part render / join) |
 | Blender | inside atrium's footage render, `compute:"gpu"` | |
-| Part render (`broll.mp4`) | | automatic: the sealed run writes `render.sh` and calls `render_on_pod.py` (in each run folder): pod render + `contact-sheet.jpg` back; a failing `render.sh` returns the pod's log (no local re-render); local only when RunPod is unavailable twice |
+| Part render (`broll.mp4`) | | automatic: the sealed run writes `render.sh` and calls `render_on_pod.py` (in each run folder): pod render + `contact-sheet.jpg` back; a failing `render.sh` returns the pod's log (no local re-render); if RunPod is unavailable, retry on another GPU/pod (never local, owner pref #124) |
 | Part finish | | `finish_part.py` (paper-style: mix + PREVIEW + PREVIEW-small on a pod; gta/aviation only remux, no encode) |
 | Final render | `vf footage` + MCP (above) | `vf footage --dir <job> --cmd '["python3","join_parts.py",...]'` + MCP, or a stage returning the mp4 |
 
-Stays on the Mac (light): Claude writing (shot lists, edits, sealed `claude` runs that write a part's code), a few test
-stills, contact sheets of a handful of pictures, API calls that return at once (`kie.mjs credits`), looking at previews.
-Local commands stay the fallback when RunPod is down.
+Stays on the Mac (owner pref #124): Claude writing (shot lists, edits, sealed `claude` runs that write a part's code), API calls that return at once (`kie.mjs credits`), looking at previews.
+Never run compute locally: when a pod job fails, fix the cause and retry on RunPod (bigger timeout, another GPU/pod).

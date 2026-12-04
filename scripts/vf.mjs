@@ -194,7 +194,8 @@ async function stageCmd() {
 		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
-		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : 30)), ...(opt("--compute") ? { compute: opt("--compute") } : {}) });
+		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);

@@ -5,6 +5,7 @@ Operational facts about the live factory (moved here from one machine's Claude m
 Video Factory (repo Pala-LakshmanSai/video-factory, private) is fully set up and passed one paid smoke render on 2026-11-16 (job j_6de9799ad49c49ef, RTX 4090, $0.032, 33.7 s video on Drive).
 
 - Live Worker: https://video-factory.lakshmansai121.workers.dev. Since 2026-11-16 (commit 3ec4bdd) ADMISSION_ENABLED="1" is the owner's production intent (committed in wrangler.jsonc; boot timeout 10 min); FAULTS/DEV_ROUTES "0". Plain `wrangler deploy` preserves it — never deploy admission off unless asked. Sunday benchmark runs when admission is on ($2 budget). Owner gave +$5 spend authority with no further approval prompts (2026-11-16).
+- Sealed `claude` runs (gta/aviation/paper-style `run_sealed.py`) fail instantly when that CLI account hits its weekly limit: check each run.log for `rate_limit` before trusting a part, and fall back to a general-purpose subagent given the run folder's PROMPT.md (2026-11-16).
 - Renderer image pinned by digest on Docker Hub lakshmansai121/video-renderer (owner kept Docker Hub; do not switch to GHCR).
 - Deploy order for control-plane changes: `wrangler d1 migrations apply --remote` first, then `wrangler deploy`, admission stays "0".
 - Production qualification PASSED 2026-11-16 (job j_60e660d0ac1947b0, auto done, $0.0385, pod deletion confirmed in RunPod Audit Log). Recorded in docs/SETUP.md.

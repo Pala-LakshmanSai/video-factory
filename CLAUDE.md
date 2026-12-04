@@ -48,7 +48,8 @@ the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, co
 `scripts/host.py check` before rendering, `vf footage --host`).
 
 ## Rendering
-Never reduce render parallelism to save effort: local renders go through `renderer/engine/render.ts` (`renderFinal`
+RunPod is the default and only place for renders and compute (owner pref #124): never fall back to the Mac; on a pod
+failure fix the cause and retry on RunPod. Never reduce render parallelism to save effort: local renders go through `renderer/engine/render.ts` (`renderFinal`
 sizes capture workers from the CPU count); cloud renders are one GPU job per video at any length.
 Local samples: `node renderer/tools/lab.ts sample <plan.json>`; reference comparison: `lab.ts refs` / `lab.ts compare`.
 

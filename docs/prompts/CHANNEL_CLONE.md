@@ -13,7 +13,7 @@ CHANNEL: <https://www.youtube.com/@...>
 Goal: videos in this style must feel made by the channel's own production team. Match their most popular videos
 closely in visuals, continuity, pacing, storytelling, typography, graphics, sound design and overall quality. Work on
 your own through every step and round. Ask me only once, at the start, to approve the money: Kie.ai credits and
-RunPod renders, with your estimate. Ask again only to go past that estimate or for a sign-in.
+RunPod renders, with your estimate, kept as low as still looks good (owner pref #70). Ask again only to go past that estimate or for a sign-in.
 
 0. GROUND YOURSELF
    - Run `node scripts/vf.mjs pull`. Read CLAUDE.md, docs/SYNC.md and the live preferences (`node scripts/vf.mjs prefs`).
@@ -54,6 +54,8 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
      - transitions; hook and cold open; act structure, bookends and the channel's sting position;
      - music, effects, bed level, ducking and hits;
      - what makes one frame recognisable as theirs.
+     - the picture-source mix (owner pref, global): % real footage, real photos, archive, documents/screenshots,
+       drawn graphics, 3D, AI-looking art. Write it in BRAND.md and match it; never AI where they use real footage.
    - Learn the grammar only. Never copy their logo, sting, music, scripts, characters or exact frames; every video
      designs its own cast and sets.
 
@@ -61,9 +63,13 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
    - Default for a channel clone: a SKILL style like fathom, in ~/.claude/skills/<id>/.
      - Contents: SKILL.md (steps), style/ (BRAND.md, PROMPTS.md, fonts, example/), engine/ (compositor + gfx families
        + sound mixer, copied from fathom and adapted), scripts/ (voice prep, Kie batch, bundle.sh, check_setup.py).
-     - Imagery comes from the Kie.ai API: stills `nano-banana-2-1`, clips `bytedance/v1-pro-fast-image-to-video`;
-       the key is ~/.claude/skills/fathom/secrets/kie.key. Real footage, maps, archive or code-drawn graphics come
-       from wherever the look needs them.
+     - Imagery follows the measured source mix first (a real-footage channel gets real footage only, no Kie).
+     - Imagery (owner pref #70: lowest cost that still looks good): code-drawn graphics, maps, Blender for simple
+       geometry, crops and re-framings of stills already made, real footage and archive first. Paid Kie.ai stills only
+       for what those can't reach (`nano-banana-2-1` at 1K, prefs #65/#66); stills move with free code camera moves
+       (push/pan, optional depth-map parallax on a pod). Clips (`bytedance/v1-pro-fast-image-to-video`) only for the
+       few hero shots where live motion is essential and nothing free looks good, listed in the shot plan with the
+       reason. The key is ~/.claude/skills/fathom/secrets/kie.key.
      - SKILL.md opens (right under its title) with the "Live owner preferences come first" paragraph copied from
        ~/.claude/skills/fathom/SKILL.md with the id changed: job sessions run outside this repo and only see the live
        preferences through it.
@@ -77,8 +83,8 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
      writing more.
    - Continuity first: make hero models (one still per recurring person, vehicle or object, on a plain background,
      2 variants each, pick one), then pass the hero as `refs` to every scene still and say "the same ...". Check the
-     first and last frame of every AI clip. Re-roll any clip that morphs a face, loses a part, adds scenery or
-     people; if only the end goes wrong, use its first seconds slowed, or the still with a camera push.
+     first and last frame of every AI clip. A clip that morphs a face, loses a part, adds scenery or people uses its
+     clean first seconds slowed, or falls back to the still with a camera push (free); re-roll only when neither works.
    - Code-drawn graphics (maps, monitors, boards, cards, labels) are matched to their frames by pixel and checked
      against the owner's layout rule: nothing overlaps, everything inside the safe area, contrast 4.5:1 or plates,
      labels only while fully in frame (also during camera moves).
@@ -87,7 +93,7 @@ RunPod renders, with your estimate. Ask again only to go past that estimate or f
    - Renders run on RunPod through the footage job kind. Follow fathom SKILL.md step 8: bundle.sh -> `vf footage`
      -> acquire_gpu {style:"footage"} -> submit_job -> check the 12 preview frames -> approve -> wait.
    - Every other compute step (voice timing and demucs, Kie/Suno batches, keying, maps, test stills, sound mix) runs
-     on a pod too (owner pref #35): `vf stage` (docs/KIT_WORKFLOW.md "Pod stages"). Give the new SKILL.md a
+     on a pod too (owner pref #124): `vf stage` (docs/KIT_WORKFLOW.md "Pod stages"). Give the new SKILL.md a
      "Where each step runs" section like fathom's, with this style's exact `vf stage` commands, and use them yourself.
 
 4. SAMPLE OVER THEIR OWN VOICE (an apples-to-apples test)

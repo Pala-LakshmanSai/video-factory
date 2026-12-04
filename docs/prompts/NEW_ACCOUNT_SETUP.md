@@ -10,6 +10,21 @@ with GitHub (Pala-LakshmanSai). A GitHub account with **Write** access also work
 Two parts, a few minutes each. After setup nothing needs re-pasting: preferences, instructions, styles, skills
 and kits stay in sync on their own (docs/SYNC.md).
 
+## Paste-in prompt (any Claude account, any Mac or Windows PC)
+
+Paste into Claude Code (any folder). Team members first replace the two install lines with their personal ones.
+
+```
+Set this computer up for Video Factory and check it works.
+1. If there is no Video Factory checkout here yet (default ~/video-factory), run the installer:
+   Mac: curl -fsSL https://video-factory.lakshmansai121.workers.dev/install | bash
+   Windows (PowerShell): irm https://video-factory.lakshmansai121.workers.dev/install.ps1 | iex
+   If it already exists, run `node scripts/vf.mjs setup` inside it instead. Fix everything listed under "still to fix".
+2. In the checkout run `node scripts/vf.mjs status` (no conflicts, skill roots listed), `node scripts/vf.mjs prefs`
+   (live preferences print) and `node scripts/vf.mjs stage check` (must print "RunPod path OK from this machine.").
+3. Tell me in one line what passed, then tell me to open that folder in Claude Code and trust it.
+```
+
 ## Minimal steps (4 + one check)
 
 1. **Computer:** paste your install line in Terminal (Mac) or PowerShell (Windows) (part A below). It ends with "Done".
@@ -33,13 +48,14 @@ Check (two lines, once per machine):
 - In the Project ask "what are your rules for the fathom style?": it should quote the fathom doc and the owner's
   fathom preferences.
 
-**Where the work runs (owner pref #35):** every compute stage of every style (voice timing, demucs, Kie and Suno
+**Where the work runs (owner pref #124):** every compute stage of every style (voice timing, demucs, Kie and Suno
 batches, keying, maps, test stills, sound mix, part renders, final renders) runs on RunPod through `vf stage` /
 `vf footage`; this computer only orchestrates, so 10+ videos in one chat never slow it. Pods start in about 30 s;
 up to 15 run at once and the rest queue. Machine choice, in order: CPU pods (32 then 16 vCPU) in India, Romania,
 the rest of Europe, Japan, Australia, North America; then GPU pods (RTX 4090 first, at least 8 vCPU) in secure cloud,
 then community cloud; never above $2/h. A pod that does not boot in 10 minutes is deleted and its data center
-skipped (two replacements per job). The local tools the installer adds are only the fallback when RunPod is down.
+skipped (two replacements per job). The local tools the installer adds are never used for compute (owner pref #124):
+a failed pod job is fixed and retried on RunPod.
 
 ---
 
