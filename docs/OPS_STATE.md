@@ -426,3 +426,16 @@ workflow), GitHub secret `RUNPOD_API_KEY`, synced `secrets/runpod.key`, and `~/.
 - Prefs #100-#102. Worker redeployed (version 916fcc7a; only the footage summary and acquire_gpu description; the live
   version before matched main b3ebbdd; admission "1" kept). Wikimedia rate-limits full-size downloads (429): use the
   API thumburl at 1920 px, one request at a time.
+
+## 2026-12-04 the-washington-chronicle style (new skill style)
+- Cloned @TheWashingtonChronicle as the `the-washington-chronicle` skill (~/.claude/skills/the-washington-chronicle, synced):
+  dark charcoal case-file set, serif caps cards with orange accents, PD/CC footage + official portraits with serif
+  captions, karaoke soundbites with a two-plate lower third, own dark bed 21 LU under the voice. Renders as a `footage`
+  job (bundle.sh + `vf footage`), ~2.7 GPU min / ~$0.04 for 3:15.
+- 5 sample rounds over the first 3:15 of fBpi1eqfNNg (internal only): j_9f7c708488dc43c4, j_7ad5ae57c1124a87,
+  j_12cfc49a57454164, j_302bd2c1610444e6, j_1b37de12c7b44180. Final vs reference: luma 60.0/60.1, contrast 67.9/66.1,
+  sat 8.4/12.3 (their TV studio footage, not usable), 11.1/11.1 cuts/min, -14.2/-14.2 LUFS.
+- Spend: RunPod ~$0.69 (renders + 3 sound stages + asset stages), Kie 16 credits (~$0.08). Prefs #103-105.
+- Engine fix worth porting: compositor applyGrade now clamps before writing to the Uint8Array (sat > 1 wrapped bright
+  reds to green). Same latent bug in agent-flappy, born-in-lore, consumer-exposed, atrium, oversimplified,
+  critical-latitude, steve-talks-food. Log: style-kits/_refine/the-washington-chronicle/2026-12-04/.
