@@ -206,6 +206,7 @@ when RunPod is unavailable. GPU fallback pods keep minVCPUPerGPU 8 (a 16-vCPU fi
 calls per region; reliability first).
 
 meidastouch (faceless clone of MeidasTouch, owner pref #39; skill `~/.claude/skills/meidastouch`, synced) built
+- 2026-12-04 meidastouch s2 round 2 (channel mix: footage 59 %, web pages 36 %, real X post screenshot 5 %): render j_18b3ee4935254841, 1.8 GPU min, $0.016; edit at /Volumes/KIOXIA/meidastouch-work/s2/edit.js (round 1 kept as edit-r1.js).
 2026-12-01 in 4 rounds over the first 3:15 of the reference's most-viewed video (their voice, internal test only):
 renders j_831e2a0917284928 $0.047, j_7b20b0024b264322 $0.040, j_336b18ca938448f3 $0.050, j_deb46ea15111460b $0.069;
 stages (demucs x3, Kie x2) j_8a345807c6a54e06, j_380a349cfda24910, j_8fb263fbdfc04196, j_26d710c966c047dd,
@@ -468,6 +469,27 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   "United States Capitol Dome Restoration.webm" has title cards and an interviewee (s 2, 40, 60); the 1211 Avenue of
   the Americas photos show tour buses and a news ticker. White House remarks videos carry a "TEXT POTUS" bar at the
   bottom: cam scale >= 1.35 centred y 0.38 crops it.
+- v2 (owner: "not close to their storytelling and pacing"): rebuilt people-first per BRAND.md storytelling rules / pref #121,
+  no brand (#118), no AI stills. New PD footage: Leavitt briefing Sep 9 2025, Air Force One gaggles Sep 21 + Nov 14 2025
+  (no bar), Cabinet Jul 8 2025, Turnberry Jul 27 2025; v_hearing (C-SPAN bug) dropped. v_trump.mp4 is cut to 600 s:
+  in-points past it fail the render ("FrameReader: no frames decoded"). Final j_8b3f42ce25ca4ba8 (8.8 GPU min, $0.20),
+  Drive 19R7ra9D2UJjDzkbz5H3eCbJUpOUEPxsR (anonymous download works). Measured with study.py: 14 cuts/min, median 3.3 s
+  (refs 8-11 / 3.1-4.4 s; v1 7.2 / 5.3 s). Credits: jobs/wsj-twc/credits_v2.txt.
+
+## 2026-12-04 the-washington-chronicle: first full video (Nvidia / Huang, 13:24)
+- jobs/huang-twc (own job dir; jobs/huang is a separate washington-minutes cut of the same voiceover by another session).
+  Final render j_b589fd2764c24b29 (4.1 GPU min, $0.065), -14.2 LUFS / -3.1 dBTP, delivered to ~/Downloads with a
+  credits .txt. All compute on pods (search, Kie 18 stills, 3 Commons fetches, sound x2, still check, audit) ~$0.65 + 72 Kie credits.
+- Engine fix: sound.js now ends with a two-pass linear loudnorm to -14 LUFS / -1.5 dBTP (the alimiter left mixes at -15).
+- Commons full-size downloads 429 on pods: use the 1920 px thumburl, one request every ~15 s (jobs/huang-twc/retry.py).
+- No large public portrait of Rep. John Moolenaar on Commons (only 335x410): the edit uses a name card instead.
+
+## 2026-12-04 epstein-vote (washington-minutes, owner voiceover 14:37)
+- Job jobs/epstein-vote: 195 shots, recurring prop = the bill's blank presidential signature line (sigBlock/tally/row/pair/redactPair
+  layers defined in the job's edit.js). 22 PD/CC Commons photos + 20 Kie stills (80 credits). Final render j_c2707ad22c2b4a60
+  (first render j_b302831509e14c02 had stamps over portraits and the subscribe pill over a title; fixed). RunPod ≈ $0.44 total.
+- Commons 429s on originals: originals under 1280 px fetch via the standard 500px thumb (jobs/epstein-vote/tools/wget.py logic);
+  larger ones via 1280/1920 thumbs.
 
 ## 2026-12-04 steve-talks-food: new skill style (channel clone, internal tests only)
 - Skill ~/.claude/skills/steve-talks-food (synced), work folder /Volumes/KIOXIA/steve-talks-food-work (outside git, never
@@ -479,3 +501,12 @@ a pod. Drive downloads work with `drive.usercontent.google.com/download?id=<id>&
   (`vf stage voice` after every clean); a raw take needs cues.voiceShape (LRA 15 -> 2); every board needs a big prop.
 - Spend: RunPod ~$1.63 (stages ~$1.29, 14 renders ~$0.34), Kie ~160 credits. Worker already serves the id
   (list_styles / style_guide checked); not redeployed.
+
+**good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
+talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
+compose flicker check (pref #61). Lessons: (1) `scripts/host.py cut` now cuts keep pieces in parallel (long takes were
+too slow as one filter graph). (2) Footage entries must use job-relative paths or the pod can't find them. (3) The
+compose flicker scan flags jittery handheld clips and fine weave textures next to a host cut; shifting `in` didn't help,
+swapping the shot did. (4) The job edit.js must find the engine at `../skill/engine/lib` in pod stages (bundle.sh rewrites
+it for renders only). (5) Blind sheets letterbox portrait stills; "bars" fails on stills are sheet-only. Many brand and
+generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 9.7%.
