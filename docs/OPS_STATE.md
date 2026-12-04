@@ -212,6 +212,10 @@ stages (demucs x3, Kie x2) j_8a345807c6a54e06, j_380a349cfda24910, j_8fb263fbdfc
 j_742f2b33ea3844e3 ≈ $0.34. Kie 236 credits. Log: style-kits/_refine/meidastouch/2026-12-01/. Found and fixed in
 meidastouch + fathom `engine/lib/media.js`: `-t` after `-i` cut slowed clips (`speed < 1`) short so they froze; the
 other canvas skills' media.js copies still have it (only matters when a shot uses `speed < 1`).
+2026-12-04: meidastouch rebuilt to REAL sources only (prefs #113-#115): new `M.webShot` (real page capture + highlighter),
+`scripts/scout.mjs` (pod page captures), BRAND.md source mix. Sample s2 (first 3:02 of SqxdHjwWvzk, their voice, internal):
+stages j_9247f85c7aac4a4e, j_6c2911bc5cdc45b8, j_d7b1a97cbe6d4c39, j_e3ef776d69fa4ff2, j_c2ae5f89fc0f4be6, j_4f3a386ecef848d5 (~$0.19);
+render j_a75fc2e74bbb47a4 $0.064. Work dir /Volumes/KIOXIA/meidastouch-work/s2.
 
 critical-latitude (faceless clone of Critical Latitude, prefs #44-#46; skill `~/.claude/skills/critical-latitude`,
 synced) built 2026-12-01 over the first 3:15 of the reference's most-viewed video (their voice, internal test only):
