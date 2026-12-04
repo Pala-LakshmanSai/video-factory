@@ -36,6 +36,8 @@ credited), Pexels/Pixabay/Unsplash, NASA, our own graphics, own music and AI sti
 TV/news/film/trailer/game footage, company ads, copyrighted songs, or unlicensed archive.org items; fair use only when the
 video comments on that exact item (seconds, credited, reason recorded). Videos must be original, transformative work
 under YouTube's copyright and reused-content policies. Never lower quality to comply: use a drawn card or AI still.
+Exception, good-steward only (pref #123): YouTube excerpts of any licence, 1-6 s, zoomed, brightness-shifted, overlaid and
+channel-credited on screen (the skill's `G.youtubeLook`); CC/stock clips with a verified owner play clean.
 
 ## Starting a video (owner, 2026-12-01)
 When the owner says "start" or asks for a new video, ask in order (AskUserQuestion): 1) talking-head video or the
