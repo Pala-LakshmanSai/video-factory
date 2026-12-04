@@ -36,7 +36,8 @@ as `~/.runpod/config.toml`; renders use the Worker's own `RUNPOD_API_KEY` (docs/
 | `resolve <root:path> --keep local\|remote` (or `--all`) | Settle a conflict (both machines changed the same file). The remote copy waits in `.vf/local/conflicts/`. |
 | `docs publish` | Publish docs to claude.ai now (CI does this on every push to `main`). |
 | `gc [--days 30] [--yes]` | Delete stored file versions nothing uses any more (keeps storage small). |
-| `access add "<name>"` / `access list` / `access remove "<name>"` | Owner: give a team member a personal access key (prints their Windows/Mac install line and connector steps), list keys, revoke one. |
+| `access add "<name>" [--read-only]` / `access list` / `access remove "<name>"` | Owner: give a team member a personal access key (prints their Windows/Mac install line and connector steps), list keys with their role, revoke one. A `--read-only` key makes videos with every style (pull, renders, pod stages) but cannot change skills, kits, samples or preferences. |
+| `prefs --history` | Every preference, retired ones too, with who added and who retired it (from 2026-12-05 on). |
 | `migrate-storage` | Owner, once: move stored files from GitHub release assets to the server's object storage (R2). Safe to re-run. |
 
 ## How it stays reliable
@@ -67,6 +68,7 @@ as `~/.runpod/config.toml`; renders use the Worker's own `RUNPOD_API_KEY` (docs/
 - **Git keeps flowing.** A machine with local commits it cannot push (team members have no Write access) gets them
   rebased onto new upstream commits automatically; if that does not apply cleanly, a team machine keeps them on a
   `vf-local-<time>` branch and follows main again (the owner's machine is left alone and the session-start line says so).
+- **Only the owner retires preferences** (CLI and claude.ai); team members can add them. Each preference records who added and retired it.
 - **Only the owner rewrites shared things.** Publishing docs (they include the installers), deleting a root or pointing
   it elsewhere, and storage cleanup are owner-only; a team key can add skills, preferences and file changes. Uploads
   carry their sha256 so storage refuses bytes that changed after hashing; names Windows cannot hold never sync.

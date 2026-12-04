@@ -1116,17 +1116,18 @@ async function accessCmd(sub, name) {
 		if (r.status !== 200) throw new Error(r.json.error ?? `access list: ${r.status}`);
 		const d = (t) => (t ? new Date(t).toISOString().slice(0, 10) : "-");
 		if (!r.json.keys.length) return console.log("no access keys yet: node scripts/vf.mjs access add \"Name\"");
-		for (const k of r.json.keys) console.log(`${k.revoked_at ? "removed" : "active "}  ${k.name.padEnd(24)} made ${d(k.created_at)}  last used ${d(k.last_used_at)}`);
+		for (const k of r.json.keys) console.log(`${k.revoked_at ? "removed" : "active "}  ${k.name.padEnd(24)} ${(k.role === "read" ? "read-only" : "member").padEnd(9)}  made ${d(k.created_at)}  last used ${d(k.last_used_at)}`);
 		return;
 	}
-	if (!name || (sub !== "add" && sub !== "remove")) throw new Error('usage: vf access add "Name" | vf access remove "Name" | vf access list');
-	const r = await api("POST", sub === "add" ? "/sync/access" : "/sync/access/revoke", { name });
+	if (!name || (sub !== "add" && sub !== "remove")) throw new Error('usage: vf access add "Name" [--read-only] | vf access remove "Name" | vf access list');
+	// --read-only: uses every style and renders, but cannot change skills, kits, samples or preferences
+	const r = await api("POST", sub === "add" ? "/sync/access" : "/sync/access/revoke", { name, ...(flag("--read-only") ? { role: "read" } : {}) });
 	if (r.status !== 200) throw new Error(r.json.error ?? `access ${sub}: ${r.status}`);
 	if (sub === "remove") return console.log(`removed ${name}'s access: their key stops working everywhere now`);
 	const k = r.json.key;
 	// Kept this short on purpose (owner): the installer does everything else (Claude app, tools, sync, checks) and only
 	// prints "Done" when setup is complete.
-	console.log(`Access for ${name} is ready. Keep this private: anyone with it gets in (until you run: node scripts/vf.mjs access remove "${name}").
+	console.log(`Access for ${name} is ready${r.json.role === "read" ? " (read-only: can make videos, cannot change styles or preferences)" : ""}. Keep this private: anyone with it gets in (until you run: node scripts/vf.mjs access remove "${name}").
 
 Send ${name} this message:
 ----------------------------------------------------------------
@@ -1594,6 +1595,12 @@ async function hookSessionStart() {
 				last.conflicts.slice(0, 10).join(", ") + (nc > 10 ? `, and ${nc - 10} more (node scripts/vf.mjs status)` : ""),
 		);
 	if (accessKey())
+		try { // the key's role, for hookStop (read-only keys never push) and this line
+			const info = await api("GET", "/sync/info");
+			if (info.status === 200) writeJson(join(LOCAL, "role.json"), { role: info.json.role ?? "member" });
+			if (info.json?.role === "read") lines.push("This machine has a READ-ONLY access key: make videos with every style, but changes to skills, kits and preferences stay on this machine (ask the owner to change a style).");
+		} catch {}
+	if (accessKey())
 		lines.push("This machine uses a team access key: it cannot push to git. Do not commit to the repo here; share new styles as skills (they sync by themselves) and preferences with `vf pref add`.");
 	if (last.errors?.length) lines.push(`Sync errors (${last.errors.length}; details: node scripts/vf.mjs status): ${last.errors.slice(0, 3).map((e) => e.slice(0, 160)).join("; ")}`);
 	try {
@@ -1666,6 +1673,7 @@ async function hookPrompt() {
 // the folders only once it holds the lock, so it carries every edit made meanwhile; further Stops see it queued and
 // add nothing. (The old "at most every 90 s, skip while busy" rule left a session's last edits unpushed.)
 function hookStop() {
+	if (readJson(join(LOCAL, "role.json"), {}).role === "read") return; // read-only key: nothing to share, never push
 	let queued = false;
 	try {
 		queued = process.kill(Number(readFileSync(QUEUE_F, "utf8")), 0);
@@ -1709,6 +1717,13 @@ async function main() {
 	if (cmd === "hook" && sub === "bg-pull-files") return bgPull();
 	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);
 	if (cmd === "samples") return samplesCmd();
+	if (cmd === "prefs" && flag("--history")) { // every preference, retired too, with who added / retired it
+		const r = await api("GET", "/sync/prefs?all=1");
+		const d = (t) => (t ? new Date(t).toISOString().slice(0, 10) : "");
+		for (const p of r.json.prefs.sort((a, b) => a.id - b.id))
+			console.log(`#${p.id} ${p.scope}: ${p.text.slice(0, 90)}${p.text.length > 90 ? "..." : ""}\n    added ${d(p.created_at)} by ${p.added_by ?? "(not recorded)"}${p.retired_at ? `; retired ${d(p.retired_at)} by ${p.retired_by ?? "(not recorded)"}${p.retired_reason ? ` (${p.retired_reason})` : ""}` : ""}`);
+		return;
+	}
 	if (cmd === "prefs") return console.log(await prefsText());
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {

@@ -9,6 +9,7 @@ import { BUNDLE_STYLES, STYLE_REGISTRY } from "../../packages/contract/src/style
 import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, type JobRow } from "./db";
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
+import { getMcpAuthContext } from "agents/mcp/server";
 import { b2, blobLink, footageExists, type Store } from "./blobs";
 import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
@@ -308,6 +309,17 @@ async function skillStyles(db: D1Database): Promise<string[]> {
 	return r.results.map((x) => x.root);
 }
 
+/** The connector caller: "key:<name>" (team access key, with its role) or a GitHub login. */
+async function caller(db: D1Database): Promise<{ by: string; owner: boolean; read: boolean }> {
+	const login = String(getMcpAuthContext()?.props?.login ?? "");
+	if (login.startsWith("key:")) {
+		const row = await db.prepare("SELECT role FROM access_keys WHERE name = ? AND revoked_at IS NULL").bind(login.slice(4)).first<{ role: string }>();
+		return { by: login, owner: false, read: row?.role === "read" };
+	}
+	const owner = !!login && login.toLowerCase() === String(env.ALLOWED_GITHUB_LOGIN ?? "").toLowerCase();
+	return { by: owner ? "owner" : login ? `github:${login}` : "claude.ai", owner, read: false };
+}
+
 export function createServer() {
 	const server = new McpServer(
 		{ name: "Video Factory", version: "2.0.0" },
@@ -393,7 +405,9 @@ export function createServer() {
 			inputSchema: z.object({ scope: z.string().min(1).max(40), text: z.string().min(1).max(2000) }),
 		},
 		async ({ scope, text }) => {
-			const r = await addPref(db, scope, text, "claude.ai");
+			const c = await caller(db);
+			if (c.read) return fail("read-only access: preferences can only be added by the owner or a team member");
+			const r = await addPref(db, scope, text, "claude.ai", c.by);
 			return "error" in r ? fail(r.error!) : json(r);
 		},
 	);
@@ -401,11 +415,12 @@ export function createServer() {
 	server.registerTool(
 		"retire_preference",
 		{
-			description: "Retire an owner preference by id (from project_brief/style_guide) when the user withdraws or replaces it. Kept in history.",
+			description: "Retire an owner preference by id (from project_brief/style_guide) when the user withdraws or replaces it. Kept in history. Owner only: for anyone else, tell them to ask the owner.",
 			inputSchema: z.object({ id: z.number().int().positive(), reason: z.string().max(500).default("") }),
 		},
 		async ({ id, reason }) => {
-			const r = await retirePref(db, id, reason);
+			if (!(await caller(db)).owner) return fail("owner only: only the owner can retire a preference; ask the owner");
+			const r = await retirePref(db, id, reason, "owner");
 			return "error" in r ? fail(r.error!) : json(r);
 		},
 	);

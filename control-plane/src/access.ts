@@ -17,27 +17,29 @@ function newKey() {
 }
 
 /** The key's owner name, or null if the key is unknown or revoked. */
-export async function checkAccessKey(db: D1Database, key: string): Promise<{ name: string } | null> {
+export type Role = "member" | "read";
+export async function checkAccessKey(db: D1Database, key: string): Promise<{ name: string; role: Role } | null> {
 	if (!KEY_RE.test(key)) return null;
 	const h = await sha256hex(key);
-	const row = await db.prepare("SELECT name FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL").bind(h).first<{ name: string }>();
+	const row = await db.prepare("SELECT name, role FROM access_keys WHERE key_hash = ? AND revoked_at IS NULL").bind(h).first<{ name: string; role: Role }>();
 	if (row) await db.prepare("UPDATE access_keys SET last_used_at = ? WHERE key_hash = ?").bind(Date.now(), h).run();
 	return row ?? null;
 }
 
 /** New key for a name; replaces any earlier key for that name (the old one stops working). */
-export async function createKey(db: D1Database, name: string) {
+export async function createKey(db: D1Database, name: string, role: Role = "member") {
 	if (!NAME_RE.test(name)) return { error: "name: 1-40 letters, digits, spaces or . _ @ -" };
+	if (role !== "member" && role !== "read") return { error: 'role: "member" or "read"' };
 	const key = newKey();
 	await db
-		.prepare("INSERT INTO access_keys (name, key_hash, created_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at, revoked_at = NULL, last_used_at = NULL")
-		.bind(name, await sha256hex(key), Date.now())
+		.prepare("INSERT INTO access_keys (name, key_hash, created_at, role) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_at = excluded.created_at, role = excluded.role, revoked_at = NULL, last_used_at = NULL")
+		.bind(name, await sha256hex(key), Date.now(), role)
 		.run();
-	return { name, key };
+	return { name, key, role };
 }
 
 export async function listKeys(db: D1Database) {
-	return (await db.prepare("SELECT name, created_at, revoked_at, last_used_at FROM access_keys ORDER BY name").all()).results;
+	return (await db.prepare("SELECT name, role, created_at, revoked_at, last_used_at FROM access_keys ORDER BY name").all()).results;
 }
 
 export async function revokeKey(db: D1Database, name: string) {

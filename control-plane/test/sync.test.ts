@@ -140,9 +140,19 @@ describe("what a team key may not do", () => {
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "gta2", target: "~/.claude/skills/gta" } }, key)).status).toBe(409);
 		expect((await req("/sync/roots", { method: "PUT", json: { name: "sub", target: "~/.claude/skills/gta/x" } })).status).toBe(409);
 		const p = (await (await req("/sync/prefs", { json: { scope: "global", text: "x" } }, key)).json()) as { id: number };
-		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } }, key)).status).toBe(200);
-		const row = await env.DB.prepare("SELECT retired_reason FROM prefs WHERE id = ?").bind(p.id).first<{ retired_reason: string }>();
-		expect(row!.retired_reason).toBe("old [by key:Sam]");
+		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } }, key)).status).toBe(403); // only the owner retires
+		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } }, "ci")).status).toBe(403); // a Write collaborator neither
+		expect((await req("/sync/prefs/retire", { json: { id: p.id, reason: "old" } })).status).toBe(200);
+		const row = await env.DB.prepare("SELECT added_by, retired_by, retired_reason FROM prefs WHERE id = ?").bind(p.id).first();
+		expect(row).toEqual({ added_by: "key:Sam", retired_by: "owner", retired_reason: "old" });
+		// A read-only key pulls and renders but changes nothing shared.
+		const ro = ((await (await req("/sync/access", { method: "POST", json: { name: "Ro", role: "read" } })).json()) as { key: string }).key;
+		expect((await req("/sync/files", {}, ro)).status).toBe(200);
+		expect((await (await req("/sync/info", {}, ro)).json()) as { role: string }).toMatchObject({ role: "read" });
+		expect((await req("/sync/prefs", { json: { scope: "global", text: "y" } }, ro)).status).toBe(403);
+		expect((await req("/sync/commit", { json: { changes: [] } }, ro)).status).toBe(403);
+		expect((await req("/sync/roots", { method: "PUT", json: { name: "x2", target: "~/.claude/skills/x2" } }, ro)).status).toBe(403);
+		expect((await req(`/sync/blob/${"a".repeat(64)}/upload`, { method: "POST" }, ro)).status).toBe(403);
 		expect((await req("/sync/roots?name=gta", { method: "DELETE" })).status).toBe(200); // the owner can
 		expect((await req("/sync/blobs/gc", { json: { days: 0 } })).status).toBe(400);
 	});

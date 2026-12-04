@@ -16,7 +16,7 @@ const MAX_CHANGES = 200;
 const PAGE = 1000;
 
 type E = Env & { SYNC_REPO?: string };
-export type Pref = { id: number; scope: string; text: string; source: string | null; created_at: number; retired_at?: number | null; retired_reason?: string | null };
+export type Pref = { id: number; scope: string; text: string; source: string | null; created_at: number; retired_at?: number | null; retired_reason?: string | null; added_by?: string | null; retired_by?: string | null };
 
 const bad = (msg: string, status = 400) => Response.json({ error: msg }, { status });
 
@@ -63,22 +63,22 @@ export async function listPrefs(db: D1Database, all = false): Promise<Pref[]> {
 	const r = await db.prepare(`SELECT * FROM prefs ${all ? "" : "WHERE retired_at IS NULL"} ORDER BY scope, id`).all<Pref>();
 	return r.results;
 }
-export async function addPref(db: D1Database, scope: string, text: string, source: string) {
+export async function addPref(db: D1Database, scope: string, text: string, source: string, by = "") {
 	if (!SCOPE.test(scope)) return { error: 'scope must be "global" or a style id (lowercase letters, digits, dashes)' };
 	text = text.trim();
 	if (!text || text.length > 2000) return { error: "text must be 1-2000 characters" };
 	const dup = await db.prepare("SELECT id FROM prefs WHERE scope = ? AND text = ? AND retired_at IS NULL").bind(scope, text).first<{ id: number }>();
 	if (dup) return { id: dup.id, scope, duplicate: true };
 	const r = await db
-		.prepare("INSERT INTO prefs (scope, text, source, created_at) VALUES (?, ?, ?, ?) RETURNING id")
-		.bind(scope, text, source.slice(0, 200), Date.now())
+		.prepare("INSERT INTO prefs (scope, text, source, created_at, added_by) VALUES (?, ?, ?, ?, ?) RETURNING id")
+		.bind(scope, text, source.slice(0, 200), Date.now(), by.slice(0, 80) || null)
 		.first<{ id: number }>();
 	return { id: r!.id, scope };
 }
 export async function retirePref(db: D1Database, id: number, reason: string, by = "") {
 	const r = await db
-		.prepare("UPDATE prefs SET retired_at = ?, retired_reason = ? WHERE id = ? AND retired_at IS NULL")
-		.bind(Date.now(), (reason.slice(0, 450) + (by ? ` [by ${by.slice(0, 60)}]` : "")).trim() || null, id)
+		.prepare("UPDATE prefs SET retired_at = ?, retired_reason = ?, retired_by = ? WHERE id = ? AND retired_at IS NULL")
+		.bind(Date.now(), reason.slice(0, 450).trim() || null, by.slice(0, 80) || null, id)
 		.run();
 	return r.meta.changes ? { id, retired: true } : { error: `no active preference ${id}` };
 }
@@ -180,6 +180,12 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	const keyUser = tok.startsWith("vfk_") ? await checkAccessKey(e.DB, tok) : null;
 	if (!ciDocs && !keyUser && !(await repoAuth(req, e))) return bad("unauthorized: send your access key, or a GitHub token with Write access to the sync repo", 401);
 	const ownerOnly = async () => !keyUser && !ciDocs && (await ownerAuth(tok, e));
+	// Who made a change: "key:<name>" for team keys, "owner" or "github" (a Write collaborator) otherwise.
+	const who = async () => (keyUser ? `key:${keyUser.name}` : (await ownerOnly()) ? "owner" : "github");
+	// Read-only keys use the factory (pull, renders, pod stages) but change nothing shared: no file commits or
+	// uploads, no preferences, no roots.
+	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/");
+	if (keyUser?.role === "read" && req.method !== "GET" && !renderPath) return bad("read-only access key: this machine can use the styles but not change them (ask the owner)", 403);
 	const db = e.DB;
 	const by = (req.headers.get("X-VF-Client") ?? "unknown").slice(0, 120);
 	const body = async () => {
@@ -190,7 +196,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		}
 	};
 	try {
-		if (p === "/sync/info" && req.method === "GET") return Response.json({ storage: b2(e) ? "b2" : "github", user: keyUser ? `key:${keyUser.name}` : "github" });
+		if (p === "/sync/info" && req.method === "GET") return Response.json({ storage: b2(e) ? "b2" : "github", user: keyUser ? `key:${keyUser.name}` : "github", role: keyUser?.role ?? "member" });
 		if (p.startsWith("/sync/blob/")) return blobRoute(req, b2(e), p.slice("/sync/blob/".length).split("/"));
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
@@ -211,7 +217,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			if (req.method === "GET") return Response.json({ keys: await listKeys(db) });
 			const b = await body();
-			const r = p === "/sync/access" ? await createKey(db, String(b.name ?? "").trim()) : await revokeKey(db, String(b.name ?? ""));
+			const r = p === "/sync/access" ? await createKey(db, String(b.name ?? "").trim(), b.role === "read" ? "read" : "member") : await revokeKey(db, String(b.name ?? ""));
 			return "error" in r ? bad(r.error!) : Response.json(r);
 		}
 		if (p === "/sync/roots" && req.method === "GET") {
@@ -253,12 +259,14 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p === "/sync/prefs" && req.method === "GET") return Response.json({ prefs: await listPrefs(db, url.searchParams.get("all") === "1") });
 		if (p === "/sync/prefs" && req.method === "POST") {
 			const b = await body();
-			const r = await addPref(db, String(b.scope ?? ""), String(b.text ?? ""), `cli:${by}`);
+			const r = await addPref(db, String(b.scope ?? ""), String(b.text ?? ""), `cli:${by}`, await who());
 			return "error" in r ? bad(r.error!) : Response.json(r);
 		}
 		if (p === "/sync/prefs/retire" && req.method === "POST") {
+			// Only the owner switches a rule off: team members add preferences, never remove the owner's.
+			if (!(await ownerOnly())) return bad("owner only: ask the owner to retire a preference", 403);
 			const b = await body();
-			const r = await retirePref(db, Number(b.id), String(b.reason ?? ""), keyUser ? `key:${keyUser.name}` : by);
+			const r = await retirePref(db, Number(b.id), String(b.reason ?? ""), "owner");
 			return "error" in r ? bad(r.error!, 404) : Response.json(r);
 		}
 		if (p === "/sync/docs" && req.method === "PUT") {

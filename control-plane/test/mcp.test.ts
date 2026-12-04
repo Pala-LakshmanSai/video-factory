@@ -9,7 +9,8 @@ import { RTX4090, catalogOf, json, makeEnv, mockFetch } from "./helpers";
 import { READY_STYLES, STYLE_REGISTRY } from "../../packages/contract/src/styles";
 
 const handler = createMcpHandler(createServer);
-const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
+const props: Record<string, unknown> = { login: "me" }; // the owner (helpers: ALLOWED_GITHUB_LOGIN "me")
+const ctx = { waitUntil() {}, passThroughOnException() {}, props } as unknown as ExecutionContext;
 const PROTO = "2025-06-18";
 let id = 0;
 let calls: ReturnType<typeof mockFetch>;
@@ -102,7 +103,18 @@ describe("live preferences (project_brief / style_guide / add / retire)", () => 
 		const g = jsonOf(await call("style_guide", { style: "flatglow" }));
 		expect([g.doc, g.preferences_style.length, g.preferences_global.length]).toEqual(["FLATGLOW DOC", 1, 1]);
 		expect(jsonOf(await call("add_preference", { scope: "flatglow", text: "captions never cover characters" })).duplicate).toBe(true);
+		// Only the owner retires; a team key and a read-only key cannot, and a read-only key cannot add either.
+		await stubEnv.DB.prepare("INSERT INTO access_keys (name, key_hash, created_at, role) VALUES ('Sam', 'h1', 1, 'member'), ('Ro', 'h2', 1, 'read')").run();
+		props.login = "key:Sam";
+		expect((await call("retire_preference", { id: a.id, reason: "x" })).isError).toBe(true);
+		expect(jsonOf(await call("add_preference", { scope: "global", text: "team rule" })).id).toBeGreaterThan(0);
+		props.login = "key:Ro";
+		expect((await call("add_preference", { scope: "global", text: "ro rule" })).isError).toBe(true);
+		props.login = "me";
+		const who = await stubEnv.DB.prepare("SELECT text, added_by FROM prefs ORDER BY id").all<{ text: string; added_by: string }>();
+		expect(who.results.map((r) => r.added_by)).toEqual(["owner", "owner", "key:Sam"]);
 		jsonOf(await call("retire_preference", { id: a.id, reason: "replaced" }));
+		expect((await stubEnv.DB.prepare("SELECT retired_by FROM prefs WHERE id = ?").bind(a.id).first<{ retired_by: string }>())!.retired_by).toBe("owner");
 		expect(jsonOf(await call("style_guide", { style: "flatglow" })).preferences_style).toEqual([]);
 		expect((await call("add_preference", { scope: "Bad Scope", text: "x" })).isError).toBe(true);
 	});
