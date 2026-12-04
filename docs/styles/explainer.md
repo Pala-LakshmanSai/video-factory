@@ -1,4 +1,13 @@
 # Style: `explainer`
+> **Copyright and YouTube policy (owner prefs #94, #95, a BLOCKER):** never put copyrighted third-party content in a
+> video. Use only verified public domain, Creative Commons that allows commercial use and changes (CC BY / BY-SA / CC0,
+> uploader owns it, credited), licensed stock (Pexels, Pixabay, Unsplash), NASA, our own drawn graphics, our own music
+> (pref #84) and AI stills. Never a standard-licence YouTube clip, TV/news/film/trailer/game footage, a company's ad or
+> promo, a copyrighted song, or an archive.org item without a clear PD/CC licence. Only exception: fair use where the
+> video comments on that exact item, a few seconds, credited, recorded with the reason. Follow YouTube's copyright and
+> reused-content policies: the video must be our own original, transformative work (our narration, our edit, our
+> graphics), never a re-upload or compilation of others' material, so it stays monetizable and free of Content ID
+> claims. Where no free footage exists, use a drawn card or an AI still; never lower quality to comply (pref #95).
 
 Clean, friendly, educational. Warm off-white background, dark ink text, one blue accent, Inter throughout, soft slide-up entrances. Built for 16:9 (`1920x1080`) teaching videos; it also renders correctly at `1080x1920`.
 

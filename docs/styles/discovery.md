@@ -1,4 +1,13 @@
 # Style: `discovery`
+> **Copyright and YouTube policy (owner prefs #94, #95, a BLOCKER):** never put copyrighted third-party content in a
+> video. Use only verified public domain, Creative Commons that allows commercial use and changes (CC BY / BY-SA / CC0,
+> uploader owns it, credited), licensed stock (Pexels, Pixabay, Unsplash), NASA, our own drawn graphics, our own music
+> (pref #84) and AI stills. Never a standard-licence YouTube clip, TV/news/film/trailer/game footage, a company's ad or
+> promo, a copyrighted song, or an archive.org item without a clear PD/CC licence. Only exception: fair use where the
+> video comments on that exact item, a few seconds, credited, recorded with the reason. Follow YouTube's copyright and
+> reused-content policies: the video must be our own original, transformative work (our narration, our edit, our
+> graphics), never a re-upload or compilation of others' material, so it stays monetizable and free of Content ID
+> claims. Where no free footage exists, use a drawn card or an AI still; never lower quality to comply (pref #95).
 
 Calm, real-media documentary for an older (55+) audience watching on a TV: archival photos and footage stills under one warm grade with slow eased camera moves, vignette and still grain; dark satellite-style maps with pulsing gold pins and drawn routes; then/now split reveals; big readable place / date / fact text in cream and gold on dark panels (nothing in the bottom 12 %); title, chapter and quote cards in Noto Serif capitals; Inter for information text. Built for `1920x1080` (the look is specified at 1080p and scales); `1080x1920` renders but is not the target.
 

@@ -1,4 +1,13 @@
 # Style: `stickman`
+> **Copyright and YouTube policy (owner prefs #94, #95, a BLOCKER):** never put copyrighted third-party content in a
+> video. Use only verified public domain, Creative Commons that allows commercial use and changes (CC BY / BY-SA / CC0,
+> uploader owns it, credited), licensed stock (Pexels, Pixabay, Unsplash), NASA, our own drawn graphics, our own music
+> (pref #84) and AI stills. Never a standard-licence YouTube clip, TV/news/film/trailer/game footage, a company's ad or
+> promo, a copyrighted song, or an archive.org item without a clear PD/CC licence. Only exception: fair use where the
+> video comments on that exact item, a few seconds, credited, recorded with the reason. Follow YouTube's copyright and
+> reused-content policies: the video must be our own original, transformative work (our narration, our edit, our
+> graphics), never a re-upload or compilation of others' material, so it stays monetizable and free of Content ID
+> claims. Where no free footage exists, use a drawn card or an AI still; never lower quality to comply (pref #95).
 
 Stickman Explainer: flat vector stick figures (round heads, thick limbs, a hoodie hero with rim light) on simple one-light sets, a cinematic 2:1 letterbox (black bars top and bottom), gold numbers on a navy void, dark label pills that pop in, a gold "WHAT IF YOU COULD / ___?" title card. Fast: a cut on every sentence. Drawn in code on a canvas (the Stickman Explainer kit), Inter ExtraBold for all text. **16:9 only** (`1920x1080`); at 9:16 the 16:9 picture is shown with black above and below.
 
