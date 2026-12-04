@@ -119,5 +119,7 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
   (`~/.video-factory/kie.json`, written at session start); the Worker adds the factory's `KIE_API_KEY` secret and logs
   every paid call in `kie_calls` (who, when, model, project folder, prompt);
 - every job records `created_by` and `brief` (MCP `acquire_gpu` requires `brief`; `vf stage --brief`).
-The owner reads it all with `vf usage`, or live in the browser at `<factory>/admin/usage` (GitHub sign-in, owner only;
+The owner reads it all with `vf usage`, or live in the browser at `<factory>/admin/usage` (its own password, owner only, not GitHub; the Worker keeps only
+a PBKDF2 hash in secret USAGE_PASSWORD_HASH: to change it run `node -e` with pbkdf2Sync(pw, salt, 100000, 32, "sha256")
+as "pbkdf2$100000$<salt hex>$<hash hex>" piped to `wrangler secret put USAGE_PASSWORD_HASH`, which also signs everyone out;
 each person's videos, pod steps, briefs, GPU cost and AI generations, reloads every 5 min). Members (owner's team) keep the key files and call Kie directly.

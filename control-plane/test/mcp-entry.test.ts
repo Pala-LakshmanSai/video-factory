@@ -97,7 +97,7 @@ describe("routing", () => {
 	});
 
 	it("/admin*, /callback/admin and /dev/* go to the admin app", async () => {
-		for (const p of ["/admin", "/admin/status", "/admin/pods", "/admin/usage"]) {
+		for (const p of ["/admin", "/admin/status", "/admin/pods"]) {
 			const r = await req(p);
 			expect([p, r.status, r.headers.get("location")]).toEqual([p, 302, "/admin/login"]);
 		}
@@ -111,14 +111,25 @@ describe("routing", () => {
 		expect(dev.headers.get("location")).toContain("/admin/login");
 	});
 
-	it("/admin/usage shows the owner who made what, escaped", async () => {
-		const exp = Date.now() + 60_000;
-		const k = await crypto.subtle.importKey("raw", new TextEncoder().encode("k"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-		const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`me|${exp}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+	it("/admin/usage: its own password (not GitHub), then shows who made what, escaped", async () => {
+		// "pw-test" with salt 00..0f, 1000 iterations
+		const salt = "000102030405060708090a0b0c0d0e0f";
+		const k = await crypto.subtle.importKey("raw", new TextEncoder().encode("pw-test"), "PBKDF2", false, ["deriveBits"]);
+		const h = [...new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array([...Array(16).keys()]), iterations: 1000 }, k, 256))].map((b) => b.toString(16).padStart(2, "0")).join("");
+		e = { ...e, USAGE_PASSWORD_HASH: `pbkdf2$1000$${salt}$${h}` } as Env;
+		const page = await req("/admin/usage");
+		expect([page.status, await page.text()]).toEqual([401, expect.stringContaining("type=password")]); // no GitHub redirect
+		const form = (pw: string) => req("/admin/usage/login", { method: "POST", body: new URLSearchParams({ password: pw }) });
+		expect((await form("wrong")).status).toBe(401);
+		const ok = await form("pw-test");
+		expect(ok.status).toBe(303);
+		const cookie = ok.headers.get("set-cookie")!.split(";")[0];
+		expect(ok.headers.get("set-cookie")).toMatch(/Path=\/admin\/usage; HttpOnly; Secure; SameSite=Strict/);
+		expect((await req("/admin/status", { headers: { Cookie: cookie } })).status).toBe(302); // the password opens only this page
 		await createKey(e.DB, "Va", "read");
 		await e.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, brief, cost_usd, created_at, updated_at) VALUES ('j_u1', 'u1', 'done', 'Titanic <b>', 'footage', '{}', 60, 'key:Va', 'Why the ship sank', 0.42, ?, ?)").bind(Date.now(), Date.now()).run();
 		await e.DB.prepare("INSERT INTO kie_calls (at, by, path, model, project, status) VALUES (?, 'key:Va', 'api/v1/jobs/createTask', 'nano-banana', 'jobs/titanic', 200)").bind(Date.now()).run();
-		const html = await (await req("/admin/usage", { headers: { Cookie: `vf_admin=${encodeURIComponent(`me|${exp}|${sig}`)}` } })).text();
+		const html = await (await req("/admin/usage", { headers: { Cookie: cookie } })).text();
 		for (const x of ["key:Va", ">VA<", "Titanic &#60;b&#62;", "Why the ship sank", "$0.42", "jobs/titanic", "nano-banana"]) expect(html).toContain(x);
 	});
 
