@@ -540,6 +540,10 @@ Footage previews after revise_scene showed the previous bundle on most frames: v
 - Sound round 14 (j_d29d0ff163bc4bd6, 2026-12-05): channel sound studied on 24 windows; own synthesized kit in the
   skill (style/sfx, scripts/audio/kit.py), hand-spotted beats with music drops into sub booms (pref #132); mix within
   the reference spread (gap 14.5 LU, effects -7.7 dB vs voice). Final in ~/Downloads (round 14, sound design).
+- Sound rounds 15-16 (j_47902946f1234610, j_497e6c840c8b4215, 2026-12-05): CLAP study of their effect families;
+  kit v2 = Mixkit sources ranked by CLAP + EQ-matched (scripts/audio/kit2.py), dark-pluck Suno bed with a gentler
+  musicShape, audit.py (demucs+REPET+CLAP) for every final. Pref #139 replaces #132. Bed CLAP 0.86 vs their 0.92.
+  Finals in ~/Downloads (round 15, sound kit v2; round 16, sound matched to the channel). Studies ~$2.4 RunPod.
 
 **good-steward gs5 (2026-12-04):** "12 Jeans Brands to Put Back (and 5 That Still Make Real Denim)", 22:46, owner's
 talking-head take. Final job j_1039030cb8ca4c82 (19.8 GPU min, $0.32); earlier j_15d71981b1254236 failed 3x on the
