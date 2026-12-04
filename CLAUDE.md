@@ -55,7 +55,7 @@ the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, co
 Before giving an install line or key, ask (AskUserQuestion) whether it is for a VA or for the owner/a team member.
 VA: `node scripts/vf.mjs access add "<name>" --read-only` (every style, no changes to styles/kits/preferences, no API keys:
 Kie runs through the factory and is logged). Member: the same without `--read-only`. What each person made:
-`node scripts/vf.mjs usage` (docs/SYNC.md "VAs").
+`node scripts/vf.mjs usage`, or the live dashboard https://video-factory.lakshmansai121.workers.dev/admin/usage (docs/SYNC.md "VAs").
 
 ## Rendering
 RunPod is the default and only place for renders and compute (owner pref #124): never fall back to the Mac; on a pod

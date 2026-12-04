@@ -8,6 +8,7 @@ import { selectAndCreate } from "./selector";
 import { acquireGpu } from "./mcp";
 import { PendingCmdBusy, armFault } from "./faults";
 import { now, randomId } from "./db";
+import { usage } from "./usage";
 
 type Ctx = { Bindings: Env };
 export const adminApp = new Hono<Ctx>();
@@ -87,6 +88,53 @@ adminApp.get("/admin/status", async (c) => {
 <style>body{font:14px system-ui;margin:24px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}</style>
 <h1>Video Factory</h1><p>Spend today (UTC): <b>$${(spend?.usd ?? 0).toFixed(2)}</b></p>
 <h2>Live pods (${pods.length})</h2>${table(pods)}<h2>Jobs (live + last 24 h)</h2>${table(jobs)}`);
+});
+
+// Who made what (owner, 2026-12-05): every video and pod step each person started, with its brief, and their Kie.ai
+// generations by project folder. Live from D1 on every load (reloads itself every 5 min); ?days=N, ?steps=0 hides pod steps.
+adminApp.get("/admin/usage", async (c) => {
+	const days = Math.max(1, Math.min(365, Number(c.req.query("days")) || 7));
+	const steps = c.req.query("steps") !== "0";
+	const u = await usage(c.env.DB, days);
+	const roles = new Map(((await c.env.DB.prepare("SELECT name, role FROM access_keys WHERE revoked_at IS NULL").all<{ name: string; role: string }>()).results).map((r) => [`key:${r.name}`, r.role === "read" ? "VA" : "team"]));
+	type J = { id: string; created_at: number; created_by: string | null; title: string; brief: string | null; style: string; state: string; cost_usd: number | null };
+	type K = { by: string; project: string | null; model: string | null; calls: number; first_at: number; last_at: number };
+	const jobs = (u.jobs as J[]).filter((j) => steps || j.style !== "stage");
+	const name = (b: string | null) => b ?? "not recorded (before 5 Dec)";
+	const kind = (b: string | null) => (b === "owner" ? "owner" : b ? (roles.get(b) ?? (b.startsWith("key:") ? "removed key" : "github")) : "");
+	const people = new Map<string, { jobs: number; videos: number; usd: number; kie: number; last: number }>();
+	const of = (b: string) => people.get(b) ?? people.set(b, { jobs: 0, videos: 0, usd: 0, kie: 0, last: 0 }).get(b)!;
+	for (const j of u.jobs as J[]) {
+		const p = of(name(j.created_by));
+		p.jobs++;
+		if (j.style !== "stage") p.videos++;
+		p.usd += j.cost_usd ?? 0;
+		p.last = Math.max(p.last, j.created_at);
+	}
+	for (const k of u.kie as K[]) {
+		const p = of(k.by);
+		p.kie += k.calls;
+		p.last = Math.max(p.last, k.last_at);
+	}
+	const t = (ms: number) => `<time data-t="${ms}">${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC</time>`;
+	const link = (d: number, s: boolean) => `?days=${d}${s ? "" : "&steps=0"}`;
+	const cards = [...people].sort((a, b) => b[1].last - a[1].last).map(([n, p]) => `<div class=card><div class=who>${esc(n)} <span class=tag>${esc(kind(n.startsWith("not ") ? null : n))}</span></div>
+<div class=nums><span><b>${p.videos}</b> videos</span><span><b>${p.jobs - p.videos}</b> pod steps</span><span><b>${p.kie}</b> AI images/clips</span><span><b>$${p.usd.toFixed(2)}</b> GPU</span></div><div class=muted>last active ${t(p.last)}</div></div>`).join("");
+	const jobRows = jobs.map((j) => `<tr><td>${t(j.created_at)}</td><td>${esc(name(j.created_by))} <span class=tag>${esc(kind(j.created_by))}</span></td><td>${j.style === "stage" ? "pod step" : esc(j.style)}</td><td><b>${esc(j.title)}</b>${j.brief ? `<div class=muted>${esc(j.brief)}</div>` : ""}</td><td>${esc(j.state)}</td><td class=r>$${(j.cost_usd ?? 0).toFixed(2)}</td></tr>`).join("");
+	const kieRows = (u.kie as K[]).map((k) => `<tr><td>${t(k.last_at)}</td><td>${esc(k.by)} <span class=tag>${esc(kind(k.by))}</span></td><td>${esc(k.project ?? "")}</td><td>${esc(k.model ?? "")}</td><td class=r>${k.calls}</td><td>${t(k.first_at)}</td></tr>`).join("");
+	return c.html(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><meta http-equiv=refresh content=300><title>Who made what - Video Factory</title>
+<style>body{font:14px/1.45 system-ui,sans-serif;margin:0;padding:24px;background:#f6f7f9;color:#1b1f24}h1{margin:0 0 4px;font-size:22px}h2{margin:28px 0 8px;font-size:16px}
+.muted{color:#5b6470;font-size:12.5px}.bar a{margin-right:10px;color:#0b57d0}.bar a.on{font-weight:700;color:#1b1f24;text-decoration:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}.card{background:#fff;border:1px solid #dfe3e8;border-radius:8px;padding:12px 14px}
+.who{font-weight:600;margin-bottom:6px}.nums{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:4px}.tag{font-size:11px;font-weight:600;background:#eef1f4;color:#3b4450;border-radius:4px;padding:1px 6px;vertical-align:1px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dfe3e8}th,td{padding:7px 10px;border-bottom:1px solid #eceff2;text-align:left;vertical-align:top}th{font-size:12px;color:#5b6470;background:#fafbfc;position:sticky;top:0}.r{text-align:right;white-space:nowrap}td:first-child{white-space:nowrap}</style>
+<h1>Who made what</h1><div class=muted>Live from the factory database; this page reloads every 5 minutes. Times in your time zone.</div>
+<p class=bar>Last <a class="${days === 1 ? "on" : ""}" href="${link(1, steps)}">day</a><a class="${days === 7 ? "on" : ""}" href="${link(7, steps)}">7 days</a><a class="${days === 30 ? "on" : ""}" href="${link(30, steps)}">30 days</a><a class="${days === 90 ? "on" : ""}" href="${link(90, steps)}">90 days</a>
+ | <a href="${link(days, !steps)}">${steps ? "hide pod steps" : "show pod steps"}</a></p>
+<div class=cards>${cards || "<p>No activity.</p>"}</div>
+<h2>Videos and pod steps (${jobs.length})</h2><table><tr><th>When</th><th>Who</th><th>Style</th><th>Title and brief</th><th>State</th><th class=r>GPU</th></tr>${jobRows || "<tr><td colspan=6>none</td></tr>"}</table>
+<h2>AI images, clips and music through the factory (VA machines)</h2><table><tr><th>Last</th><th>Who</th><th>Project folder</th><th>Model</th><th class=r>Count</th><th>First</th></tr>${kieRows || "<tr><td colspan=6>none yet</td></tr>"}</table>
+<script>for(const e of document.querySelectorAll("time[data-t]"))e.textContent=new Date(+e.dataset.t).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})</script>`);
 });
 
 adminApp.post("/admin/fault", async (c) => {

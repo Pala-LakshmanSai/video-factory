@@ -97,7 +97,7 @@ describe("routing", () => {
 	});
 
 	it("/admin*, /callback/admin and /dev/* go to the admin app", async () => {
-		for (const p of ["/admin", "/admin/status", "/admin/pods"]) {
+		for (const p of ["/admin", "/admin/status", "/admin/pods", "/admin/usage"]) {
 			const r = await req(p);
 			expect([p, r.status, r.headers.get("location")]).toEqual([p, 302, "/admin/login"]);
 		}
@@ -109,6 +109,17 @@ describe("routing", () => {
 		const dev = await req("/admin/dev/acquire", { method: "POST" });
 		expect(dev.status).toBe(302); // dev route sits behind the GitHub admin sign-in
 		expect(dev.headers.get("location")).toContain("/admin/login");
+	});
+
+	it("/admin/usage shows the owner who made what, escaped", async () => {
+		const exp = Date.now() + 60_000;
+		const k = await crypto.subtle.importKey("raw", new TextEncoder().encode("k"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+		const sig = [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(`me|${exp}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+		await createKey(e.DB, "Va", "read");
+		await e.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, brief, cost_usd, created_at, updated_at) VALUES ('j_u1', 'u1', 'done', 'Titanic <b>', 'footage', '{}', 60, 'key:Va', 'Why the ship sank', 0.42, ?, ?)").bind(Date.now(), Date.now()).run();
+		await e.DB.prepare("INSERT INTO kie_calls (at, by, path, model, project, status) VALUES (?, 'key:Va', 'api/v1/jobs/createTask', 'nano-banana', 'jobs/titanic', 200)").bind(Date.now()).run();
+		const html = await (await req("/admin/usage", { headers: { Cookie: `vf_admin=${encodeURIComponent(`me|${exp}|${sig}`)}` } })).text();
+		for (const x of ["key:Va", ">VA<", "Titanic &#60;b&#62;", "Why the ship sank", "$0.42", "jobs/titanic", "nano-banana"]) expect(html).toContain(x);
 	});
 
 	it("everything else goes to the OAuth provider / GitHub handler", async () => {
