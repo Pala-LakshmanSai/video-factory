@@ -30,6 +30,13 @@ Text boxes (owner pref #92, blocker): every plate/card/tag/bubble is sized from 
 both axes with equal padding (within 4 px), never touching or crossing the box edge, no offset/heavy shadow. Check each
 text card on an extracted still before rendering and in the render audit.
 
+## Copyright and YouTube policy (owner prefs #94, #95, blocker)
+No copyrighted third-party content in any video: only verified public domain, CC BY / BY-SA / CC0 (uploader owns it,
+credited), Pexels/Pixabay/Unsplash, NASA, our own graphics, own music and AI stills. Never standard-licence YouTube,
+TV/news/film/trailer/game footage, company ads, copyrighted songs, or unlicensed archive.org items; fair use only when the
+video comments on that exact item (seconds, credited, reason recorded). Videos must be original, transformative work
+under YouTube's copyright and reused-content policies. Never lower quality to comply: use a drawn card or AI still.
+
 ## Starting a video (owner, 2026-12-01)
 When the owner says "start" or asks for a new video, ask in order (AskUserQuestion): 1) talking-head video or the
 usual voiceover/script, 2) which style (every ready registry style + every skill style, critical-latitude included),
