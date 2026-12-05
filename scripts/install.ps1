@@ -266,7 +266,7 @@ function Install-VideoFactory {
 
 try { Install-VideoFactory } catch {
 	Write-Host "`n$($_.Exception.Message)" -ForegroundColor Red
-	Write-Host 'Setup stopped before the end. Fix what is shown above if you can, then run the same line again:' -ForegroundColor Red
+	Write-Host 'Setup stopped before the end. Run the same line again: it picks up where it stopped and fixes what it can by itself.' -ForegroundColor Red
 	Write-Host '  irm https://video-factory.lakshmansai121.workers.dev/install.ps1 | iex'
 	if ($env:VF_CI) { exit 1 }
 }

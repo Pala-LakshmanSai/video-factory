@@ -45,6 +45,22 @@ vfB status | grep -q "CONFLICT $ROOT:gone.txt" || fail "stale copy of a deleted 
 vfA pull >/dev/null; [ ! -e "$M/$DIR/gone.txt" ] || fail "deleted file resurrected"
 vfB resolve "$ROOT:gone.txt" --keep remote >/dev/null; [ ! -e "$B/$DIR/gone.txt" ] || fail "resolve --keep remote kept a deleted file"
 
+# a fresh machine (project folder deleted, ~/.claude/skills kept) with an outdated copy of a changed file: the shared
+# version wins, the old copy is backed up, no conflict
+echo old > "$M/$DIR/kept.txt"; vfA push >/dev/null; vfB pull >/dev/null
+echo new > "$M/$DIR/kept.txt"; vfA push >/dev/null
+rm -f "$B"/.vf/local/state*.json; vfB pull >/dev/null
+[ "$(cat "$B/$DIR/kept.txt")" = new ] || fail "fresh machine kept an outdated copy"
+[ "$(cat "$B/.vf/local/replaced/$ROOT/kept.txt")" = old ] || fail "outdated copy not backed up"
+vfB status | grep -q "CONFLICT $ROOT:kept.txt" && fail "outdated copy on a fresh machine reported as a conflict"
+
+# a conflict held for a file this machine never synced (left by an older vf) clears itself on the next pull
+echo older > "$B/$DIR/kept.txt"
+node -e 'const f=process.argv[1],k=process.argv[2]+"\u0000kept.txt",s=JSON.parse(require("fs").readFileSync(f));s.conflicts[k]=s.files[k].sha;delete s.files[k];require("fs").writeFileSync(f,JSON.stringify(s))' "$(ls "$B"/.vf/local/state*.json)" "$ROOT"
+vfB pull >/dev/null
+[ "$(cat "$B/$DIR/kept.txt")" = new ] || fail "old unsynced conflict not cleared by pull"
+vfB status | grep -q "CONFLICT $ROOT:kept.txt" && fail "old unsynced conflict still listed"
+
 # state that missed a commit (server already has the local content) + a new file in the same commit: no false
 # conflict, and the stale entry does not block the new file
 node -e 'const f=process.argv[1],s=JSON.parse(require("fs").readFileSync(f));s.files[process.argv[2]+"\u0000a.txt"].sha="0".repeat(64);require("fs").writeFileSync(f,JSON.stringify(s))' "$(ls "$B"/.vf/local/state*.json)" "$ROOT"

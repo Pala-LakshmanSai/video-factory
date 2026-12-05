@@ -12,7 +12,7 @@
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
-	chmodSync, closeSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openAsBlob, openSync,
+	chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openAsBlob, openSync,
 	linkSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { open as fsOpen } from "node:fs/promises";
@@ -791,6 +791,13 @@ async function fetchRoots(state) {
 async function pull(state) {
 	const report = { git: flag("--files-only") ? "git: not checked (mid-session pull)" : gitFastForward(), downloaded: 0, bytes: 0, deleted: 0, conflicts: [], errors: [] };
 	let roots = await fetchRoots(state);
+	// Conflicts held for files this machine never synced (a set-up-again machine, before the fresh-state rule below
+	// existed) are outdated copies, not edits: list everything again so the rule replaces them (old copies backed up).
+	const unsynced = Object.keys(state.conflicts).filter((k) => !state.files[k] && state.conflicts[k] !== "deleted");
+	if (unsynced.length) {
+		for (const k of unsynced) delete state.conflicts[k];
+		state.ver = 0;
+	}
 	// in a worktree, point its @repo folders (style-kits/) at the main checkout's synced copy
 	if (REPO !== MAIN)
 		for (const r of roots.values()) {
@@ -836,7 +843,16 @@ async function pull(state) {
 		// remote unchanged since our last sync (e.g. our own commit): local edits wait for push. With no record (fresh state),
 		// a local file against a deletion is a conflict, not "unchanged": a stale copy must not resurrect a deleted file.
 		if (old && old.sha === r.sha) return;
-		const unchangedLocally = local === null ? true : old?.sha === local;
+		// No record of this file (a fresh state: new machine, or the project folder was deleted and set up again while
+		// ~/.claude/skills kept old copies): the shared version wins and the local copy is backed up, not a conflict.
+		const stale = !old && local !== null && remote; // a deletion elsewhere stays a conflict (below)
+		if (stale) {
+			const bak = join(LOCAL, "replaced", r.root, r.path);
+			mkdirSync(dirname(bak), { recursive: true });
+			copyFileSync(abs, bak);
+			report.replaced = (report.replaced ?? 0) + 1;
+		}
+		const unchangedLocally = local === null || stale ? true : old?.sha === local;
 		if (!unchangedLocally) {
 			// both sides changed: keep the local file, park the remote copy, wait for `vf resolve`
 			state.conflicts[k] = r.sha ?? "deleted";
@@ -1454,9 +1470,11 @@ async function setup(state, release = () => {}) {
 	const rep = noSync ? null : await step("sync", () => pull(state));
 	release(); // the rest (npm, browsers, models) can take long: let sessions sync meanwhile
 	if (rep) {
-		say(`  ${rep.git}; ${rep.downloaded} file(s) downloaded (${fmtB(rep.bytes)})`);
+		say(`  ${rep.git}; ${rep.downloaded} file(s) downloaded (${fmtB(rep.bytes)})${rep.replaced ? `; ${rep.replaced} outdated local file(s) replaced (old copies in .vf/local/replaced)` : ""}`);
 		for (const e of rep.errors) bad.push(`sync: ${e}`);
-		for (const c of rep.conflicts ?? []) bad.push(`sync conflict: ${c} (scripts/vf resolve)`);
+		// a real conflict (the same file changed here and on another machine) never stops setup: the local file is kept,
+		// the other copy is parked, and the next Claude session resolves it (the session-start context lists it)
+		if (rep.conflicts?.length) say(`  ${rep.conflicts.length} file(s) changed both here and elsewhere: kept this machine's copy; Claude settles them in the next session`);
 	}
 
 	await step("RunPod key", () => say(`  RunPod key: ${installRunpodKey()}`));
@@ -1816,7 +1834,7 @@ async function main() {
 		if (cmd === "pull") {
 			const r = await pull(state);
 			writeJson(LAST_F, { at: Date.now(), kind: "pull", ...summary(state, r) });
-			say(`${r.git}\nfiles: version ${state.ver}; ${r.downloaded} downloaded (${fmtB(r.bytes)}), ${r.deleted} deleted`);
+			say(`${r.git}\nfiles: version ${state.ver}; ${r.downloaded} downloaded (${fmtB(r.bytes)}), ${r.deleted} deleted${r.replaced ? `; ${r.replaced} outdated local file(s) replaced (old copies in .vf/local/replaced)` : ""}`);
 			if (r.conflicts.length) warn(`conflicts (local kept, remote copy in .vf/local/conflicts): ${r.conflicts.join(", ")}`);
 			if (r.errors.length) (warn(`errors:\n  ${r.errors.join("\n  ")}`), (process.exitCode = 1));
 			return;
