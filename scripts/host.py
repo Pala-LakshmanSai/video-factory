@@ -543,23 +543,44 @@ def jumps(path, joins):
 
 def cut(raw, edl, out):
     """Clean host video: the kept pieces hard-cut together (whole frames, so audio, video and tags agree). Tags the
-    joins, how visible each jump is (jumps) and the sentence starts."""
+    joins, how visible each jump is (jumps) and the sentence starts. Each piece is cut by its own seeking ffmpeg in
+    parallel (one filter graph of every piece decoded the whole take per piece: ~7 h for 500 pieces) and the audio is
+    sliced with numpy on the same frame-rounded bounds (6 ms fades: no clicks at the joins)."""
+    import shutil, tempfile, numpy as np
+    from concurrent.futures import ThreadPoolExecutor
     e = json.load(open(edl))
     e["keep"] = keep = [[a, a + round((b - a) * FPS) / FPS] for a, b in e["keep"]]
-    fg, cat = [], ""
-    for n, (a, b) in enumerate(keep):
-        f = min(0.006, (b - a) / 4)  # tiny audio fades: no clicks at the joins
-        k = round((b - a) * FPS)
-        fg.append(f"[0:v]trim=start={a:.4f}:end={a + (k + 2) / FPS:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS[v{n}];"
-                  f"[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d={f},afade=t=out:st={b - a - f:.4f}:d={f}[a{n}]")
-        cat += f"[v{n}][a{n}]"
-    script = ";".join(fg) + f";{cat}concat=n={len(keep)}:v=1:a=1[v][a]"
-    fgf, tmp = out + ".filter.txt", out + ".tmp.mp4"
-    open(fgf, "w").write(script)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", "[v]", "-map", "[a]",
-                    "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", tmp], check=True)
-    os.remove(fgf)
+    tmpd = tempfile.mkdtemp(prefix="hostcut", dir=os.path.dirname(os.path.abspath(out)))
+
+    def piece(n):
+        a, b = keep[n]
+        k, s0 = round((b - a) * FPS), max(0, a - 2)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s0:.4f}", "-i", raw, "-an",
+                        "-vf", f"trim=start={a - s0:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS",
+                        "-frames:v", str(k), "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18",
+                        "-pix_fmt", "yuv420p", "-threads", "2", f"{tmpd}/p{n:05d}.mp4"], check=True)
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as ex:
+        list(ex.map(piece, range(len(keep))))
+    open(f"{tmpd}/list.txt", "w").write("".join(f"file 'p{n:05d}.mp4'\n" for n in range(len(keep))))
+    SR = 48000
+    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", raw, "-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
+                                     capture_output=True, check=True).stdout, np.int16).astype(np.float32)
+    f = int(0.006 * SR)
+    ramp, parts = np.linspace(0, 1, f, dtype=np.float32), []
+    for a, b in keep:
+        n, i = round((b - a) * FPS) * SR // FPS, int(round(a * SR))
+        s = np.pad(x[i:i + n].copy(), (0, max(0, n - len(x[i:i + n]))))
+        s[:f] *= ramp
+        s[-f:] *= ramp[::-1]
+        parts.append(s)
+    import wave
+    with wave.open(f"{tmpd}/a.wav", "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR)
+        w.writeframes(np.concatenate(parts).clip(-32768, 32767).astype(np.int16).tobytes())
+    tmp = out + ".tmp.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{tmpd}/list.txt", "-i", f"{tmpd}/a.wav",
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", tmp], check=True)
+    shutil.rmtree(tmpd)
     joins = [round(j, 3) for j in keep_joins(keep)]
     jv = jumps(tmp, joins)
     tag = json.dumps({"joins": joins, "jumps": jv, "visible": [int(x >= JUMP) for x in jv], "beats": edl_beats(e)}, separators=(",", ":"))

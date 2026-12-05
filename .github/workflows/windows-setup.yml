@@ -25,7 +25,7 @@ jobs:
           if (-not $cs) { throw 'picker source not found in install.ps1' }
           Add-Type -ErrorAction Stop -TypeDefinition $cs
           if (-not [VfPicker].GetMethod('Pick')) { throw 'VfPicker.Pick missing' }
-          $ast = [Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); if ($e) { throw "install.ps1 does not parse: $e" }
+          $t = $null; $e = $null; $ast = [Management.Automation.Language.Parser]::ParseInput($s, [ref]$t, [ref]$e); if ($e) { throw "install.ps1 does not parse: $e" }
           'picker compiles, installer parses'
       - name: Installer
         shell: pwsh
