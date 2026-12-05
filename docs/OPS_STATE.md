@@ -559,3 +559,21 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   stills, 262 shots (30 under 2 s), 7 PD Senate Banking soundbites spliced into the voice (jobs/huang-twc/splice.json,
   tmap.js maps narrator time -> output time; bundle.sh ships both). 14:16, GPU job j_944829a4c62c4b51 (4.4 min, $0.07),
   Drive 1fMRljuq-Mhb2IgyaPamr4kIC4ni7QEQN.
+
+## 2026-12-05 wonny: new skill style (channel clone of Wonny / @Wonnylol, internal tests only)
+- Skill ~/.claude/skills/wonny (synced), work folder /Volumes/KIOXIA/wonny-work (outside git; the sample re-voices the
+  reference, never published). Refine log: style-kits/_refine/wonny/2026-12-05/LOG.md. Prefs #131 (fair-use excerpts,
+  wonny only), #135-#137. Doc: docs/styles/wonny.md. Worker already lists it (list_styles skill_styles, style_guide
+  serves SKILL.md); no deploy.
+- Footage is 100 % real third-party posts as 1-6 s fair-use excerpts (0 AI). Sourcing runs on the Mac through one
+  throttled yt-dlp queue (source.py lock + 4 s gap); optional throwaway-account cookies at the skill's
+  secrets/youtube-cookies.txt (still missing). Parallel subagents per segment -> footage.partX.json -> merge.py ->
+  blind verifiers -> `accuracy.py check` gate (score >= 4 per beat). Post audio plays only after a demucs song check
+  on a pod (scripts/songcheck.sh).
+- Sample s1 (first 195 s of k7hq_PmiyiQ): 4 rounds, final j_5a16b72201c14957: cuts/min 33.8 vs 36.9 (95 of 103
+  reference cuts within 0.3 s), luma 126 vs 115, -14.2 LUFS LRA 4.5. Remaining gaps need a host take (35 % of the
+  reference is host). Spend ~$1.37 RunPod, $0 Kie.
+- Gotchas: the pod's loudness step (gain + alimiter -3.5 dB) cuts LRA ~0.8 LU after our mix; a 1.3 punch-in on a
+  captioned post cuts its captions (use a 0.85 pull-back); clinic channels are ads (pref #135); Drive downloads to the
+  Mac can crawl (use curl -C - with retries).
+- Access: the "Lakshman Mac" owner key was replaced 2026-12-05 (the old one is invalid; this Mac signs in to the MCP with it).
