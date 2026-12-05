@@ -25,7 +25,15 @@ jobs:
           VF_DIR: ${{ runner.temp }}\video-factory
           VF_SETUP_ARGS: --no-sync --no-models
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip # TTS runs on CPU; upstream CUDA binary URL 404s
+          VF_TEST_PY_FALLBACK: "1" # act as if winget's Python failed (error 1603): setup must finish on uv's standalone Python
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install.ps1
+      - name: python3 is uv's standalone Python (the fallback) and works
+        shell: pwsh
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $exe = (python3 -c "import sys; print(sys.executable)")
+          python3 --version
+          if ($exe -notmatch '\\uv\\python\\') { throw "python3 is $exe, not uv's standalone Python" }
       - name: Claude Code hooks run on Windows (Git Bash, the way Claude Code runs them)
         shell: bash
         env:

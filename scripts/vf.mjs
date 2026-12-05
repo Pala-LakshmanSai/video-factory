@@ -1288,7 +1288,8 @@ function exec(cmd, args, o = {}) {
 }
 // python3 on macOS; on Windows the py launcher (python3.exe there is usually the Microsoft Store stub)
 let PY;
-const python = () => (PY ??= WIN ? (have("py", ["-3", "--version"]) ? ["py", "-3"] : ["python"]) : ["python3"]);
+// Windows: python3 first (the installer points it at a working 3.12, uv's standalone one when the Windows installer failed)
+const python = () => (PY ??= WIN ? (have("python3", ["--version"]) ? ["python3"] : have("py", ["-3", "--version"]) ? ["py", "-3"] : ["python"]) : ["python3"]);
 function have(cmd, args = ["--version"]) {
 	try {
 		exec(cmd, args, { stdio: "ignore", timeout: 30_000, killSignal: "SIGKILL" });

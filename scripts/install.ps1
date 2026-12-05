@@ -34,14 +34,22 @@ function Install-VideoFactory {
 		if (($u -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ((@($d) + ($u -split ';')) | Where-Object { $_ }) -join ';', 'User') }
 		Update-Path
 	}
-	function Install-Pkg($id) {
-		Write-Host "installing $id..."
-		winget install --accept-source-agreements --accept-package-agreements --silent -e --id $id | Out-Host
+	function Install-Pkg($id, $scope) {
+		Write-Host "installing $id$(if ($scope) { " ($scope)" })..."
+		$a = @('install', '--accept-source-agreements', '--accept-package-agreements', '--silent', '-e', '--id', $id)
+		if ($scope) { $a += @('--scope', $scope) }
+		winget @a | Out-Host
 	}
+	# VF_TEST_PY_FALLBACK (CI): pretend winget's Python failed, to prove the uv fallback below
 	function Find-Python312 {
-		$c = @("$env:LOCALAPPDATA\Programs\Python\Python312\python.exe", "$env:ProgramFiles\Python312\python.exe")
-		# stdin from nothing: the newer py manager offers to install a missing version and would wait for an answer
-		if (Has py) { $c = @($null | py -3.12 -c 'import sys; print(sys.executable)' 2>$null) + $c }
+		$c = @()
+		if (-not $env:VF_TEST_PY_FALLBACK) {
+			$c = @("$env:LOCALAPPDATA\Programs\Python\Python312\python.exe", "$env:ProgramFiles\Python312\python.exe")
+			# stdin from nothing: the newer py manager offers to install a missing version and would wait for an answer
+			if (Has py) { $c = @($null | py -3.12 -c 'import sys; print(sys.executable)' 2>$null) + $c }
+		}
+		# a standalone Python from uv (the fallback when the Windows installer fails, e.g. error 1603)
+		if (Has uv) { $c += @($null | uv python find 3.12 --python-preference only-managed 2>$null) }
 		$c | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 	}
 
@@ -67,8 +75,18 @@ function Install-VideoFactory {
 	if ($key) { $want.Remove('gh') } # the GitHub CLI only without a key
 	$missing = @(foreach ($c in $want.Keys) { if (-not (Has $c)) { $want[$c] } })
 	if ((Has node) -and [version]((node --version) -replace '^v') -lt [version]'22.18') { $missing += 'OpenJS.NodeJS.LTS' } # needs 22.18+
-	if (-not (Find-Python312)) { $missing += 'Python.Python.3.12' }
 	if ($missing) { foreach ($id in $missing) { Install-Pkg $id }; Update-Path } else { Write-Host 'all present' }
+	# A package winget could not install machine-wide (no admin, error 1603, a half-removed older copy) often installs
+	# for this user alone: try once more that way.
+	foreach ($c in $want.Keys) { if (-not (Has $c)) { Install-Pkg $want[$c] 'user'; Update-Path } }
+	# Python: per-user installer (no admin), then machine-wide, then uv's standalone build, which needs no Windows
+	# installer at all (Sujal's PC, 2026-12-05: python.org's installer failed with 1603 under winget).
+	if (-not (Find-Python312) -and -not $env:VF_TEST_PY_FALLBACK) { Install-Pkg 'Python.Python.3.12' 'user'; Update-Path }
+	if (-not (Find-Python312) -and -not $env:VF_TEST_PY_FALLBACK) { Install-Pkg 'Python.Python.3.12'; Update-Path }
+	if (-not (Find-Python312) -and (Has uv)) {
+		Write-Host 'installing Python 3.12 (standalone, via uv)...'
+		uv python install 3.12 | Out-Host
+	}
 	$still = @(foreach ($c in $want.Keys) { if (-not (Has $c)) { $c } })
 	if (-not (Find-Python312)) { $still += 'Python 3.12' }
 	if ($still) { throw "These did not install: $($still -join ', ')." }
@@ -76,8 +94,9 @@ function Install-VideoFactory {
 	# that opens the Store. A copy named python3.exe next to it works.
 	$ok = $false
 	if (Has python3) { python3 --version *> $null; $ok = $LASTEXITCODE -eq 0 }
+	$py = Find-Python312
+	if ($py -match '\\uv\\python\\') { $ok = $false } # uv's standalone Python: put it first on PATH as python and python3
 	if (-not $ok) {
-		$py = Find-Python312
 		Copy-Item $py (Join-Path (Split-Path $py) 'python3.exe') -Force -ErrorAction Stop
 		Add-UserPath (Split-Path $py)
 	}
