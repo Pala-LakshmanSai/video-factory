@@ -20,15 +20,33 @@ die() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 # curl | bash: prompts must read the keyboard, not the pipe. -r /dev/tty is true even with no terminal, so try opening it.
 tty() { if (: </dev/tty) 2>/dev/null; then "$@" </dev/tty; else "$@"; fi; }
 # Ask where the project folder goes (Enter keeps the default); skipped when VF_DIR is set, in CI, or on a re-run.
+# Finder's own folder picker. Prints the folder ("" when the window is closed without a choice); fails when no
+# window can open (a remote shell), and then the installer asks in the terminal.
+pick_folder() {
+	[ -z "${SSH_CONNECTION:-}" ] && command -v osascript >/dev/null || return 1
+	local start out err
+	start="$(dirname "$DIR")"; [ -d "$start" ] || start="$HOME"
+	echo 'A Finder window is open: pick a folder (or make a new one) and click Choose.' >&2
+	err="$(mktemp)"
+	if out="$(osascript -e 'on run argv' -e 'activate' -e 'POSIX path of (choose folder with prompt "Choose where to put the Video Factory project (about 30 GB free)" default location (POSIX file (item 1 of argv)))' -e 'end run' "$start" 2>"$err")"; then
+		rm -f "$err"; out="${out%/}"; printf '%s' "${out:-/}"; return 0
+	fi
+	grep -q -- '-128' "$err" && { rm -f "$err"; return 0; } # closed without a choice
+	rm -f "$err"; return 1
+}
 choose_dir() {
 	[ -n "${VF_DIR:-}" ] || [ -n "${VF_CI:-}" ] || [ -d "$DIR/.git" ] || ! (: </dev/tty) 2>/dev/null && return 0
 	local ans pick free
 	for _ in 1 2 3 4 5; do
-		printf '\n\033[1mWhere should the Video Factory project folder go? It needs about 30 GB free.\033[0m\n'
-		printf 'Press Enter for %s, or type a folder (for example /Volumes/MyDrive/video-factory): ' "$DIR"
-		IFS= read -r ans </dev/tty || ans=""
-		ans="${ans%\"}"; ans="${ans#\"}"; ans="${ans/#\~/$HOME}"
-		pick="${ans:-$DIR}"
+		printf '\n\033[1mChoose where the Video Factory project folder goes (it needs about 30 GB free).\033[0m\n'
+		if pick="$(pick_folder)"; then
+			[ -n "$pick" ] || { echo "No folder chosen: using $DIR"; pick="$DIR"; }
+		else # no Finder window here (remote shell): ask in the terminal
+			printf 'Press Enter for %s, or type a folder (for example /Volumes/MyDrive/video-factory): ' "$DIR"
+			IFS= read -r ans </dev/tty || ans=""
+			ans="${ans%\"}"; ans="${ans#\"}"; ans="${ans/#\~/$HOME}"
+			pick="${ans:-$DIR}"
+		fi
 		# an existing folder with other things in it: put the project inside it, never move it
 		if [ -d "$pick" ] && [ ! -d "$pick/.git" ] && [ -n "$(ls -A "$pick" 2>/dev/null)" ]; then pick="$pick/video-factory"; fi
 		local base="$pick"; while [ ! -d "$base" ]; do base="$(dirname "$base")"; done

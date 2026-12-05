@@ -17,6 +17,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: The File Explorer folder picker compiles on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $s = Get-Content -Raw scripts\install.ps1
+          $cs = [regex]::Match($s, "(?s)-TypeDefinition @'\r?\n(.*?)\r?\n'@").Groups[1].Value
+          if (-not $cs) { throw 'picker source not found in install.ps1' }
+          Add-Type -ErrorAction Stop -TypeDefinition $cs
+          if (-not [VfPicker].GetMethod('Pick')) { throw 'VfPicker.Pick missing' }
+          $ast = [Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); if ($e) { throw "install.ps1 does not parse: $e" }
+          'picker compiles, installer parses'
       - name: Installer
         shell: pwsh
         env:

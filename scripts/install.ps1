@@ -11,19 +11,73 @@
 
 $VfKeyFromLink = ""
 
+# File Explorer's own "Select folder" window (the Vista+ IFileOpenDialog in folder mode). Returns the folder, '' when
+# the window is closed without a choice, and throws when it cannot open (then the installer asks in the console).
+function Select-VfFolder([string]$Start) {
+	if (-not ('VfPicker' -as [type])) {
+		Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class VfPicker {
+	[ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialog {}
+	[ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+	interface IFileOpenDialog {
+		[PreserveSig] int Show(IntPtr parent);
+		void SetFileTypes(); void SetFileTypeIndex(); void GetFileTypeIndex(); void Advise(); void Unadvise();
+		void SetOptions(uint fos); void GetOptions(out uint fos);
+		void SetDefaultFolder(IShellItem si); void SetFolder(IShellItem si);
+		void GetFolder(); void GetCurrentSelection(); void SetFileName(); void GetFileName();
+		void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+		void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+		void SetFileNameLabel(); void GetResult(out IShellItem si);
+	}
+	[ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+	interface IShellItem {
+		void BindToHandler(); void GetParent();
+		void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+		void GetAttributes(); void Compare();
+	}
+	[DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+	static extern void SHCreateItemFromParsingName(string path, IntPtr bc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
+	[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+	public static string Pick(string title, string start) {
+		var d = (IFileOpenDialog)new FileOpenDialog();
+		uint o; d.GetOptions(out o);
+		d.SetOptions(o | 0x20 | 0x40 | 0x800); // pick folders, file-system folders only, must exist
+		d.SetTitle(title);
+		d.SetOkButtonLabel("Use this folder");
+		try { IShellItem s; SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out s); d.SetFolder(s); } catch {}
+		if (d.Show(GetForegroundWindow()) != 0) return "";
+		IShellItem r; d.GetResult(out r);
+		string p; r.GetDisplayName(0x80058000, out p); // SIGDN_FILESYSPATH
+		return p;
+	}
+}
+'@
+	}
+	[VfPicker]::Pick('Choose where to put the Video Factory project (about 30 GB free)', $Start)
+}
+
 function Install-VideoFactory {
 	$ErrorActionPreference = 'Continue' # native tools report by exit code; 'Stop' turns their stderr into errors on PS 5.1
 	$ProgressPreference = 'SilentlyContinue' # PS 5.1's progress bar makes downloads many times slower
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 	try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} # tools print UTF-8 (progress bars, check marks): PS 5.1 shows them garbled otherwise
-	# Project folder: VF_DIR, else where it went last time, else ask (Enter keeps the default). Remembered for re-runs.
+	# Project folder: VF_DIR, else where it went last time, else the owner picks it in a File Explorer "Select folder"
+	# window (typed only if that window cannot open). Remembered for re-runs.
 	$dirFile = Join-Path $HOME '.video-factory\dir'
 	$dir = if ($env:VF_DIR) { $env:VF_DIR } elseif (Test-Path $dirFile) { "$(Get-Content -Raw $dirFile)".Trim() } else { Join-Path $HOME 'video-factory' }
 	if (-not $env:VF_DIR -and -not $env:VF_CI -and -not (Test-Path (Join-Path $dir '.git'))) {
 		for ($try = 0; $try -lt 5; $try++) {
-			Write-Host "`nWhere should the Video Factory project folder go? It needs about 30 GB free." -ForegroundColor White
-			$ans = "$(Read-Host "Press Enter for $dir, or type a folder (for example D:\video-factory)")".Trim().Trim('"')
-			$pick = if ($ans) { [Environment]::ExpandEnvironmentVariables($ans) } else { $dir }
+			Write-Host "`nChoose where the Video Factory project folder goes (it needs about 30 GB free)." -ForegroundColor White
+			$start = Split-Path $dir -Parent
+			if (-not (Test-Path $start)) { $start = $HOME }
+			# $null: the window could not open; '': the owner closed it (keep the default)
+			$pick = try { Write-Host 'A File Explorer window is open: pick a folder (or make a new one) and click "Use this folder".'; Select-VfFolder $start } catch { $null }
+			if ($null -eq $pick) {
+				$ans = "$(Read-Host "Press Enter for $dir, or type a folder (for example D:\video-factory)")".Trim().Trim('"')
+				$pick = if ($ans) { [Environment]::ExpandEnvironmentVariables($ans) } else { $dir }
+			} elseif ($pick -eq '') { Write-Host "No folder chosen: using $dir"; $pick = $dir }
 			# an existing folder with other things in it (D:\, Documents): put the project inside it, never move it
 			if ((Test-Path $pick) -and -not (Test-Path (Join-Path $pick '.git')) -and (Get-ChildItem $pick -Force | Select-Object -First 1)) { $pick = Join-Path $pick 'video-factory' }
 			$root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($pick))
