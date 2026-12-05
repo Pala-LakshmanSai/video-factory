@@ -31,7 +31,7 @@ header{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;justify-cont
 .hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px 48px;align-items:end;padding:30px 0 34px}
 .total{font:800 clamp(56px,9vw,112px)/.9 var(--display);letter-spacing:-.045em;margin:0}
 .total small{font-size:.45em;letter-spacing:-.02em;margin-left:.04em;color:var(--sub)}
-.lede{margin:14px 0 0;font-size:18px;color:var(--sub);max-width:46ch}.lede b{color:var(--ink);font-weight:600}
+.lede{margin:14px 0 0;font-size:18px;color:var(--sub);max-width:46ch}.range{display:inline-block;margin-top:6px;font-size:14px}.lede b{color:var(--ink);font-weight:600}
 .split .bar{display:flex;height:16px;border-radius:4px;overflow:hidden;background:var(--line)}
 .split .bar i{display:block;min-width:3px}
 .legend{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
@@ -132,6 +132,8 @@ const ROLE={owner:"Owner",team:"Team",va:"VA",removed:"Removed",github:"GitHub",
 const C={render:"var(--render)",steps:"var(--steps)",ai:"var(--ai)"};
 const person=id=>D.people.find(p=>p.id===id)||{name:id.replace(/^key:/,""),role:"unknown"};
 const span=D.days===1?"the last day":"the last "+D.days+" days";
+const first=Math.min(...D.projects.map(p=>p.first),D.now);
+const range=day(D.since)+" to "+day(D.now)+(D.days>1&&first-D.since>864e5?". Nothing was made before "+day(first)+", so a longer period shows the same":"");
 const P=D.projects.map(p=>({...p,hay:[p.name,p.folder,p.skill,...p.renders.map(r=>r.title+" "+(r.brief||"")+" "+r.style)].join(" ").toLowerCase()}));
 let who=new URLSearchParams(location.hash.slice(1)).get("who")||"",slot=null,q="",sort="latest",shown=40,openKey=null;
 const parts=(r,s,a)=>[["Final renders",r,"render"],["Prep work on RunPod",s,"steps"],["AI images and music",a,"ai"]];
@@ -145,14 +147,14 @@ function hero(){
   const [d,c]=tot.toFixed(2).split(".");
   document.getElementById("total").replaceChildren("$"+Number(d).toLocaleString(),$("small",{},"."+c));
   const n=new Set(list.map(p=>p.by)).size;
-  document.getElementById("lede").replaceChildren(who?$("b",{},person(who).name):"Everyone"," spent this in "+span+" on ",$("b",{},plural(list.length,"project")),", with ",$("b",{},plural(list.reduce((a,p)=>a+p.renders.length,0),"final render")),who?"":", made by "+plural(n,"person","people"),".");
+  document.getElementById("lede").replaceChildren(who?$("b",{},person(who).name):"Everyone"," spent this in "+span+" on ",$("b",{},plural(list.length,"project")),", with ",$("b",{},plural(list.reduce((a,p)=>a+p.renders.length,0),"final render")),who?"":", made by "+plural(n,"person","people"),".",$("br"),$("span",{class:"range"},range+"."));
   const bar=document.getElementById("bar"),ps=parts(r,s,ai);
   bar.replaceChildren(...ps.filter(([,v])=>v>0).map(([l,v,k])=>$("i",{style:"width:"+100*v/(tot||1)+"%;background:"+C[k],title:l+" "+usd(v)})));
   bar.setAttribute("aria-label",ps.map(([l,v])=>l+" "+usd(v)).join(", "));
   document.getElementById("legend").replaceChildren(...ps.map(([l,v,k])=>$("div",{style:"border-color:"+C[k]},$("b",{},usd(v)),$("span",{},l))));
   const b=document.getElementById("bills"),ch=D.charged;
   if(!ch.runpod.since&&!ch.kie.since)b.replaceChildren("Checking against the real RunPod and Kie bills starts with the next 5-minute reading; the comparison shows here after that.");
-  else{const cmp=(name,c)=>!c.since?[name+": no reading yet"]:[name+" charged ",$("b",{},usd(c.usd)),", the factory counted ",$("b",{},usd(c.calc))," ",Math.abs(c.usd-c.calc)<=Math.max(0.05,c.usd*0.05)?$("span",{class:"ok"},"(matches)"):$("span",{class:"off"},"(differs by "+usd(Math.abs(c.usd-c.calc))+")")];
+  else{const cmp=(name,c)=>!c.since?[name+": no reading yet"]:[name+" charged ",$("b",{},usd(c.usd)),", the factory counted ",$("b",{},usd(c.calc))," ",c.until-c.since<6*3600e3?$("span",{},"(RunPod and Kie update their balances with a delay: the comparison is judged after 6 hours of readings)"):Math.abs(c.usd-c.calc)<=Math.max(0.25,c.usd*0.1)?$("span",{class:"ok"},"(matches)"):$("span",{class:"off"},"(differs by "+usd(Math.abs(c.usd-c.calc))+")")];
     const t=Math.min(...[ch.runpod.since,ch.kie.since].filter(Boolean));
     b.replaceChildren("Checked against the bills since "+when(t)+(who?", for everyone":"")+": ",...cmp("RunPod",ch.runpod),". ",...cmp("Kie",ch.kie),".");}
 }
