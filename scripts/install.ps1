@@ -16,7 +16,27 @@ function Install-VideoFactory {
 	$ProgressPreference = 'SilentlyContinue' # PS 5.1's progress bar makes downloads many times slower
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 	try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {} # tools print UTF-8 (progress bars, check marks): PS 5.1 shows them garbled otherwise
-	$dir =if ($env:VF_DIR) { $env:VF_DIR } else { Join-Path $HOME 'video-factory' }
+	# Project folder: VF_DIR, else where it went last time, else ask (Enter keeps the default). Remembered for re-runs.
+	$dirFile = Join-Path $HOME '.video-factory\dir'
+	$dir = if ($env:VF_DIR) { $env:VF_DIR } elseif (Test-Path $dirFile) { "$(Get-Content -Raw $dirFile)".Trim() } else { Join-Path $HOME 'video-factory' }
+	if (-not $env:VF_DIR -and -not $env:VF_CI -and -not (Test-Path (Join-Path $dir '.git'))) {
+		for ($try = 0; $try -lt 5; $try++) {
+			Write-Host "`nWhere should the Video Factory project folder go? It needs about 30 GB free." -ForegroundColor White
+			$ans = "$(Read-Host "Press Enter for $dir, or type a folder (for example D:\video-factory)")".Trim().Trim('"')
+			$pick = if ($ans) { [Environment]::ExpandEnvironmentVariables($ans) } else { $dir }
+			# an existing folder with other things in it (D:\, Documents): put the project inside it, never move it
+			if ((Test-Path $pick) -and -not (Test-Path (Join-Path $pick '.git')) -and (Get-ChildItem $pick -Force | Select-Object -First 1)) { $pick = Join-Path $pick 'video-factory' }
+			$root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($pick))
+			$free = try { [math]::Floor((New-Object IO.DriveInfo $root).AvailableFreeSpace / 1GB) } catch { -1 }
+			if ($free -lt 0) { Write-Host "There is no drive $root. Try again." -ForegroundColor Yellow; continue }
+			if ($free -lt 30) {
+				Write-Host "$root has only $free GB free (about 30 GB needed)." -ForegroundColor Yellow
+				if ("$(Read-Host 'Use it anyway? (y/N)')" -notmatch '^[yY]') { continue }
+			}
+			$dir = [IO.Path]::GetFullPath($pick); break
+		}
+		Write-Host "Project folder: $dir"
+	}
 	$repo = 'Pala-LakshmanSai/video-factory'
 	$env:GIT_TERMINAL_PROMPT = '0' # git fails with a message instead of waiting for a password nobody sees
 	$env:GCM_INTERACTIVE = 'never' # same for Git Credential Manager's pop-up
@@ -140,6 +160,8 @@ function Install-VideoFactory {
 	}
 
 	Step "Project code -> $dir"
+	New-Item -ItemType Directory -Force (Split-Path $dirFile) | Out-Null
+	[IO.File]::WriteAllText($dirFile, $dir)
 	if (Test-Path (Join-Path $dir '.git')) {
 		git -C $dir pull -q --ff-only
 		if ($LASTEXITCODE -ne 0) { Write-Host '(could not fast-forward; continuing with the local copy)' }

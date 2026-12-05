@@ -8,7 +8,8 @@
 # only) and a Claude sign-in.
 # Everything is inside main(), called on the last line: a cut-off download runs nothing.
 set -euo pipefail
-DIR="${VF_DIR:-$HOME/video-factory}"
+DIR_FILE="$HOME/.video-factory/dir" # where the project went last time (re-runs reuse it)
+DIR="${VF_DIR:-$( [ -s "$DIR_FILE" ] && cat "$DIR_FILE" || echo "$HOME/video-factory")}"
 REPO="Pala-LakshmanSai/video-factory"
 export GIT_TERMINAL_PROMPT=0 # git fails with a message instead of waiting for a password nobody sees
 VF_KEY_FROM_LINK=""
@@ -18,6 +19,29 @@ step() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 # curl | bash: prompts must read the keyboard, not the pipe. -r /dev/tty is true even with no terminal, so try opening it.
 tty() { if (: </dev/tty) 2>/dev/null; then "$@" </dev/tty; else "$@"; fi; }
+# Ask where the project folder goes (Enter keeps the default); skipped when VF_DIR is set, in CI, or on a re-run.
+choose_dir() {
+	[ -n "${VF_DIR:-}" ] || [ -n "${VF_CI:-}" ] || [ -d "$DIR/.git" ] || ! (: </dev/tty) 2>/dev/null && return 0
+	local ans pick free
+	for _ in 1 2 3 4 5; do
+		printf '\n\033[1mWhere should the Video Factory project folder go? It needs about 30 GB free.\033[0m\n'
+		printf 'Press Enter for %s, or type a folder (for example /Volumes/MyDrive/video-factory): ' "$DIR"
+		IFS= read -r ans </dev/tty || ans=""
+		ans="${ans%\"}"; ans="${ans#\"}"; ans="${ans/#\~/$HOME}"
+		pick="${ans:-$DIR}"
+		# an existing folder with other things in it: put the project inside it, never move it
+		if [ -d "$pick" ] && [ ! -d "$pick/.git" ] && [ -n "$(ls -A "$pick" 2>/dev/null)" ]; then pick="$pick/video-factory"; fi
+		local base="$pick"; while [ ! -d "$base" ]; do base="$(dirname "$base")"; done
+		free=$(df -Pk "$base" | awk 'NR==2 {print int($4/1048576)}')
+		if [ "${free:-0}" -lt 30 ]; then
+			printf '%s has only %s GB free (about 30 GB needed). Use it anyway? (y/N) ' "$base" "$free"
+			IFS= read -r ans </dev/tty || ans=""
+			[[ "$ans" =~ ^[yY] ]] || continue
+		fi
+		DIR="$pick"; break
+	done
+	echo "Project folder: $DIR"
+}
 brew_env() { for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do if [ -x "$b" ]; then eval "$("$b" shellenv)"; return; fi; done; }
 # Real Command Line Tools, not the /usr/bin/git stub that only pops an "install" dialog (also broken by macOS upgrades).
 clt_ok() { [ -x "$(xcode-select -p 2>/dev/null)/usr/bin/git" ]; }
@@ -74,7 +98,9 @@ main() {
 		gh auth status 2>&1 | grep -m1 "Logged in" || true
 	fi
 
+	choose_dir
 	step "Project code -> $DIR"
+	mkdir -p "$(dirname "$DIR_FILE")" && printf '%s' "$DIR" >"$DIR_FILE"
 	if [ -d "$DIR/.git" ]; then
 		git -C "$DIR" pull -q --ff-only || echo "(could not fast-forward; continuing with the local copy)"
 	else
