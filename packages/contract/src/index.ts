@@ -138,6 +138,7 @@ export interface FootageProps {
 export interface FootageManifest {
   v: 1;
   skill: string;
+  project?: string;          // the local job folder the bundle was made from (cost dashboard)
   cwd: string;               // bundle-relative working directory for cmd
   cmd: string[];             // argv run on the pod (no shell), e.g. ["python3", "skill/scripts/render_edit.py", "job/edit.json"]
   out: string;               // bundle-relative path of the finished mp4 (style "stage": "" when returns is set)

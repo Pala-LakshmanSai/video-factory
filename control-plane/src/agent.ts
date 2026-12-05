@@ -10,6 +10,7 @@ import {
 } from "./db";
 import { DriveAuthError, DriveFullError, createSession, fileMeta, shareAnyone, streamFile } from "./drive";
 import { alert } from "./alerts";
+import { kieProxy } from "./usage";
 import { getPackage, packageSha256 } from "./packages";
 import { b2, footageLink, footagePutLink, footageText } from "./blobs";
 import { recordBench } from "./bench";
@@ -42,6 +43,14 @@ agentApp.use("*", async (c, next) => {
 	if (isTerminal(job.state)) return c.json({ error: `job ${job.state}`, cmd: "cancel" }, 410);
 	c.set("job", job);
 	await next();
+});
+
+// Kie calls from a skill step on this pod (vf stage): the skill's kie.mjs uses the job token, the factory's key does
+// the call, and it is logged for whoever made the job, under the job's own folder.
+agentApp.all("/kie/*", async (c) => {
+	const job = c.get("job");
+	const rest = new URL(c.req.url).pathname.replace(/^\/agent\/[^/]+\/kie\//, "");
+	return kieProxy(c.req.raw, c.env, job.created_by ?? "unknown", rest, { project: job.project ?? job.title, client: `pod ${job.id}` });
 });
 
 agentApp.post("/hello", async (c) => {

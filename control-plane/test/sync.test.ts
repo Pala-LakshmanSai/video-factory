@@ -185,14 +185,18 @@ describe("what a team key may not do", () => {
 		expect(u.kie).toEqual([expect.objectContaining({ by: "key:Va", calls: 1 })]);
 		expect(u.calls).toHaveLength(1);
 	});
-	it("report(): each video gets its folder's pod steps and AI items with Kie's credits; the rest is flagged", async () => {
+	it("report(): a project is a job folder with its renders, pod steps and AI items; older renders match by title", async () => {
 		const { report } = await import("../src/usage");
-		const ins = (id: string, style: string, title: string, project: string | null, cost: number) =>
-			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, project, client, cost_usd, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 60, 'key:Va', ?, 'pc/va', ?, ?, ?)")
-				.bind(id, id, title, style, project, cost, Date.now(), Date.now()).run();
+		const ins = (id: string, style: string, title: string, project: string | null, cost: number, at = Date.now()) =>
+			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, project, client, cost_usd, plan_json, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 60, 'key:Va', ?, 'pc/va', ?, ?, ?, ?)")
+				.bind(id, id, title, style, project, cost, JSON.stringify({ scenes: [{ props: { skill: "fathom" } }] }), at, at).run();
+		const h = 3600_000, t0 = Date.now() - 10 * h;
 		await ins("j_v", "footage", "Titanic", "/home/va/jobs/titanic", 0.5);
 		await ins("j_s1", "stage", "voice fathom titanic", "/home/va/jobs/titanic", 0.1);
-		await ins("j_s2", "stage", "stage fathom other", null, 0.2); // older step: folder from its title
+		await ins("j_s2", "stage", "stage fathom sampoong", null, 0.2, t0); // older step: folder from its title
+		await ins("j_s3", "stage", "stage fathom pfas", null, 0.2, t0);
+		await ins("j_old", "footage", "How Did This Happen: The Sampoong Store Collapse", null, 0.4, t0 + h); // older render: matched by title
+		await ins("j_two", "footage", "A nonstick chemical", null, 0.3, t0 + h); // two fathom projects were busy: not guessed
 		const kie = (task: string, project: string) =>
 			env.DB.prepare("INSERT INTO kie_calls (at, by, path, model, task_id, project, status, host) VALUES (?, 'key:Va', 'api/v1/jobs/createTask', 'nano-banana', ?, ?, 200, 'pc/va')").bind(Date.now(), task, project).run();
 		await kie("t1", "/home/va/jobs/titanic");
@@ -202,12 +206,48 @@ describe("what a team key may not do", () => {
 		const ro = ((await (await req("/sync/access", { method: "POST", json: { name: "Va", role: "read" } })).json()) as { key: string }).key;
 		expect((await req("/sync/kie/api/v1/jobs/recordInfo?taskId=t1", {}, ro)).status).toBe(200);
 		const r = await report(env.DB, 7);
-		const v = r.videos.find((x) => x.id === "j_v")!;
-		expect(v.steps.map((s) => s.id)).toEqual(["j_s1"]);
-		expect(v.ai).toMatchObject({ count: 1, credits: 6, usd: 0.03, unpriced: 0 });
-		expect(v.total_usd).toBeCloseTo(0.63);
-		expect(r.loose.map((l) => l.folder).sort()).toEqual(["other", "side-project"]);
-		expect(r.people.find((p) => p.id === "key:Va")).toMatchObject({ role: "va", videos: 1, steps: 2, gens: 2, machines: ["pc/va"] });
+		const p = (n: string) => r.projects.find((x) => x.name === n)!;
+		expect(p("titanic")).toMatchObject({ render_usd: 0.5, steps_usd: 0.1, ai: { count: 1, credits: 6, usd: 0.03, unpriced: 0 } });
+		expect(p("titanic").renders[0].matched).toBe("folder");
+		expect(p("titanic").total_usd).toBeCloseTo(0.63);
+		expect(p("sampoong").renders.map((x) => [x.id, x.matched])).toEqual([["j_old", "title"]]);
+		expect(p("A nonstick chemical").renders[0].matched).toBe(null);
+		expect(p("side-project").ai.count).toBe(1);
+		expect(r.people.find((x) => x.id === "key:Va")).toMatchObject({ role: "va", renders: 3, steps: 3, gens: 2, machines: ["pc/va"] });
+		expect(r.totals.matched).toEqual({ folder: 1, title: 1, time: 0, none: 1 });
+	});
+	it("balances: real charges are the drops between snapshots; unpriced music shares its window's Kie drop", async () => {
+		const { priceFromBalance, report } = await import("../src/usage");
+		const t = Date.now() - 60 * 60_000;
+		const bal = (p: string, at: number, v: number) => env.DB.prepare("INSERT INTO balances (provider, at, value) VALUES (?, ?, ?)").bind(p, at, v).run();
+		await bal("kie", t, 1000);
+		await bal("kie", t + 300_000, 856); // 144 spent: one image Kie priced at 24, two songs it did not price
+		await bal("kie", t + 600_000, 2856); // a top-up of 2000, not a charge
+		await bal("runpod", t, 20);
+		await bal("runpod", t + 300_000, 19.25);
+		const call = (task: string, credits: number | null) =>
+			env.DB.prepare("INSERT INTO kie_calls (at, by, path, model, task_id, project, status, credits) VALUES (?, 'owner', 'api/v1/generate', 'V4_5', ?, '/jobs/x', 200, ?)").bind(t + 60_000, task, credits).run();
+		await call("img", 24);
+		await call("m1", null);
+		await call("m2", null);
+		await priceFromBalance(env.DB);
+		const rows = (await env.DB.prepare("SELECT task_id, credits, credits_src FROM kie_calls ORDER BY task_id").all()).results;
+		expect(rows).toEqual([{ task_id: "img", credits: 24, credits_src: null }, { task_id: "m1", credits: 60, credits_src: "balance" }, { task_id: "m2", credits: 60, credits_src: "balance" }]);
+		const r = await report(env.DB, 7);
+		expect(r.charged.kie.usd).toBeCloseTo(144 * 0.005);
+		expect(r.charged.runpod.usd).toBeCloseTo(0.75);
+	});
+	it("a pod's skill step calls Kie with its job token; logged for whoever made the job, under the job's folder", async () => {
+		const { agentApp } = await import("../src/agent");
+		const { sha256Hex } = await import("../src/db");
+		await env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, ttl_min, created_by, project, job_token_sha256, token_expires_at, created_at, updated_at) VALUES ('j_p', 'j_p', 'rendering', 'stage', 'stage', '{}', 60, 'key:Va', '/home/va/jobs/titanic', ?, ?, ?, ?)")
+			.bind(await sha256Hex("tok"), Date.now() + 3600_000, Date.now(), Date.now()).run();
+		mockFetch((u) => (u === "https://api.kie.ai/api/v1/generate" ? json({ code: 200, data: { taskId: "s1" } }) : undefined));
+		(env as unknown as Record<string, string>).KIE_API_KEY = "kie-secret";
+		const r = await agentApp.fetch(new Request("https://cp.test/agent/j_p/kie/api/v1/generate", { method: "POST", headers: { Authorization: "Bearer tok" }, body: JSON.stringify({ model: "V4_5", prompt: "calm piano" }) }), env);
+		expect(r.status).toBe(200);
+		expect(await env.DB.prepare("SELECT by, task_id, project, host FROM kie_calls").first()).toEqual({ by: "key:Va", task_id: "s1", project: "/home/va/jobs/titanic", host: "pod j_p" });
+		expect((await agentApp.fetch(new Request("https://cp.test/agent/j_p/kie/api/v1/generate", { method: "POST", headers: { Authorization: "Bearer wrong" } }), env)).status).toBe(401);
 	});
 	it("an owner key has the owner's powers", async () => {
 		const o = ((await (await req("/sync/access", { method: "POST", json: { name: "Sujal Windows", role: "owner" } })).json()) as { key: string; role: string });

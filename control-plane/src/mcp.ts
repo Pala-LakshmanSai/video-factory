@@ -10,7 +10,7 @@ import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, t
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
 import { getMcpAuthContext } from "agents/mcp/server";
-import { b2, blobLink, footageExists, type Store } from "./blobs";
+import { b2, blobLink, footageExists, footageText, type Store } from "./blobs";
 import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
 import { addPref, docNames, getDoc, groupPrefs, listPrefs, retirePref } from "./sync";
@@ -81,6 +81,12 @@ export async function submitJob(db: D1Database, jobId: string, scenePlan: unknow
 	if (pkg && !(kv && (await getPackage(kv, pkg)))) return { error: `package ${pkg} not found or expired; call upload_package again` };
 	const bundle = BUNDLE_STYLES.includes(job.style) ? String((scenePlan as ScenePlan).scenes[0].props.bundle) : null;
 	if (bundle && store && !(await footageExists(store, bundle))) return { error: `${job.style} bundle ${bundle} not found; run \`vf ${job.style}\` again` };
+	// the job folder the bundle came from (vf footage puts it in the manifest): ties the render to that folder's pod steps
+	// and AI items on the cost dashboard when acquire_gpu was not given a project
+	if (bundle && store && !job.project) {
+		const m = await footageText(store, bundle).then((t) => (t ? (JSON.parse(t) as { project?: unknown }).project : null)).catch(() => null);
+		if (typeof m === "string" && m) await db.prepare("UPDATE jobs SET project = ? WHERE id = ? AND project IS NULL").bind(m.slice(0, 300), job.id).run();
+	}
 	// Compare-and-set on the state, never an unconditional write: a concurrent submit that already moved the job to
 	// rendering must win, or /spec and /input/package could disagree about which plan (and package) the pod renders.
 	const planJson = JSON.stringify(scenePlan);

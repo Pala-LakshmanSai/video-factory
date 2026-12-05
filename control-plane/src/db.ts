@@ -41,6 +41,8 @@ export interface JobRow {
 	result_json: string | null; // style "stage": {files, seconds} the pod returned (migration 0008)
 	created_at: number;
 	updated_at: number;
+	created_by?: string | null; // migration 0011: who made it (owner, key:<name>)
+	project?: string | null; // migration 0012: the local job folder it belongs to
 }
 
 export interface PodRow {

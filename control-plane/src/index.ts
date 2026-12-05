@@ -4,6 +4,7 @@
 //   /admin/*        status page + fault injection, GitHub sign-in cookie
 //   /sync/*         cross-account sync: file index, owner preferences, docs (docs/SYNC.md); GitHub-token auth
 //   crons           watchdog (1 min), reaper + bench finish (5 min), benchmark (Sunday 03:00 UTC)
+import { snapshotBalances } from "./usage";
 import { alert } from "./alerts";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "agents/mcp/server";
@@ -151,6 +152,7 @@ export default {
 			case "*/5 * * * *":
 				await run("reaper", () => reaper(e, e.DB));
 				await run("bench finish", () => finishBench(e, e.DB));
+				await run("balances", () => snapshotBalances(e));
 				if (new Date(controller.scheduledTime).getUTCHours() === 6 && new Date(controller.scheduledTime).getUTCMinutes() < 5) {
 					await run("balance", () => balanceCheck(e));
 				}

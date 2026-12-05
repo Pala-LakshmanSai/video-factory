@@ -111,6 +111,7 @@ async function footageCmd() {
 		writeFileSync(f, JSON.stringify(b.edit.json, null, 1));
 		entries.push([b.edit.path, f]);
 	}
+	b.manifest.project = resolve(opt("--dir") ?? dirname(resolve(argv[1] ?? "."))); // the job folder: links the render to its costs
 	const { msha, manifest } = await uploadBundle(entries, b.manifest);
 	const plan = footagePlan(msha, manifest.skill, b.seconds);
 	const planFile = opt("--plan-out", join(LOCAL, "footage", `scene_plan-${msha.slice(0, 12)}.json`));
@@ -1645,7 +1646,7 @@ async function hookSessionStart() {
 			`SYNC CONFLICTS (${nc}; both sides changed these; run \`node scripts/vf.mjs resolve <root:path> --keep local|remote\`, or \`resolve --all --keep ...\`): ` +
 				last.conflicts.slice(0, 10).join(", ") + (nc > 10 ? `, and ${nc - 10} more (node scripts/vf.mjs status)` : ""),
 		);
-	if (accessKey()) writeKieProxy();
+	writeKieProxy(); // every machine: skills send Kie calls through the factory (logged for the cost dashboard)
 	if (accessKey())
 		try { // the key's role, for hookStop (read-only keys never push) and this line
 			const info = await api("GET", "/sync/info");
