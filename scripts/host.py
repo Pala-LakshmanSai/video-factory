@@ -13,6 +13,8 @@ cuts.json:
    "face": [0.47, 0.41],                                      # full mode: the host's eyes (fraction of the frame)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to..."}],
    "camera": "static", "scale": 1.03,                         # optional: one locked framing, no moves (styles whose
+                                                              # reference never zooms); a segment's own "scale" = a hard
+                                                              # punch-in for that run (wonny: close ~1.25 on ~10 % of runs)
                                                               # reference never zooms, e.g. good-steward); default two-camera
    "rules": {"share": [0.2, 0.3], "per_min": [3.0, 5.0], "min_gap": 1.5, "max_run": 75, "intro": [8, 12]},  # optional style pacing; intro = host hook length (default 25-35 s)
                                                               # (after the intro); defaults are FULLSCREEN.md's
@@ -161,7 +163,7 @@ def plan_of(c, n, s, tags, off=0.0):
     """cam_plan for segment n (style timeline); tags hold host-timeline joins (+ jump visibility) and sentence starts.
     Without measured jumps every join counts as visible."""
     if c.get("camera") == "static":
-        z = float(c.get("scale", WIDE))
+        z = float(s.get("scale", c.get("scale", WIDE)))  # per-segment framing: a hard punch-in between host runs (wonny)
         return [(s["start"], s["start"], z, z)]
     tags = tags or {}
     vis = tags.get("visible") or [1] * len(tags.get("joins", []))
@@ -409,10 +411,18 @@ def transcribe_chunks(raw, chunks, work):
             o.writeframes(src.readframes(int((b - a + 0.1) * 16000)) + b"\0\0" * 3200)  # 0.2 s tail of silence
         files.append(f)
     model = os.environ.get("WHISPER_MODEL") or os.path.expanduser("~/.whisper-models/ggml-large-v3-turbo.bin")
-    args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-t", os.environ.get("VF_THREADS", "8")]
-    for f in files:
-        args += ["-f", f]
-    subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Same model, same settings, same per-chunk transcripts: the chunks only run in parallel workers (each short chunk
+    # is padded to whisper's 30 s window, so one sequential process over ~200 chunks took ~45 min of a 15 min take).
+    from concurrent.futures import ThreadPoolExecutor
+    cpus = int(os.environ.get("VF_THREADS") or os.cpu_count() or 8)
+    nw = max(1, min(int(os.environ.get("WHISPER_WORKERS", 0)) or cpus // 4, len(files), 4))  # <= 4: each worker holds the model (VRAM)
+    def run(group):
+        args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-t", str(max(2, cpus // nw))]
+        for f in group:
+            args += ["-f", f]
+        subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with ThreadPoolExecutor(nw) as ex:
+        list(ex.map(run, [files[k::nw] for k in range(nw)]))
     return [" ".join(seg["text"].strip() for seg in json.load(open(f + ".json"))["transcription"]).strip() for f in files]
 
 

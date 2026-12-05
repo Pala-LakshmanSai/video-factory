@@ -192,7 +192,7 @@ async function uploadBundle(entries, base) {
 //          [--compute gpu] [--minutes 30] [--title t] [--no-wait]
 // vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
 // vf stage sound --job <dir> --skill <id> [--env NAME=value]...
-// vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose]   pauses + retakes -> host.mp4
+// vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]   pauses + retakes -> host.mp4 (+ voice/ timing)
 // vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
@@ -213,7 +213,7 @@ async function stageCmd() {
 			: check
 			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "clean" // raw talking-head take -> host.mp4 + edl.json (docs/host/README.md)
-			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose]"), job, pacing: opt("--pacing", "medium"), repo: REPO })
+			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice") })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({

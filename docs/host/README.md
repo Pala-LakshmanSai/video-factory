@@ -12,8 +12,9 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
    Then ask for the host video file if not uploaded yet.
 
 ## Pipeline (talking head)
-0. **Clean the raw take (pod):** `vf stage clean <raw video> --job <job>/host --pacing medium` -> `host.mp4` +
-   `edl.json`. Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
+0. **Clean the raw take (pod):** `vf stage clean <raw video> --job <job>/host --pacing medium [--voice <skill>]` ->
+   `host.mp4` + `edl.json` (+ `voice/` with the skill's voice timing from the same pod job: step 1 done, `cp voice/* ..`).
+   The ~200 speech chunks are transcribed by parallel whisper workers (same transcripts, several times faster). Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
    0.6 s); retakes are cut: when a line is said again after a pause, the first try goes and the last try stays (each
    speech chunk is transcribed on its own, so both tries show). Read the printed retake list; if one is wrong, edit
    `keep` in edl.json and run `python3 scripts/host.py cut <raw> edl.json host.mp4` on a pod. Limit: a stutter with

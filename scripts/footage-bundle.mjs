@@ -176,7 +176,7 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 	return b;
 }
 /** Raw talking-head take -> clean host.mp4 (pauses to the pacing, retakes cut; repo scripts/host.py plan + cut). */
-export function cleanStage({ video, job, pacing = "medium", repo }) {
+export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = null, skillsRoot = join(homedir(), ".claude/skills") }) {
 	if (!["tight", "medium", "loose"].includes(pacing)) throw new Error(`pacing must be tight, medium or loose (got "${pacing}")`);
 	const model = WHISPER();
 	const withs = [`${resolve(video)}=in/${basename(video)}`, `${join(repo, "scripts", "host.py")}=host.py`];
@@ -184,9 +184,14 @@ export function cleanStage({ video, job, pacing = "medium", repo }) {
 	const prev = join(resolve(job), "edl.json"); // a re-clean of the same take reuses its chunk transcripts
 	if (existsSync(prev)) withs.push(`${prev}=prev/edl.json`);
 	const raw = `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	// --voice <skill>: the skill's voice timing runs in the same pod job on the fresh host.mp4 (one pod round trip and one
+	// 3 GB host download fewer); its files land in <job>/voice/ (voice.wav, words.json, lines.txt, ...).
+	const vdir = voiceSkill ? join(skillsRoot, voiceSkill === "doomsday" ? "gta" : voiceSkill) : null;
+	if (vdir && !existsSync(join(vdir, "scripts/prepare_voice.mjs"))) throw new Error(`--voice: ${vdir}/scripts/prepare_voice.mjs missing`);
+	const voice = vdir ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : "";
 	const b = stageBundle({
-		job, only: null, skillDir: null, withs, skill: "host", returns: ["host.mp4", "edl.json"],
-		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4`],
+		job, only: null, skillDir: vdir, withs, skill: vdir ? voiceSkill : "host", returns: ["host.mp4", "edl.json", ...(vdir ? ["voice"] : [])],
+		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`],
 	});
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;
