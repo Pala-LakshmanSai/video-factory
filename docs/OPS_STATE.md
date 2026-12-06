@@ -589,3 +589,8 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
 - Pictures: public-domain DVIDS only, fetched by the render pod itself from picks.json + fetch.json (`run.sh`:
   dvids.py batch → fitshots.py → render); nothing big uploads from the Mac. A 195 s render is ~$0.06-0.09.
 - Prefs #148-150 (beat per source shot, graphic sizes, grade). Whole clone incl. probes and compares ≈ $0.9.
+- Speed pass (same day, same quality: SSIM 0.99 vs r7, equal metrics): render pod fetch 44 -> 22 s (x264 superfast
+  crf 14 for windows that stay on the pod), fitshots 12 -> 4 s, render 105 -> ~60 s (2 s chunks on a queue, slowed
+  shots never split). Bundle to previews 215 s, 3.8 pod min ($0.06). Footage library style/library (109 vetted DVIDS
+  clips, catalog.py find/add). Rejected: hybrid/input seek on DVIDS HLS (not frame-identical). The same chunk queue
+  would help every other canvas skill's render.js (one long chunk per worker everywhere).
