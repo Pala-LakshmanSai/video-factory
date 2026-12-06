@@ -580,3 +580,12 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   captioned post cuts its captions (use a 0.85 pull-back); clinic channels are ads (pref #135); Drive downloads to the
   Mac can crawl (use curl -C - with retries).
 - Access: the "Lakshman Mac" owner key was replaced 2026-12-05 (the old one is invalid; this Mac signs in to the MCP with it).
+
+## 2026-12-06 inside-the-ranks-usa style (new skill style)
+- Cloned from @InsidetheRanksUSA: synced skill `inside-the-ranks-usa` (style/BRAND.md measured, style/example/ = the s1
+  rebuild of the top video's first 195 s), docs/styles/inside-the-ranks-usa.md, sample `samples/inside-the-ranks-usa.mp4`.
+- 7 refine rounds (style-kits/_refine/inside-the-ranks-usa/2026-12-06/LOG.md). Final r7 (job j_a9e9ca8991864d9f):
+  luma 75.3 / ref 73.9, contrast 88.8 / 88.1, sat 5.8 / 5.9, 54 cuts / 54, all 11 scores 9+.
+- Pictures: public-domain DVIDS only, fetched by the render pod itself from picks.json + fetch.json (`run.sh`:
+  dvids.py batch → fitshots.py → render); nothing big uploads from the Mac. A 195 s render is ~$0.06-0.09.
+- Prefs #148-150 (beat per source shot, graphic sizes, grade). Whole clone incl. probes and compares ≈ $0.9.
