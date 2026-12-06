@@ -592,5 +592,10 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
 - Speed pass (same day, same quality: SSIM 0.99 vs r7, equal metrics): render pod fetch 44 -> 22 s (x264 superfast
   crf 14 for windows that stay on the pod), fitshots 12 -> 4 s, render 105 -> ~60 s (2 s chunks on a queue, slowed
   shots never split). Bundle to previews 215 s, 3.8 pod min ($0.06). Footage library style/library (109 vetted DVIDS
-  clips, catalog.py find/add). Rejected: hybrid/input seek on DVIDS HLS (not frame-identical). The same chunk queue
-  would help every other canvas skill's render.js (one long chunk per worker everywhere).
+  clips, catalog.py find/add). Rejected: hybrid/input seek on DVIDS HLS (not frame-identical).
+- Render chunking, all 19 canvas skills' engine/render.js (paper-style is Chrome-based, unchanged): each slowed clip
+  (speed != 1: one-thread optical flow) is its own unbroken chunk, started first; the rest split by cost; with no slowed
+  clips the split is exactly the old one. Pod A/Bs: good-steward bit-identical, same time; inside-the-ranks-usa
+  136 -> 122 s (SSIM 0.994); fathom (Challenger, stand-in clips: its AI clips are only in R2) 464 -> 354 s, both runs
+  hit the same encoder EPIPE with 32 chunks at once (pre-existing in that stand-in setup, not the change). A pure
+  2 s-chunk queue was tried first: +10 % on fast skills from start-up costs, so not kept.
