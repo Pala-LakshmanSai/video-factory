@@ -643,3 +643,12 @@ doomsday-s1 source mp4s are gone (only catalogs/crops left); re-download before 
 missed burned-in letterbox / banner text on several 2025 clips (Wakanda Forever, F4 First Steps "Streaming on Disney+"
 bar): `barcheck.py` (per-shot frame bars, on a pod) + pinned `<src>.crop` files fixed them; the 0-pct state on
 footage jobs is normal (preview came after ~40 min for 17 min).
+
+## 2026-12-07 the-ruling-room style (new skill style)
+- Cloned from @TheRulingRoomUS: synced skill `the-ruling-room` (style/BRAND.md measured on 8 references, engine gfx/tr.js,
+  scripts/docs.py renders court PDF pages + highlight rects on a pod, style/example/ = the s1 rebuild of the top video's
+  first 195 s), docs/styles/the-ruling-room.md, sample `samples/the-ruling-room.mp4`, prefs #157-#158.
+- 4 refine rounds (style-kits/_refine/the-ruling-room/2026-12-07/LOG.md). Final r4 (job j_1a3182af50e547b4): 7.4 vs 7.4
+  cuts/min, luma 95.7 vs 101.8, contrast 66.6 vs 80.7, sat 8.1 vs 8.6, -14.1 LUFS, voice only. 195 s render ~2.5 GPU min, ~$0.05.
+  Whole clone ~$0.6 of pods plus 5 Kie stills. Skill styles need no styles.ts/mcp.ts change (no Worker deploy).
+- Lesson: footage previews after revise_scene may show the old bundle; r4's final was checked with round.sh.
