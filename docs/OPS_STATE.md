@@ -673,3 +673,20 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
 - Host flash lessons: host edges must be whole frames and every b-roll cut sits 0.4 s INSIDE a host window (a host a
   frame late otherwise shows one frame of the next hidden shot); host ends never on a host jump cut. The single-pass
   compose + failed flicker scan retried for ~2 h (j_a8f92dbc64ef40eb); compose now runs in parallel chunks (~2 min).
+
+## 2026-12-07 Speed upgrade live (preflight, moving preview + checks, ETA, chunk cache, warm vf stage)
+- Code: f2239d2 (preflight before upload, host compose reuses the style render, scoped session prefs) + 85d4442 (speed 2)
+  from the team PC, applied on this Mac; 6a28c67 removes the default encoder cap (owner: no cap, CLAUDE.md parallelism
+  rule; fathom caps itself at 16 in its own render.js, `VF_MAX_ENCODERS` overrides). Preflight fixes found by the first
+  tests: 5b01f90 (clips the pod fetches via fetch.json are a note), 7524ef9 (engine/node_modules path = note),
+  01cabb6 (pictures/clips edit.js names must ship: old jobs that kept only .json sidecars now stop before upload).
+- D1 migration 0015_speed_preview_warm applied (jobs.eta_s, preview_json, warm; table stage_tasks). Worker 6e91f242.
+- Renderer image sha256:a0e31eb68131caaca5d8b285c57173d59280c4f35aeb1ce0f62e26b0cec897fd (CI run 47846673850).
+- Skill engines patched (synced): inside-the-ranks-usa render.js + lib/gfx/itr.js, toyautopsy render.js, fathom render.js.
+- Test j_336924b0dc2948ad (inside-the-ranks-usa s1, 195 s, patched engine): pct/ETA in wait_job (89.9 % ETA 4 s), 960x540
+  preview_video + checks report, 5.2 GPU min, $0.08. Warm `vf stage`: second stage on the same folder 12 s vs 23 s cold
+  ("no new pod"); the pod ended after 10 idle min. Broken edit.js: preflight stops in 0.1 s, nothing uploaded.
+- toyautopsy / fathom renders NOT yet verified on the patched engines: the only local jobs (toyautopsy-work/s1,
+  fathom-work/challenger) no longer hold their clips; test them on the next real video of each style.
+- Pref #164 (any YouTube, transformed) now also covers inside-the-ranks-usa (#167) and the-ruling-room (#168); their
+  style/source.json switched to cc_first_then_any. vf-source/secrets/contact.txt added (synced).
