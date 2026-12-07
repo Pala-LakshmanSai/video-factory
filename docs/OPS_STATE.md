@@ -652,3 +652,7 @@ footage jobs is normal (preview came after ~40 min for 17 min).
   cuts/min, luma 95.7 vs 101.8, contrast 66.6 vs 80.7, sat 8.1 vs 8.6, -14.1 LUFS, voice only. 195 s render ~2.5 GPU min, ~$0.05.
   Whole clone ~$0.6 of pods plus 5 Kie stills. Skill styles need no styles.ts/mcp.ts change (no Worker deploy).
 - Lesson: footage previews after revise_scene may show the old bundle; r4's final was checked with round.sh.
+Shake fix re-render (owner: "host footage is shaking"): source take measured steady (<0.3 px/frame); the shake was
+host.py's eased two-camera zooms through a per-frame perspective warp. host.py now locks the framing by default (fixed
+crop + scale, pref #156, #62 retired). Locked host exposed an in-take flash at 539.3 s (window trimmed to 539.0).
+Final j_4d459e5e87ea4358 (47.8 GPU min, $1.11), Drive 1GtRw3jwTuqu26NHCQeklDz03_rXY1s7t; host windows measured max 3 px.
