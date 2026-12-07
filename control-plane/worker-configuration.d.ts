@@ -6,7 +6,7 @@ interface __BaseEnv_Env {
 	DB: D1Database;
 	CP_URL: "https://video-factory.lakshmansai121.workers.dev";
 	MCP_RESOURCE: "https://video-factory.lakshmansai121.workers.dev/mcp";
-	RENDERER_IMAGE: "docker.io/lakshmansai121/video-renderer@sha256:d232b18a806c1ed5e61a684bfa982840aaa857a6bec099071b70c5286956c488";
+	RENDERER_IMAGE: "docker.io/lakshmansai121/video-renderer@sha256:bb587df584fbcfb68b3c21614724c2768ba5082c98a62651a8bef154d7ded1f3";
 	ALLOWED_GITHUB_LOGIN: "Pala-LakshmanSai";
 	OWNER_NAME: "Lakshman Mac";
 	SYNC_REPO: "Pala-LakshmanSai/video-factory";
