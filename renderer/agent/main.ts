@@ -4,11 +4,11 @@
 //   node agent/main.ts --selftest  print GPU, encode 5 s of 1080p test pattern, print fps
 //   BENCH=1 / --bench              render bench/plan-60s.json without uploading, report render_s
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { cpus, totalmem, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ScenePlan, SpecOut } from "../../packages/contract/src/index.ts";
+import type { BundleOut, FootageManifest, ScenePlan, SpecOut } from "../../packages/contract/src/index.ts";
 import { CONSTANTS } from "../../packages/contract/src/index.ts";
 import { durationOf, encoderArgs, pickEncoder, run } from "../engine/ffmpeg.ts";
 import { md5File, renderFinal, renderPreviews, TemplateError, type RenderInput } from "../engine/render.ts";
@@ -16,6 +16,8 @@ import { prepareVoice, silence } from "../engine/voice.ts";
 import { ControlPlane, Gone, Held } from "./cp.ts";
 import { fetchPackage } from "./package.ts";
 import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, shareStyleRender, uploadReturns } from "./footage.ts";
+import { previewAndChecks } from "./checks.ts";
+import { Progress } from "./progress.ts";
 import { resumableUpload } from "./upload.ts";
 import { episodeSeconds, Scores } from "./score.ts";
 
@@ -85,7 +87,18 @@ async function selftest() {
 }
 
 // ---- job run
-const status: { stage: string; pct: number; scene?: number } = { stage: "booting", pct: 0 };
+const status: { stage: string; pct: number; scene?: number; eta_s?: number } = { stage: "booting", pct: 0 };
+/** A command's VF_PROGRESS lines -> status pct + ETA (progress.ts); a fresh tracker per command. */
+const tracker = () => {
+	const p = new Progress();
+	status.pct = 0;
+	status.eta_s = undefined;
+	return (done: number, total: number) => {
+		p.update(done, total);
+		status.pct = p.pct;
+		status.eta_s = p.eta_s;
+	};
+};
 const queue: string[] = [];
 let wake: (() => void) | null = null;
 const faults = { silence: false, dropAfterChunk: null as number | null, renderErrorScene: null as number | null };
@@ -116,7 +129,7 @@ function startHeartbeat(cp: ControlPlane) {
 		if (gap > every * 1.5) log(`heartbeat tick late: ${(gap / 1000).toFixed(1)} s since last (stage=${status.stage})`);
 		if (faults.silence) return;
 		try {
-			const { cmd } = await cp.heartbeat({ stage: status.stage, pct: status.pct, ...(status.scene ? { scene: status.scene } : {}) });
+			const { cmd } = await cp.heartbeat({ stage: status.stage, pct: status.pct, ...(status.scene ? { scene: status.scene } : {}), ...(status.eta_s !== undefined ? { eta_s: status.eta_s } : {}) });
 			if (cmd.startsWith("fault:")) applyFault(cmd.slice(6));
 			else if (cmd !== "continue") push(cmd);
 		} catch (e) {
@@ -135,7 +148,12 @@ async function main() {
 
 	// 1. TTL timer first; also give up if the control plane is unreachable for 5 min.
 	const ttlMin = Number(env.TTL_MIN ?? CONSTANTS.POD_TTL_MIN);
-	setTimeout(() => void selfDestruct(`TTL ${ttlMin} min`), ttlMin * 60_000);
+	let ttlTimer = setTimeout(() => void selfDestruct(`TTL ${ttlMin} min`), ttlMin * 60_000);
+	// warm workbench: each new task re-arms the backstop for its own time limit (the control plane renews the lease too)
+	const rearmTtl = (min: number) => {
+		clearTimeout(ttlTimer);
+		ttlTimer = setTimeout(() => void selfDestruct(`TTL ${min} min (warm task)`), min * 60_000);
+	};
 	let reached = false;
 	setTimeout(() => !reached && void selfDestruct("control plane unreachable for 5 min"), 5 * 60_000);
 
@@ -199,7 +217,7 @@ async function main() {
 	// scene 1 props.bundle renders again; files that did not change stay downloaded).
 	const footageDir = join(WORK, "footage");
 	const haveFiles = new Map<string, string>();
-	let footage: { sha: string; file: string } | null = null;
+	let footage: { sha: string; file: string; manifest: FootageManifest } | null = null;
 	const styleShared = new Set<string>(); // style keys already stored from this pod
 	const footageRender = async (s: SpecOut): Promise<string> => {
 		const sha = String((s.scenes[0]?.props as { bundle?: unknown } | undefined)?.bundle ?? "");
@@ -211,53 +229,114 @@ async function main() {
 		const t0 = performance.now();
 		let file: string;
 		try {
-			file = await runBundle(footageDir, m, log);
+			file = await runBundle(footageDir, m, log, tracker());
 		} finally {
 			// --host: the style render is kept (and stored for other pods) whether or not the host composite succeeded
 			if (m.style_key) await shareStyleRender(footageDir, m, cp.stageLinks, cp.styleCache, styleShared, log);
 		}
 		log(`footage render ${((performance.now() - t0) / 1000).toFixed(1)} s -> ${file}`);
-		footage = { sha, file };
+		status.eta_s = undefined;
+		footage = { sha, file, manifest: m };
 		return file;
 	};
+	/**
+	 * The moving preview (960x540 mp4 of the whole render) + automatic checks, stored through the stage output path and
+	 * reported with POST /preview-video (wait_job shows the link and the checks). Best effort: a failure (or an older
+	 * control plane without the route) is logged and the stills still go out.
+	 */
+	let videoFor: string | null = null;
+	const previewVideo = async (file: string, m: FootageManifest) => {
+		status.stage = "preview_video";
+		status.pct = 0;
+		try {
+			const out = join(WORK, "footage-previews", "preview.mp4");
+			await mkdir(join(WORK, "footage-previews"), { recursive: true });
+			const checks = await previewAndChecks(file, out, { bundleDir: footageDir, bundleFiles: Object.keys(m.files), log });
+			const files = await collectReturns(join(WORK, "footage-previews"), ["preview.mp4"]);
+			const failed = await uploadReturns(files, cp.stageLinks, log);
+			const f = files.get("preview.mp4");
+			if (!f || failed.size) throw new Error("preview upload failed");
+			await cp.previewVideo({ sha256: f.sha256, size: f.size, checks });
+		} catch (e) {
+			if (e instanceof Gone) throw e;
+			log("preview video skipped:", (e as Error).message);
+		}
+	};
 	// style "stage": run the command once, send back the files it made (also after a failure: a paid Kie batch that
-	// stopped halfway keeps what it got), post the result, and end. No previews, no approve, no Drive.
-	if (spec.style === "stage") {
+	// stopped halfway keeps what it got), post the result. No previews, no approve, no Drive. A warm workbench (plan
+	// props.warm) then asks for the next task of the same job folder until the control plane closes it (idle).
+	const runStage = async (get: () => Promise<BundleOut>, limitMin: number, task?: string): Promise<{ warm?: boolean }> => {
 		const t0 = performance.now();
 		let error: string | undefined, tail = "";
 		const files = new Map<string, { abs: string; sha256: string; size: number }>();
 		try {
 			status.stage = "stage_download";
-			const m = await fetchBundle(footageDir, () => cp.bundle(), haveFiles, log);
-			status.stage = "stage_run";
+			const m = await fetchBundle(footageDir, get, haveFiles, log);
 			// The stage's own time limit (vf stage --minutes): stopped here, so its files still come back with a clear error,
 			// instead of the pod being deleted at its TTL and the stage paid for again on a replacement.
-			const limitS = Math.max(60, Math.round(spec.scenes.reduce((a, sc) => a + sc.duration_s, 0)));
+			const limitS = Math.max(60, Math.round(limitMin * 60));
 			// Tell the control plane before the command starts (not at the next 15 s tick): a pod lost from here on is never
 			// re-run, and the lease is renewed for the command's full time limit.
 			status.stage = "stage_run";
 			const hb = await cp.heartbeat({ stage: "stage_run", pct: 0 }).catch(() => null);
 			if (hb && hb.cmd !== "continue" && !hb.cmd.startsWith("fault:")) push(hb.cmd);
 			if (hb?.cmd === "cancel") throw new Gone("cancelled before the stage command started");
-			const r = await runCmd(footageDir, m, log, limitS);
+			const r = await runCmd(footageDir, m, log, limitS, 0, tracker());
 			tail = r.tail;
 			if (r.timedOut) error = `${m.skill} stage hit its time limit (${Math.round(limitS / 60)} min; vf stage --minutes) and was stopped`;
 			else if (r.code !== 0) error = `${m.skill} stage exited ${r.code} (${r.limits})`;
 			status.stage = "stage_upload";
+			status.eta_s = undefined;
 			for (const [p, f] of await collectReturns(join(footageDir, m.cwd), m.returns ?? [])) files.set(p, f);
 			if (!error && !files.size) error = `${m.skill} stage wrote none of ${JSON.stringify(m.returns)}`;
 			const failed = await uploadReturns(files, cp.stageLinks, log);
 			for (const [p, f] of files) if (failed.has(f.sha256)) files.delete(p); // report only what reached storage
 			if (failed.size && !error) error = `${failed.size} returned file(s) could not be uploaded (see log)`;
+			// a warm pod runs the next task in the same folder: clear this task's returns so a later command never sees them
+			if (warm) for (const f of files.values()) await rm(f.abs, { force: true }).catch(() => undefined);
 		} catch (e) {
 			if (e instanceof Gone) throw e;
 			error = (e as Error).message;
 			files.clear(); // not uploaded (or the bundle never arrived): report none
 		}
 		const seconds = Math.round((performance.now() - t0) / 100) / 10;
-		log(`stage ${error ? "failed" : "done"} in ${seconds} s, ${files.size} files back${error ? `: ${error}` : ""}`);
-		await cp.stageResult({ files: Object.fromEntries([...files].map(([p, f]) => [p, { sha256: f.sha256, size: f.size }])), seconds, ...(error ? { error, log_tail: tail.slice(-4000) } : {}) });
-		return selfDestruct(`stage ${error ? "failed" : "done"}`);
+		log(`stage ${task ?? ""} ${error ? "failed" : "done"} in ${seconds} s, ${files.size} files back${error ? `: ${error}` : ""}`);
+		return cp.stageResult({ files: Object.fromEntries([...files].map(([p, f]) => [p, { sha256: f.sha256, size: f.size }])), seconds, ...(error ? { error, log_tail: tail.slice(-4000) } : {}), ...(task ? { task } : {}), ...(warm ? { warm: true } : {}) });
+	};
+	const warmProps = spec.scenes[0]?.props as { warm?: unknown; idle_min?: unknown } | undefined;
+	const warm = spec.style === "stage" && warmProps?.warm === true;
+	if (spec.style === "stage") {
+		let kept = await runStage(() => cp.bundle(), spec.scenes.reduce((a, sc) => a + sc.duration_s, 0) / 60);
+		if (!warm || !kept.warm) return selfDestruct("stage done");
+		// Warm: wait for the next task of this job folder; the control plane answers 410 (Gone) once the bench is idle
+		// long enough, and the agent gives up by itself a little later in case that answer never comes.
+		const idleMin = Number(warmProps?.idle_min) || 10;
+		let idleSince = performance.now();
+		for (;;) {
+			status.stage = "warm_idle";
+			status.pct = 0;
+			status.eta_s = undefined;
+			if (queue.includes("cancel")) return selfDestruct("cancel");
+			if (performance.now() - idleSince > (idleMin + 5) * 60_000) return selfDestruct(`warm bench idle ${idleMin + 5} min`);
+			let next;
+			try {
+				next = await cp.nextTask();
+			} catch (e) {
+				if (e instanceof Gone) return selfDestruct("warm bench closed");
+				log("next-task failed, retrying:", (e as Error).message);
+				await sleep(5000);
+				continue;
+			}
+			if (!next) continue;
+			log(`warm task ${next.task} (${next.manifest.skill}, limit ${next.minutes} min)`);
+			rearmTtl(next.minutes + 20 + next.idle_min);
+			const first = next;
+			let used = false;
+			// the first download uses the links that came with the task; a retry asks for fresh ones
+			kept = await runStage(async () => (used ? cp.bundle(first.task) : ((used = true), { manifest: first.manifest, links: first.links })), next.minutes, next.task);
+			if (!kept.warm) return selfDestruct("stage done");
+			idleSince = performance.now();
+		}
 	}
 	// Previews only need the length: blockworld times against the episode (its score is exactly that long).
 	const previewAudio = (s: SpecOut) => (scores ? { path: null, seconds: episodeSeconds(s) } : voice!);
@@ -315,6 +394,9 @@ async function main() {
 			const scenes = only && [...new Set([...only, ...spec.scenes.map((s) => s.n).filter((n) => !previewed.has(n))])];
 			if (spec.style === "footage") {
 				const file = await footageRender(spec);
+				// once per render (a repeated "previews" command for the same bundle reuses the stored one)
+				if (videoFor !== footage!.sha) await previewVideo(file, footage!.manifest), (videoFor = footage!.sha);
+				status.stage = "preview";
 				await cp.previews(await previewFrames(file, await durationOf(file), join(WORK, "footage-previews")));
 				previewed.add(1);
 				return;

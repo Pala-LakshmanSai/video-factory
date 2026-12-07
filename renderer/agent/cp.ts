@@ -1,6 +1,6 @@
 // Control-plane client: SPEC §5 Agent API with Bearer JOB_TOKEN.
 import type {
-	BundleOut, Cmd, DoneIn, StageOutputOut, StageResultIn, ErrorIn, ErrorOut, HeartbeatIn, HelloIn, HelloOut, SpecOut, UploadSessionIn, UploadSessionOut,
+	BundleOut, Cmd, DoneIn, NextTaskOut, PreviewVideoIn, StageOutputOut, StageResultIn, ErrorIn, ErrorOut, HeartbeatIn, HelloIn, HelloOut, SpecOut, UploadSessionIn, UploadSessionOut,
 } from "../../packages/contract/src/index.ts";
 
 export class Gone extends Error {} // job terminal or token rejected: stop and self-destruct
@@ -73,8 +73,8 @@ export class ControlPlane {
 	voiceover = () => this.req("/input/voiceover", {}, 600_000);
 	pkg = () => this.req("/input/package", {}, 600_000); // style "custom": .tar.gz of the job's style package
 	/** Style "footage": manifest + signed links (GET /input/bundle). */
-	async bundle(): Promise<BundleOut> {
-		const res = await this.req("/input/bundle");
+	async bundle(task?: string): Promise<BundleOut> {
+		const res = await this.req(`/input/bundle${task ? `?task=${encodeURIComponent(task)}` : ""}`);
 		if (!res.ok) throw new Error(`/input/bundle: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`);
 		return (await res.json()) as BundleOut;
 	}
@@ -83,17 +83,33 @@ export class ControlPlane {
 	stageLinks = async (sha256s: string[]) => (await this.post<StageOutputOut>("/output", { sha256s })).links;
 	/** Style "footage" with a host: record the stored style render under the bundle's style key. */
 	styleCache = (key: string, sha256: string) => this.post<{ ok: boolean }>("/style-cache", { key, sha256 });
-	async stageResult(b: StageResultIn): Promise<void> {
+	/** Returns {warm: true} when the control plane keeps this pod for the next task (warm workbench). */
+	async stageResult(b: StageResultIn): Promise<{ warm?: boolean }> {
 		for (let i = 0; ; i++) {
 			try {
 				const res = await this.req("/result", { method: "POST", body: JSON.stringify(b) }, 300_000);
-				if (res.ok || res.status < 500) return void (res.ok || console.log(`/result: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`));
+				if (res.ok) return ((await res.json().catch(() => ({}))) as { warm?: boolean }) ?? {};
+				if (res.status < 500) return (console.log(`/result: ${res.status} ${(await res.text().catch(() => "")).slice(0, 300)}`), {});
 			} catch (e) {
-				if (e instanceof Gone) return; // a retry after our first /result finished the job (pod being deleted)
+				if (e instanceof Gone) return {}; // a retry after our first /result finished the job (pod being deleted)
 				if (i >= 5) throw e;
 			}
 			await new Promise((r) => setTimeout(r, 10_000));
 		}
+	}
+
+	/** Style footage: the stored low-res preview video and its checks. An older control plane answers 404: ignored. */
+	async previewVideo(b: PreviewVideoIn): Promise<boolean> {
+		const res = await this.req("/preview-video", { method: "POST", body: JSON.stringify(b) });
+		if (!res.ok) console.log(`/preview-video: ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+		return res.ok;
+	}
+	/** Warm workbench: the next task (null: none yet, ask again). Throws Gone when the bench was closed. */
+	async nextTask(): Promise<NextTaskOut | null> {
+		const res = await this.req("/next-task", {}, 70_000);
+		if (res.status === 200) return (await res.json()) as NextTaskOut;
+		if (res.status === 204) return null;
+		throw new Error(`/next-task: ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
 	}
 
 	/** Long-poll until a plan arrives. */

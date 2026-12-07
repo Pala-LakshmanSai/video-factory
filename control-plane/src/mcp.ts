@@ -10,7 +10,7 @@ import { activePod, getJob, jobCost, logEvent, now, plan, randomId, updateJob, t
 import { canon, mergePatch, validatePlan } from "./plan";
 import { getPackage, putPackage } from "./packages";
 import { getMcpAuthContext } from "agents/mcp/server";
-import { b2, blobLink, footageExists, footageText, type Store } from "./blobs";
+import { b2, blobLink, footageExists, footageLink, footageText, type Store } from "./blobs";
 import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
 import { addPref, docNames, getDoc, groupPrefs, listPrefs, retirePref } from "./sync";
@@ -129,7 +129,7 @@ const PREVIEW_IMAGES_MAX = 90;
 const PRE_POD: JobState[] = ["queued", "provisioning", "booting", "retrying"];
 
 /** Long-poll D1 every 2 s; return early on the target state, a terminal state or an unseen render error. */
-export async function waitJob(db: D1Database, jobId: string, until: "preview" | "done", timeoutS = 50) {
+export async function waitJob(db: D1Database, jobId: string, until: "preview" | "done", timeoutS = 50, store: Store | null = null) {
 	const deadline = now() + Math.min(timeoutS, CONSTANTS.WAIT_JOB_TIMEOUT_MAX_S) * 1000;
 	const target: JobState = until === "preview" ? "preview_ready" : "done";
 	for (;;) {
@@ -140,6 +140,13 @@ export async function waitJob(db: D1Database, jobId: string, until: "preview" | 
 		if (reached || isTerminal(job.state) || renderError || now() + deps.pollMs > deadline) {
 			const out: WaitJobOut = { state: job.state, pct: job.pct, previews: [] };
 			const images: Content[] = [];
+			if (!isTerminal(job.state) && job.stage) out.stage = job.stage;
+			if (!isTerminal(job.state) && job.eta_s != null) out.eta_s = job.eta_s;
+			// Style footage: the pod's 960x540 preview of the whole render and its automatic checks (flashes, black runs,
+			// host shake, A/V offset), so shake, one-frame flashes and sync show before approve, not in the full final.
+			const pv = job.preview_json ? (JSON.parse(job.preview_json) as { sha256: string; checks?: WaitJobOut["checks"] }) : null;
+			if (pv && store && !isTerminal(job.state)) out.preview_video = await footageLink(store, pv.sha256);
+			if (pv?.checks) out.checks = pv.checks;
 			if (job.state === "preview_ready") {
 				// Latest version of every frame across rounds (a rerender round only re-does one scene). Labels first, no
 				// JPEG bytes: a long video has ~1200 frames and loading them all exceeds D1's 50 MB result limit.
@@ -486,11 +493,11 @@ export function createServer() {
 		"wait_job",
 		{
 			description:
-				'Long-poll a job (<= 50 s). until:"preview" returns when previews are ready (as images with scene labels); until:"done" returns the Drive link, GPU minutes and cost. provisioning, booting, retrying, rendering and rerendering are normal: just call wait_job again, never acquire_gpu. If it reports a render error for a scene, fix that scene with revise_scene (max 3 per scene). If state is failed, report the error and job_id to the user.',
+				'Long-poll a job (<= 50 s). until:"preview" returns when previews are ready (as images with scene labels); until:"done" returns the Drive link, GPU minutes and cost. provisioning, booting, retrying, rendering and rerendering are normal: just call wait_job again, never acquire_gpu. If it reports a render error for a scene, fix that scene with revise_scene (max 3 per scene). If state is failed, report the error and job_id to the user. Style footage at preview_ready also gives preview_video (a 960x540 mp4 of the whole render, link valid 1 h: watch it for shake, flashes and sync) and checks (automatic flash / black / host-shake / A/V-offset scan; checks.problems lists what to look at). stage + eta_s show render progress.',
 			inputSchema: z.object({ job_id: z.string(), until: z.enum(["preview", "done"]), timeout_s: z.number().max(50).optional() }),
 		},
 		async ({ job_id, until, timeout_s }) => {
-			const r = await waitJob(db, job_id, until, timeout_s ?? 50);
+			const r = await waitJob(db, job_id, until, timeout_s ?? 50, b2(env));
 			if (r.error) return fail(r.error);
 			const hint = r.out!.state === "preview_ready" ? NEXT.preview : r.out!.state === "done" ? "Post the final message now." : until === "done" ? NEXT.done : NEXT.submit;
 			return { content: [{ type: "text" as const, text: JSON.stringify(r.out) + "\n" + hint }, ...r.images] };

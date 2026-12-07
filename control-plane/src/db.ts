@@ -43,6 +43,9 @@ export interface JobRow {
 	updated_at: number;
 	created_by?: string | null; // migration 0011: who made it (owner, key:<name>)
 	project?: string | null; // migration 0012: the local job folder it belongs to
+	eta_s?: number | null; // migration 0015: seconds left in the pod's current step
+	preview_json?: string | null; // migration 0015: style footage preview video {sha256, size, checks}
+	warm?: number; // migration 0015: 1 = `vf stage` workbench job (the pod stays for the next task until idle)
 }
 
 export interface PodRow {

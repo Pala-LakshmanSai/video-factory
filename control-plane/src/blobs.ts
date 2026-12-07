@@ -46,6 +46,32 @@ export const footageLink = (s: Store, sha: string) => link(s, "GET", sha, "foota
 /** Signed upload links for a style "stage" pod's output files (valid 1 h). */
 export const footagePutLink = (s: Store, sha: string) => link(s, "PUT", sha, "footage");
 
+/**
+ * Chunk cache (renderer/agent/vf-chunks.cjs): a skill render's finished chunk at footage/chunks/<key>.mp4, where the key
+ * hashes everything that draws in the chunk's frame range. Signed GET and PUT links only (no HEAD: a long video has
+ * hundreds of chunks and the free plan allows 50 subrequests a request); a GET that answers 404 is a miss. Chunks are
+ * deleted 7 days after they were stored (chunkGc), hit or not.
+ */
+export const chunkLinks = async (s: Store, key: string) => {
+	const at = `${s.base}/footage/chunks/${key}.mp4?X-Amz-Expires=${LINK_S}`;
+	return { get: (await s.client.sign(at, { method: "GET", aws: { signQuery: true } })).url, put: (await s.client.sign(at, { method: "PUT", aws: { signQuery: true } })).url };
+};
+
+/** Delete stored chunks older than `days` (at most `limit` per call, one list page). */
+export async function chunkGc(s: Store, days = 7, limit = 15, startAfter = "") {
+	const r = await s.client.fetch(`${s.base}?list-type=2&prefix=footage/chunks/${startAfter ? `&start-after=footage/chunks/${startAfter}` : ""}`);
+	if (r.status !== 200) throw new Error(`list failed (${r.status})`);
+	const cutoff = Date.now() - days * 86400_000;
+	const gone: string[] = [];
+	for (const m of (await r.text()).matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+		const key = /<Key>(footage\/chunks\/[0-9a-f]{64}\.mp4)<\/Key>/.exec(m[1])?.[1];
+		const at = Date.parse(/<LastModified>([^<]+)<\/LastModified>/.exec(m[1])?.[1] ?? "");
+		if (key && at < cutoff && gone.length < limit) gone.push(key);
+	}
+	for (const k of gone) await s.client.fetch(`${s.base}/${k}`, { method: "DELETE" });
+	return { deleted: gone.length };
+}
+
 /** Does footage/<sha> exist? (submit_job checks a footage plan's manifest before a pod is rented for it.) */
 export async function footageExists(s: Store, sha: string) {
 	return (await s.client.fetch(`${s.base}/footage/${sha}`, { method: "HEAD" })).status === 200;

@@ -2,7 +2,7 @@
 // Auth: Bearer JOB_TOKEN, SHA-256 compared in constant time; rejected after TTL or once the job is terminal.
 import { Hono } from "hono";
 import type {
-	DoneIn, ErrorCode, FootageManifest, ErrorIn, StageOutputIn, StageResultIn, HeartbeatIn, HelloIn, JobState, ScenePlan, SpecOut, UploadSessionIn,
+	ChunksIn, ChunksOut, DoneIn, ErrorCode, FootageManifest, ErrorIn, NextTaskOut, PreviewVideoIn, StageOutputIn, StageResultIn, HeartbeatIn, HelloIn, JobState, ScenePlan, SpecOut, UploadSessionIn,
 } from "../../packages/contract/src/index";
 import { CONSTANTS, MAX_REUPLOADS } from "./config";
 import {
@@ -12,7 +12,8 @@ import { DriveAuthError, DriveFullError, createSession, fileMeta, shareAnyone, s
 import { alert } from "./alerts";
 import { kieProxy } from "./usage";
 import { getPackage, packageSha256 } from "./packages";
-import { b2, footageLink, footagePutLink, footageText, styleCachePut } from "./blobs";
+import { b2, chunkLinks, footageLink, footagePutLink, footageText, styleCachePut, type Store } from "./blobs";
+import { WARM_IDLE_MIN, closeBench, type TaskRow } from "./stage";
 import { recordBench } from "./bench";
 import { boundaryOf, parts } from "./multipart";
 import { hasFault } from "./faults";
@@ -123,8 +124,8 @@ agentApp.post("/heartbeat", async (c) => {
 	// Clear the command only if it is still the one we read (approve/revise may race).
 	const cmd = job.pending_cmd ?? "continue";
 	await c.env.DB
-		.prepare("UPDATE jobs SET stage = ?, pct = ?, scene = ?, pending_cmd = CASE WHEN pending_cmd = ? THEN NULL ELSE pending_cmd END, updated_at = ? WHERE id = ?")
-		.bind(hb.stage ?? null, hb.pct ?? 0, hb.scene ?? null, job.pending_cmd, now(), job.id)
+		.prepare("UPDATE jobs SET stage = ?, pct = ?, scene = ?, eta_s = ?, pending_cmd = CASE WHEN pending_cmd = ? THEN NULL ELSE pending_cmd END, updated_at = ? WHERE id = ?")
+		.bind(hb.stage ?? null, hb.pct ?? 0, hb.scene ?? null, Number.isFinite(hb.eta_s) && hb.eta_s! >= 0 ? Math.round(hb.eta_s!) : null, job.pending_cmd, now(), job.id)
 		.run();
 	return c.json({ cmd });
 });
@@ -363,17 +364,26 @@ agentApp.get("/input/package", async (c) => {
 
 /** Style "footage": the bundle manifest (scene 1 props.bundle) and a signed download link per file it lists. */
 agentApp.get("/input/bundle", async (c) => {
-	const sha = (plan(c.get("job"))?.scenes[0]?.props as { bundle?: unknown } | undefined)?.bundle;
+	// ?task=<id>: a warm workbench task's own bundle (fresh links for a retried download)
+	const tid = c.req.query("task");
+	const task = tid ? await c.env.DB.prepare("SELECT bundle FROM stage_tasks WHERE id = ? AND job_id = ?").bind(tid, c.get("job").id).first<{ bundle: string }>() : null;
+	if (tid && !task) return c.json({ error: `no task ${tid} on this job` }, 404);
+	const sha = task?.bundle ?? (plan(c.get("job"))?.scenes[0]?.props as { bundle?: unknown } | undefined)?.bundle;
 	const s = b2(c.env);
 	if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) return c.json({ error: "job has no footage bundle" }, 404);
 	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
+	const out = await bundleOut(s, sha);
+	return out ? c.json(out) : c.json({ error: `bundle ${sha} not found; run vf footage again` }, 404);
+});
+
+async function bundleOut(s: Store, sha: string) {
 	const text = await footageText(s, sha);
-	if (text === null) return c.json({ error: `bundle ${sha} not found; run vf footage again` }, 404);
+	if (text === null) return null;
 	const manifest = JSON.parse(text) as FootageManifest;
 	const links: Record<string, string> = {};
 	for (const f of Object.values(manifest.files ?? {})) if (/^[0-9a-f]{64}$/.test(f.sha256)) links[f.sha256] ??= await footageLink(s, f.sha256);
-	return c.json({ manifest, links });
-});
+	return { manifest, links };
+}
 
 const SHA_RE = /^[0-9a-f]{64}$/;
 const MAX_LINKS = 1000; // per request; the pod asks in chunks
@@ -427,6 +437,21 @@ agentApp.post("/result", async (c) => {
 	const result = JSON.stringify({ files, seconds: Number(body.seconds) || 0 });
 	if (result.length > 1_500_000) return reject("result too large (over 1.5 MB of file list); return fewer files (tar a folder in the command)");
 	await updateJob(c.env.DB, job.id, { result_json: result });
+	if (job.warm) {
+		// Warm workbench: the result belongs to a task (the pod names it; an older agent's is the running one).
+		const t = await c.env.DB.prepare(`SELECT * FROM stage_tasks WHERE job_id = ? AND ${body.task ? "id = ?" : "state = 'running'"} ORDER BY seq LIMIT 1`)
+			.bind(job.id, ...(body.task ? [body.task] : [])).first<TaskRow>();
+		if (t) await c.env.DB.prepare("UPDATE stage_tasks SET state = ?, result_json = ?, error = ?, ended_at = ? WHERE id = ? AND state = 'running'")
+			.bind(body.error ? "failed" : "done", result, body.error ? `${body.error}\n${String(body.log_tail ?? "").slice(-1500)}` : null, now(), t.id).run();
+		if (body.warm === true) {
+			// The pod stays for the next task (GET /next-task) until idle; its lease covers the idle wait.
+			const until = now() + (WARM_IDLE_MIN + 10) * 60_000;
+			await c.env.DB.prepare("UPDATE jobs SET stage = 'warm_idle', pct = 0, eta_s = NULL, token_expires_at = MAX(COALESCE(token_expires_at, 0), ?), ttl_min = MAX(ttl_min, ?), updated_at = ? WHERE id = ?")
+				.bind(until, Math.ceil((until - job.created_at) / 60_000), now(), job.id).run();
+			await logEvent(c.env.DB, job.id, "stage_task_done", { task: t?.id, ok: !body.error, files: Object.keys(files).length });
+			return c.json({ ok: true, warm: true });
+		}
+	}
 	if (body.error) {
 		await failJob(c.env, c.env.DB, job, "stage_failed", `${body.error}\n${String(body.log_tail ?? "").slice(-1500)}`, deferOf(c));
 		return c.json({ ok: true });
@@ -443,6 +468,74 @@ agentApp.post("/result", async (c) => {
 		await retire;
 	}
 	return c.json({ ok: true });
+});
+
+/**
+ * Warm workbench (style stage, warm): the pod asks for its next task after each one. 200 a task (marked running, the
+ * lease renewed for its time limit) | 204 none yet | 410 the bench was closed (idle WARM_IDLE_MIN since the last task
+ * ended): the pod is deleted here, last.
+ */
+agentApp.get("/next-task", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "stage" || !job.warm) return c.json({ error: "not a warm stage job" }, 409);
+	const s = b2(c.env);
+	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
+	const deadline = now() + 25_000;
+	for (;;) {
+		const t = await c.env.DB.prepare("SELECT * FROM stage_tasks WHERE job_id = ? AND state = 'queued' ORDER BY seq LIMIT 1").bind(job.id).first<TaskRow>();
+		if (t) {
+			const won = await c.env.DB.prepare("UPDATE stage_tasks SET state = 'running', started_at = ? WHERE id = ? AND state = 'queued'").bind(now(), t.id).run();
+			if (!won.meta.changes) continue;
+			const out = await bundleOut(s, t.bundle);
+			if (!out) {
+				await c.env.DB.prepare("UPDATE stage_tasks SET state = 'failed', error = ?, ended_at = ? WHERE id = ?").bind(`bundle ${t.bundle} not found; run vf stage again`, now(), t.id).run();
+				continue;
+			}
+			const runMin = t.minutes + 20 + WARM_IDLE_MIN;
+			await c.env.DB.prepare("UPDATE jobs SET stage = 'stage_download', pct = 0, eta_s = NULL, token_expires_at = MAX(COALESCE(token_expires_at, 0), ?), ttl_min = MAX(ttl_min, ?), updated_at = ? WHERE id = ?")
+				.bind(now() + runMin * 60_000, Math.ceil((now() - job.created_at) / 60_000) + runMin, now(), job.id).run();
+			await logEvent(c.env.DB, job.id, "stage_task_start", { task: t.id, seq: t.seq });
+			const body: NextTaskOut = { task: t.id, minutes: t.minutes, idle_min: WARM_IDLE_MIN, ...out };
+			return c.json(body);
+		}
+		const last = await c.env.DB.prepare("SELECT MAX(COALESCE(ended_at, started_at, created_at)) AS at FROM stage_tasks WHERE job_id = ?").bind(job.id).first<{ at: number | null }>();
+		if (now() - (last?.at ?? job.updated_at) >= WARM_IDLE_MIN * 60_000) {
+			if (await closeBench(c.env, c.env.DB, job.id, "idle", deferOf(c))) return c.json({ error: "bench closed (idle)", cmd: "cancel" }, 410);
+			continue; // a task arrived while closing
+		}
+		if (now() + deps.pollMs > deadline) return c.body(null, 204);
+		await deps.sleep(deps.pollMs);
+	}
+});
+
+/** Style footage: the pod's low-res preview of the whole render (stored via /output) and its automatic checks. */
+agentApp.post("/preview-video", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "footage") return c.json({ error: "only style footage jobs post a preview video" }, 409);
+	const b = await c.req.json<PreviewVideoIn>().catch(() => null);
+	if (!b || !SHA_RE.test(b.sha256) || !(b.size > 0)) return c.json({ error: "sha256 and size required" }, 400);
+	const json = JSON.stringify({ sha256: b.sha256, size: b.size, at: now(), round: job.qa_rounds, ...(b.checks ? { checks: b.checks } : {}) });
+	if (json.length > 64_000) return c.json({ error: "checks too large (64 KB)" }, 413);
+	await updateJob(c.env.DB, job.id, { preview_json: json });
+	await logEvent(c.env.DB, job.id, "preview_video", { sha256: b.sha256, size: b.size, problems: b.checks?.problems?.length ?? null });
+	return c.json({ ok: true });
+});
+
+/** Chunk cache (style footage and stage): signed GET/PUT links for footage/chunks/<key>.mp4 (a GET 404 = miss). */
+agentApp.post("/chunks", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "footage" && job.style !== "stage") return c.json({ error: "only style footage and stage jobs use the chunk cache" }, 409);
+	const s = b2(c.env);
+	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
+	const { keys } = (await c.req.json<ChunksIn>().catch(() => ({ keys: null }))) as { keys: unknown };
+	if (!Array.isArray(keys) || keys.length > MAX_LINKS || !keys.every((x) => typeof x === "string" && SHA_RE.test(x))) return c.json({ error: `keys: up to ${MAX_LINKS} sha256 hex strings` }, 400);
+	const out: ChunksOut = { get: {}, put: {} };
+	for (const k of new Set(keys as string[])) {
+		const l = await chunkLinks(s, k);
+		out.get[k] = l.get;
+		out.put[k] = l.put;
+	}
+	return c.json(out);
 });
 
 /** Bench mode (env BENCH=1): the agent reports how long the 60 s test video took. */

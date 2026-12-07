@@ -74,6 +74,27 @@ engine. Registry style `footage` runs that same script on a pod: one GPU job per
    → `wait_job until:"preview"` (12 frames of the finished render) → `approve` → `wait_job until:"done"` → Drive link.
    A fix: re-run `vf footage` and `revise_scene {scene:1, patch:{props:{bundle:"<new sha>"}}}`; the pod fetches only
    the files that changed and renders again.
+   **Moving preview + checks** (2026-12-07): with the 12 stills, `wait_job` gives `preview_video` (a 960x540 mp4 of the
+   whole render, signed link valid 1 h; watch it for shake, flashes and sync) and `checks` (renderer/agent/checks.ts, one
+   decode pass on the pod): one-frame luma flashes, cut pairs under 0.4 s (host.py's flicker rule over the whole
+   render), black runs, host-window jitter in 1080p px (`host/cuts.json` segments; a locked host is ~0, over 2 flags),
+   and the A/V offset of the render's audio against `host/host.mp4` or `voice.wav` (envelope cross-correlation; over
+   45 ms flags). `checks.problems` lists what to look at; the final stays 1920x1080. While rendering, `stage` and
+   `eta_s` show progress (below).
+   **Progress** (`VF_PROGRESS <done> <total>`): a bundle command that prints such lines (any unit) on stdout/stderr gets
+   pct and an ETA in its job status (heartbeats; `wait_job`, `vf stage`), instead of 0 % until the end.
+   **Chunk cache** (renderer/agent/vf-chunks.cjs, shipped in every bundle as `.vf/chunks.cjs`, path in `VF_CHUNKS`): a
+   skill's render.js hands its chunk loop to `H.renderChunks`: a fixed grid (2-10 s chunks by length, slowed-shot ranges
+   whole), each chunk keyed by sha256 of its frame range + the edit's entries overlapping it (+-1 s and their
+   neighbours), the edit's scalars/untimed entries, the files they name (content sha), the engine folder's code, crf and
+   ffmpeg's version. Hits come from the pod (`$VF_BUNDLE/.vf-chunk-cache`, kept across revisions, <= 20 GB) or R2
+   `footage/chunks/<key>.mp4` (`POST /agent/<job>/chunks` signs GET/PUT links; deleted 7 days after storing), checked
+   by frame count. A fix re-renders only the chunks it touches. Closures are opaque: an engine's factories mark what
+   they make with `_vf = {fn, args, files}` (inside-the-ranks-usa's itr.js does); an entry with a function and no
+   `_vf` makes its chunks render every time, and when most chunks cannot be keyed the engine's own partition runs as
+   before. Off: `render.js final ... --no-cache` or `VF_CHUNK_CACHE=0`. The helper also caps concurrent chunk encoders
+   at min(16, vCPUs/2) (`VF_MAX_ENCODERS`) and runs a whole-video `render.js qa` in 60 s ranges (`H.qaRanges`,
+   `VF_QA_RANGE_S`), one process each.
 
 Pod image needs for a skill: ffmpeg (BtbN static, x264 + NVENC), python3 with numpy/scipy, node 22, Chromium
 (Playwright headless shell, also on PATH as `chromium`), Noto/DejaVu fonts. A skill needing more (pip/npm packages) must install them in its command or the image.
@@ -91,9 +112,16 @@ previews, no approve, no Drive). The final render stays the `footage` job above 
 node scripts/vf.mjs stage voice <audio> --job <job> --skill <id> [-- <prepare_voice args>]   # word timings
 node scripts/vf.mjs stage sound --job <job> --skill <id> [--env NAME=value]                   # engine/sound.js mix
 node scripts/vf.mjs stage --job <job> --skill <id> [--only a,b] [--with path[=name]]... [--npm] \
-     --cmd '<argv json>' --get <paths> [--compute gpu] [--minutes 30] [--title t] [--no-wait]
+     --cmd '<argv json>' --get <paths> [--compute gpu] [--minutes 30] [--title t] [--no-wait] [--cold]
 node scripts/vf.mjs stage --resume <job_id> --job <job>                                      # wait/download again
 ```
+
+- **Warm workbench** (default since 2026-12-07; `--cold` opts out): the stage's pod stays after it for the next
+  `vf stage` of the same `--job` folder (same person, same compute) and ends after 10 min without one. A stage that
+  finds the folder's pod idle runs on it at once (`warm workbench j_...: no new pod`) instead of renting and booting
+  another (~2-4 min each). A busy pod is never queued behind: that call rents its own. The ids printed are task ids
+  (`t_...`, resume/cancel work as before); cancelling a running task deletes the pod. An older pod image ends after the
+  first task, as before. The final video is never a stage: one GPU job per video (pref #3).
 
 - Bundle: `job/` = the job folder (or only the `--only` paths in it; none for `voice`), `skill/` = the skill folder
   without node_modules (so `kie.mjs` finds `secrets/kie.key` and scripts find `../engine`), `with/<name>` = any other
@@ -108,9 +136,10 @@ node scripts/vf.mjs stage --resume <job_id> --job <job>                         
   Budget cap per job: $1 + $0.15 per minute of that limit (the watchdog fails a job above it).
 - Files travel through R2 `footage/<sha256>`: the whisper model (1.6 GB) and the sound library (1.3 GB) are uploaded
   once and reused by every later stage.
-- Worker API (owner GitHub token or access key): `POST /sync/stage {bundle, skill, title, minutes, compute?}`,
-  `GET /sync/stage/<job>`, `POST /sync/stage/<job>/cancel`; pod: `POST /agent/<job>/output` (signed PUT links),
-  `POST /agent/<job>/result`.
+- Worker API (owner GitHub token or access key): `POST /sync/stage {bundle, skill, title, minutes, compute?, warm?,
+  project}`, `GET /sync/stage/<job|task>`, `POST /sync/stage/<job|task>/cancel`; pod: `POST /agent/<job>/output`
+  (signed PUT links), `POST /agent/<job>/result {.., task?, warm?}`, warm: `GET /agent/<job>/next-task` (200 task |
+  204 | 410 closed).
 
 Pod image tools for stages (renderer/Dockerfile): whisper-cli 1.8.4 (same release as the Macs, portable AVX2 build,
 `--dtw` for gta-family word timing), yt-dlp (node as its JavaScript runtime), uv (`prepare_voice.mjs --separate` makes its

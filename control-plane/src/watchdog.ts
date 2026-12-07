@@ -3,6 +3,7 @@ import { CONSTANTS, MAX_COST_PER_JOB_USD, MAX_PODS_AT_ONCE, MAX_REPLACEMENTS } f
 import { getJob, jobCost, logEvent, markPodDeleted, now, plan, writeCost, type JobRow, type PodRow } from "./db";
 import { costCapFor } from "../../packages/contract/src/index";
 import { alert } from "./alerts";
+import { WARM_IDLE_MIN } from "./stage";
 import { busySlots } from "./mcp";
 import { deletePod, podAbsent } from "./runpod";
 import { hasFault } from "./faults";
@@ -101,7 +102,13 @@ export async function watchdog(env: Env, db: D1Database) {
 		const c = await jobCost(db, job.id);
 		await writeCost(db, job.id, c);
 		const p = plan(job);
-		const cap = p?.scenes ? costCapFor(p.scenes.reduce((a, s) => a + s.duration_s, 0)) : MAX_COST_PER_JOB_USD;
+		let limitS = p?.scenes ? p.scenes.reduce((a, s) => a + s.duration_s, 0) : null;
+		// warm workbench (vf stage): every task's own time limit plus an idle wait after each counts, not just the first's
+		if (job.warm) {
+			const t = await db.prepare("SELECT COALESCE(SUM(minutes), 0) AS m, COUNT(*) AS n FROM stage_tasks WHERE job_id = ?").bind(job.id).first<{ m: number; n: number }>();
+			if (t?.n) limitS = (t.m + t.n * WARM_IDLE_MIN) * 60;
+		}
+		const cap = limitS !== null ? costCapFor(limitS) : MAX_COST_PER_JOB_USD;
 		if (c.cost_usd > cap) await failJob(env, db, job, "budget", `$${c.cost_usd} > $${cap}`);
 	});
 
@@ -182,7 +189,9 @@ async function recover(env: Env, db: D1Database, jobId: string, reason: "boot_ti
 		if (!lost && pod?.data_center_id && !skip.includes(pod.data_center_id)) skip.push(pod.data_center_id);
 		const attempts = cur.attempts + lost;
 		// A stage pod lost after its command started is not re-run: the command may have paid side effects (Kie, Suno).
-		const stageRan = cur.style === "stage" && lost === 1 && ["stage_run", "stage_upload"].includes(cur.stage ?? "");
+		// A warm workbench (vf stage) that already ran a task is never re-run either: a replacement would start its first task again.
+		const benchRan = cur.style === "stage" && !!cur.warm && !!(await db.prepare("SELECT 1 FROM stage_tasks WHERE job_id = ? AND state IN ('done','failed')").bind(jobId).first().catch(() => null));
+		const stageRan = cur.style === "stage" && lost === 1 && (["stage_run", "stage_upload", "warm_idle"].includes(cur.stage ?? "") || benchRan);
 		const fail = attempts > MAX_REPLACEMENTS || stageRan;
 		const to = fail ? "failed" : "retrying";
 		const error = stageRan

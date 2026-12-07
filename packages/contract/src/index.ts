@@ -62,7 +62,24 @@ export interface WaitJobOut {
   gpu_minutes?: number;
   cost_usd?: number;
   error?: string;            // "<ErrorCode>: <detail>", or a render error "scene <n>: <log tail>"
+  stage?: string;            // Extension: the pod's current step (footage_render, preview_video, ...)
+  eta_s?: number;            // Extension: seconds left in the current step (chunked skill renders: VF_PROGRESS)
+  preview_video?: string;    // Extension (style footage): signed link (1 h) to a 960x540 mp4 of the whole render
+  checks?: RenderChecks;     // Extension (style footage): automatic checks over the whole render
 }
+/** Automatic checks a footage pod runs over its finished render (renderer/agent/checks.ts). Times in seconds. */
+export interface RenderChecks {
+  v: 1;
+  seconds: number;
+  flashes: number[];         // one-frame luma flashes (a frame much brighter/darker than both neighbours)
+  cut_pairs: number[];       // two picture cuts closer than 0.4 s (host.py flicker_scan's rule, whole render)
+  black: [number, number][]; // black runs >= 0.2 s (start, end)
+  shake?: { start: number; end: number; jitter_px: number }[];  // host windows (cuts.json): frame-to-frame jitter, 1080p px
+  av?: { offset_ms: number | null; matched: number; voice: string; note?: string };  // render audio vs the voice track
+  problems: string[];        // one line per finding worth a look (empty = clean)
+}
+/** POST /preview-video (Extension, style footage): the low-res preview stored as footage/<sha256> (PUT via /output). */
+export interface PreviewVideoIn { sha256: string; size: number; checks?: RenderChecks }
 /** SPEC §4 "previews:[image...]": the JPEGs ride as MCP `image` content blocks; this labels each. */
 export interface PreviewLabel { scene: number; idx: number; round: number }
 
@@ -108,7 +125,7 @@ export interface SpecOut {
 }
 
 /** POST /heartbeat every 15 s. */
-export interface HeartbeatIn { stage: string; pct: number; scene?: number }
+export interface HeartbeatIn { stage: string; pct: number; scene?: number; eta_s?: number }  // eta_s: Extension (VF_PROGRESS)
 export type Cmd =
   | "continue"
   | "render_final"
@@ -154,7 +171,18 @@ export interface FootageManifest {
 export type FileMap = Record<string, { sha256: string; size: number }>;
 export interface StageOutputIn { sha256s: string[] }
 export interface StageOutputOut { links: Record<string, string> }
-export interface StageResultIn { files: FileMap; seconds: number; error?: string; log_tail?: string }
+export interface StageResultIn {
+  files: FileMap; seconds: number; error?: string; log_tail?: string;
+  task?: string;             // warm workbench (Extension): the task this result is for (t_<16 hex>)
+  warm?: boolean;            // the pod can stay for the next task (an older agent omits it: the job ends as before)
+}
+/** Warm workbench (Extension, `vf stage` default): GET /next-task long-polls for the next stage task on this pod.
+ *  200 {task, minutes, manifest, links} | 204 nothing yet | 410 the bench is closed (the pod ends). */
+export interface NextTaskOut { task: string; minutes: number; manifest: FootageManifest; links: Record<string, string>; idle_min: number }
+/** Chunk cache (Extension): POST /chunks {keys} -> signed GET/PUT links for footage/chunks/<key>.mp4 (1 h). A GET
+ *  that answers 404 is a miss. Keys are sha256 hex of a chunk's content (renderer/agent/vf-chunks.cjs). */
+export interface ChunksIn { keys: string[] }
+export interface ChunksOut { get: Record<string, string>; put: Record<string, string> }
 /** GET /input/bundle (style "footage"): the manifest plus a signed download link per file sha256 (valid 1 h). */
 export interface BundleOut { manifest: FootageManifest; links: Record<string, string> }
 

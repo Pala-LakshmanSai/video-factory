@@ -19,7 +19,7 @@ import { watchdog } from "./watchdog";
 import { constantTimeEqual } from "./db";
 import { uploadInput } from "./drive";
 import { putPackageBytes } from "./packages";
-import { b2, blobGc } from "./blobs";
+import { b2, blobGc, chunkGc } from "./blobs";
 import { submitJob } from "./mcp";
 import { getDoc, syncRoute } from "./sync";
 import { KEY_RE, checkAccessKey } from "./access";
@@ -160,7 +160,10 @@ export default {
 				// after their last use they go (~15 GB a day arrive on busy days; R2's free tier is 10 GB). 25 deletes and 3
 				// list pages from a random point keep the run inside the free plan's 50 outside requests with the reaper's.
 				const store = b2(e);
-				if (store) await run("storage gc", () => blobGc(e.DB, store, 3, false, "footage", 25, 3, Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0")));
+				// Every other run (10 min) the chunk cache's turn instead: one list page + 15 deletes (renderer/agent/vf-chunks.cjs).
+				const hex4 = Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+				if (store && new Date(controller.scheduledTime).getUTCMinutes() % 10 >= 5) await run("chunk gc", () => chunkGc(store, 7, 15, hex4));
+				else if (store) await run("storage gc", () => blobGc(e.DB, store, 3, false, "footage", 25, 3, hex4));
 				break;
 			case "0 3 * * SUN":
 				await run("bench start", () => startBench(e, e.DB));

@@ -3,13 +3,18 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, openAsBlob, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { BundleOut, FootageManifest } from "../../packages/contract/src/index.ts";
 import { encodeLoud, must } from "../engine/ffmpeg.ts";
+import { fileURLToPath } from "node:url";
+import { LineSplitter, parseProgress } from "./progress.ts";
+
+/** The shared chunk helper in this image (renderer/agent/vf-chunks.cjs); a bundle may ship its own at .vf/chunks.cjs. */
+export const CHUNKS_HELPER = fileURLToPath(new URL("./vf-chunks.cjs", import.meta.url));
 
 const SHA = /^[0-9a-f]{64}$/;
 const PAR = 8; // parallel downloads
@@ -98,10 +103,10 @@ export function podVcpus(): number {
  * Run the manifest's command (argv, no shell) in the bundle with every vCPU the pod has: VF_THREADS = that count,
  * and (Linux) pinned to that many cores with taskset, so ffmpeg/x264/filters size their own threads from it too.
  */
-export async function runBundle(dir: string, m: FootageManifest, log = console.log): Promise<string> {
+export async function runBundle(dir: string, m: FootageManifest, log = console.log, onProgress?: (done: number, total: number) => void): Promise<string> {
 	const out = join(dir, m.out);
 	await rm(out, { force: true });
-	const { code, tail, limits, stalled } = await runCmd(dir, m, log, 0, STALL_S);
+	const { code, tail, limits, stalled } = await runCmd(dir, m, log, 0, STALL_S, onProgress);
 	if (stalled) throw new RenderStalled(`${m.skill} render hung: no output and no CPU for ${STALL_S} s`);
 	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
 	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
@@ -145,11 +150,18 @@ export function groupCpuS(pgid: number): number | null {
 }
 
 /** The command itself: exit code, the last 8000 characters of its output, and the pod's limits line. */
-export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0, stallS = 0): Promise<{ code: number; tail: string; limits: string; timedOut: boolean; stalled: boolean }> {
+export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0, stallS = 0, onProgress?: (done: number, total: number) => void): Promise<{ code: number; tail: string; limits: string; timedOut: boolean; stalled: boolean }> {
 	await mkdir(join(dir, m.cwd), { recursive: true }); // a stage that only reads --with files ships no job/ files
 	const n = podVcpus();
 	// VF_BUNDLE: the bundle root, for commands that point at shipped files outside their cwd (vf stage --with).
-	const env = { ...process.env, VF_THREADS: String(n), VF_BUNDLE: resolve(dir), PYTHONUNBUFFERED: "1" };
+	// VF_CHUNKS / VF_CHUNK_DIR: the shared chunk helper (render.js chunk cache, progress, encoder cap) and its local
+	// cache, kept with the bundle across revisions on this pod (a bundle's own .vf/chunks.cjs wins: newer than the image).
+	// the bundle's file shas for the chunk helper's keys (it trusts one only while the file is unchanged since now)
+	await mkdir(join(dir, ".vf"), { recursive: true });
+	await writeFile(join(dir, ".vf", "files.json"), JSON.stringify(Object.fromEntries(Object.entries(m.files ?? {}).map(([p, f]) => [p, [f.sha256, f.size]]))));
+	const shipped = join(dir, ".vf", "chunks.cjs");
+	const env = { ...process.env, VF_THREADS: String(n), VF_BUNDLE: resolve(dir), PYTHONUNBUFFERED: "1",
+		VF_CHUNKS: existsSync(shipped) ? resolve(shipped) : CHUNKS_HELPER, VF_CHUNK_DIR: resolve(dir, ".vf-chunk-cache") };
 	const limits = `vcpus ${n} (host ${cpus().length}), cpu.max "${readOr("/sys/fs/cgroup/cpu.max")}", memory.max "${readOr("/sys/fs/cgroup/memory.max")}", pids.max "${readOr("/sys/fs/cgroup/pids.max")}"`;
 	log(`footage render: ${limits}`);
 	const pin = n < availableParallelism() && process.platform === "linux" ? ["taskset", "-c", `0-${n - 1}`] : [];
@@ -190,13 +202,21 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 			if (limit) clearTimeout(limit);
 			if (watch) clearInterval(watch);
 		});
-		const on = (d: Buffer) => {
+		// VF_PROGRESS <done> <total> lines (progress.ts) feed pct/ETA and stay out of the log (one per chunk adds up)
+		const lines = (l: string) => {
+			const pr = parseProgress(l);
+			if (pr) onProgress?.(pr.done, pr.total);
+			else if (l.trim()) log(`[${m.skill}] ${l}`);
+		};
+		const outL = new LineSplitter(lines), errL = new LineSplitter(lines);
+		const on = (split: LineSplitter) => (d: Buffer) => {
 			active = Date.now();
 			tail = (tail + d).slice(-8000);
-			for (const l of String(d).split("\n")) if (l.trim()) log(`[${m.skill}] ${l}`);
+			split.push(d);
 		};
-		p.stdout.on("data", on);
-		p.stderr.on("data", on);
+		p.stdout.on("data", on(outL));
+		p.stderr.on("data", on(errL));
+		p.on("close", () => (outL.flush(), errL.flush()));
 		p.on("error", reject);
 		p.on("close", (c) => resolve(c ?? -1));
 	});

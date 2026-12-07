@@ -107,6 +107,7 @@ async function footageCmd() {
 		const edl = join(dirname(realpathSync(join(hd, "host.mp4"))), "edl.json");
 		if (existsSync(edl)) entries.push(["host/edl.json", edl]);
 	}
+	entries.push(...chunkHelper());
 	if (b.edit) {
 		const f = join(work, `edit-${process.pid}.json`);
 		writeFileSync(f, JSON.stringify(b.edit.json, null, 1));
@@ -233,7 +234,10 @@ async function uploadBundle(entries, base) {
 
 // ---------------------------------------------------------------- pod stages (style "stage", docs/KIT_WORKFLOW.md "Pod stages")
 // vf stage --job <dir> --skill <id> --cmd '<argv json>' --get a,b [--only a,b] [--exclude name,name] [--with path[=name]]... [--npm]
-//          [--compute gpu] [--minutes 30] [--title t] [--no-wait]
+//          [--compute gpu] [--minutes 30] [--title t] [--no-wait] [--cold]
+//   Warm workbench (default): the pod stays ~10 min after the stage for the next `vf stage` of the same --job folder
+//   (stills, sound, audit, qa run at once instead of renting and booting another pod). --cold: a pod of its own that
+//   ends with the stage (as before). The final video is never a stage: one GPU job per video (pref #3).
 // vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
 // vf stage sound --job <dir> --skill <id> [--env NAME=value]...
 // vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]   pauses + retakes -> host.mp4 (+ voice/ timing)
@@ -265,6 +269,7 @@ async function stageCmd() {
 				only: opt("--only") ? opt("--only").split(",") : [], exclude: opt("--exclude") ? opt("--exclude").split(",") : [], npm: flag("--npm"), withs: argv.flatMap((a, i) => (a === "--with" ? [argv[i + 1]] : [])),
 			});
 		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
+		entries.push(...chunkHelper()); // render.js chunk cache / qa ranges / progress on any pod (docs/KIT_WORKFLOW.md "Chunk cache")
 		// preflight: the scripts the command names (and the job's edit.js / cues.js) parse, before any upload or pod
 		if (!check && !flag("--no-preflight")) {
 			const named = new Set(b.manifest.cmd.flatMap((a) => a.split(/\s+/)).map((a) => a.replace(/^["']|["';]$/g, "")).map((a) => (a.startsWith("../") ? a.slice(3) : `job/${a.replace(/^\.\//, "")}`)));
@@ -273,9 +278,10 @@ async function stageCmd() {
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
 		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
-		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), project: job, ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), project: job, ...(check || flag("--cold") ? {} : { warm: true }), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
+		if (r.json.reused) say(`warm workbench ${r.json.bench}: this stage runs on the pod already up for ${basename(job)} (no new pod)`);
 		console.log(`stage job ${id} (${r.json.state}); resume with: vf stage --resume ${id} --job "${job}"`);
 		if (flag("--no-wait")) return;
 	}
@@ -301,7 +307,9 @@ async function stageCmd() {
 		down = 0;
 		if (r.status !== 200) throw new Error(`stage ${id}: ${r.json.error ?? r.status}; resume with: vf stage --resume ${id} --job "${job}"`);
 		const s = r.json;
-		const line = `${s.state}${s.stage && s.state === "rendering" ? ` / ${s.stage}` : ""}`;
+		// pct/ETA: commands that print VF_PROGRESS <done> <total> (renderer/agent/progress.ts); shown every 10 % step
+		const prog = s.state === "rendering" && s.pct > 0 ? ` ${Math.floor(s.pct / 10) * 10}%${s.eta_s != null ? `, ~${fmtEta(s.eta_s)} left` : ""}` : "";
+		const line = `${s.state}${s.stage && s.state === "rendering" ? ` / ${s.stage}` : ""}${prog}`;
 		if (line !== last) (say(`${new Date().toLocaleTimeString()} ${id}: ${line}${s.gpu ? ` (${s.gpu})` : ""}`), (last = line));
 		if (["done", "failed", "cancelled"].includes(s.state)) {
 			const got = await fetchStageFiles(job, s.result?.files ?? {});
@@ -313,6 +321,15 @@ async function stageCmd() {
 		}
 		await sleep(s.state === "queued" ? 30_000 : 10_000);
 	}
+}
+
+const fmtEta = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
+
+/** The shared chunk helper shipped in every footage/stage bundle as .vf/chunks.cjs: skill render.js finds it through
+ *  VF_CHUNKS (new pod agents) or $VF_BUNDLE/.vf/chunks.cjs (any pod), so the chunk cache needs no new pod image. */
+function chunkHelper() {
+	const f = join(REPO, "renderer", "agent", "vf-chunks.cjs");
+	return existsSync(f) ? [[".vf/chunks.cjs", f]] : [];
 }
 
 /** Download a stage's returned files into the job folder (skipping files already there with the same content). */

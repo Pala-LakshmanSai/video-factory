@@ -3,6 +3,7 @@
 import { alert } from "./alerts";
 import { getJob, logEvent, markDeletePending, markPodDeleted, now, reconcileCosts } from "./db";
 import { balance, deletePod, listPods } from "./runpod";
+import { closeIdleBenches } from "./stage";
 import { isTerminal } from "./state";
 
 const GRACE_MS = 2 * 60_000; // the pod's own TTL self-destruct gets the first go
@@ -47,6 +48,7 @@ export async function reaper(env: Env, db: D1Database) {
 	const tracked = (await db.prepare("SELECT id FROM pods WHERE deleted_at IS NULL AND delete_reason IS NULL AND created_at < ?").bind(now() - LIST_LAG_MS).all<{ id: string }>()).results;
 	for (const t of tracked) if (!liveIds.has(t.id)) await markPodDeleted(db, t.id, "gone");
 
+	await closeIdleBenches(env, db).catch((e) => console.error("closeIdleBenches", e));
 	await reconcileCosts(db);
 	await purgePreviews(db);
 }
