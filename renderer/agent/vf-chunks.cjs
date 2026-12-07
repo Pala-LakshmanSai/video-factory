@@ -5,7 +5,7 @@
 //
 //   const H = process.env.VF_CHUNKS && require(process.env.VF_CHUNKS);
 //   H.progress(done, total)          print "VF_PROGRESS <done> <total>" (the agent turns it into pct + ETA)
-//   H.encoderCap()                   concurrent chunk encoders: min(16, vCPUs/2) unless VF_MAX_ENCODERS
+//   H.encoderCap()                   concurrent chunk encoders: no cap (vCPUs) unless VF_MAX_ENCODERS
 //   H.memJobs(perMB)                 chunk processes the pod's memory holds at perMB each
 //   await H.renderChunks({...})      cached + parallel chunk render; returns the parts to join (see below)
 //   await H.qaRanges({...})          a long `render.js qa` split into ranges, one process each (memory stays flat)
@@ -30,10 +30,11 @@ function vcpus() {
   const n = Number(process.env.VF_THREADS);
   return n > 0 ? n : (os.availableParallelism ? os.availableParallelism() : os.cpus().length);
 }
-/** fathom hit an encoder EPIPE with 32 chunk encoders at once: at most min(16, vCPUs/2) (VF_MAX_ENCODERS overrides). */
+/** Concurrent chunk encoders: no cap by default (CLAUDE.md: never reduce render parallelism). A style that crashes
+ *  (fathom hit an encoder EPIPE with 32 at once) sets VF_MAX_ENCODERS itself (owner 2026-12-07). */
 function encoderCap(n = vcpus()) {
   const env = Number(process.env.VF_MAX_ENCODERS);
-  return env > 0 ? env : Math.max(1, Math.min(16, Math.floor(n / 2)));
+  return env > 0 ? env : n;
 }
 function memBytes() {
   let mem = os.totalmem();

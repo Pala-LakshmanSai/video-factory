@@ -190,9 +190,9 @@ test("renderChunks: second run reuses every chunk; a text fix re-renders only it
 
 test("encoder cap and qa ranges", { skip: false }, async () => {
 	process.env.VF_THREADS = "32";
-	assert.equal(H.encoderCap(), 16);
+	assert.equal(H.encoderCap(), 32);
 	process.env.VF_THREADS = "6";
-	assert.equal(H.encoderCap(), 3);
+	assert.equal(H.encoderCap(), 6);
 	process.env.VF_MAX_ENCODERS = "24";
 	assert.equal(H.encoderCap(), 24);
 	delete process.env.VF_MAX_ENCODERS;

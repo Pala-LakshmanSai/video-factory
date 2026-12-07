@@ -92,8 +92,8 @@ engine. Registry style `footage` runs that same script on a pod: one GPU job per
    by frame count. A fix re-renders only the chunks it touches. Closures are opaque: an engine's factories mark what
    they make with `_vf = {fn, args, files}` (inside-the-ranks-usa's itr.js does); an entry with a function and no
    `_vf` makes its chunks render every time, and when most chunks cannot be keyed the engine's own partition runs as
-   before. Off: `render.js final ... --no-cache` or `VF_CHUNK_CACHE=0`. The helper also caps concurrent chunk encoders
-   at min(16, vCPUs/2) (`VF_MAX_ENCODERS`) and runs a whole-video `render.js qa` in 60 s ranges (`H.qaRanges`,
+   before. Off: `render.js final ... --no-cache` or `VF_CHUNK_CACHE=0`. The helper runs one chunk encoder per vCPU (no cap,
+   owner 2026-12-07); a style that crashes sets `VF_MAX_ENCODERS` itself (fathom: 16), and runs a whole-video `render.js qa` in 60 s ranges (`H.qaRanges`,
    `VF_QA_RANGE_S`), one process each.
 
 Pod image needs for a skill: ffmpeg (BtbN static, x264 + NVENC), python3 with numpy/scipy, node 22, Chromium
