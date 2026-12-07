@@ -615,7 +615,9 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
 - engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
   +40 dB. Ported the same fix to inside-the-ranks-usa and washington-minutes (the only other skills that gain cues
   one by one; the rest measure whole buses). Checked on maine-court's cues (pod remix + mixstats): the effects stem went
-  from 3.3 LU to 13.9 LU under the voice, mix -13.9 LUFS / -2.0 dBTP. The delivered Maine video still has the old mix.
+  from 3.3 LU to 13.9 LU under the voice, mix -13.9 LUFS / -2.0 dBTP. Maine re-delivered with the new mix (audio-only pass-through job
+  jobs/maine-court-remix, j_0384acc2709d4265, $0.07): Drive 1YId1aKaX3Y8EHaKmqsnUrvZ-NK-JwEwk, -14.2 LUFS / -2.0 dBTP;
+  ~/Downloads copy replaced (old picture+mix kept as jobs/maine-court/final2.mp4, old audio as audio/mix_old.wav).
 
 ## 2026-12-07 maine-court (washington-minutes, owner voiceover 22:40)
 "Maine's Governor Told Trump 'See You in Court' — And 21 Months Later, She Won": 31 PD/CC photos (credits in
