@@ -656,3 +656,14 @@ Shake fix re-render (owner: "host footage is shaking"): source take measured ste
 host.py's eased two-camera zooms through a per-frame perspective warp. host.py now locks the framing by default (fixed
 crop + scale, pref #156, #62 retired). Locked host exposed an in-take flash at 539.3 s (window trimmed to 539.0).
 Final j_4d459e5e87ea4358 (47.8 GPU min, $1.11), Drive 1GtRw3jwTuqu26NHCQeklDz03_rXY1s7t; host windows measured max 3 px.
+
+## meidastouch: Epstein Files Bill on Trump's Desk (2026-12-07)
+Two-part teleprompter take (70 min raw) -> voice-only 22:23 VO; footage by 5 scouts on the GrowFaceless API
+(`~/.claude/skills/meidastouch/scripts/gfd.mjs`, pref #155: free storyboard look before paying, parallel, retry on decline,
+real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (10.3 GPU min, $0.16), Drive
+1KqJOR1mqYAbQz_EM21rmLOPBIUx0C4bi, -14.0 LUFS / -3.4 dBTP.
+- OOM lesson: every chunk worker decoded every webShot page (full 2x captures up to 2000x53000 px) -> pod killed
+  (rawvideo "Connection reset by peer" / tail ending in progress lines). Fix: pages cropped per beat (v3/crop_pages.py)
+  and webShot `{ file }` decodes on first draw, so a worker holds only its own range's pages.
+- Sourcing benchmark (same 95 searches + 76 clips): old yt-dlp way 378 s search + 387 s clips, 63/76 clips (13 bot-walled);
+  GrowFaceless 184 s search (-51 %) + 665 s clips (+72 %, median 129 s a clip in the API queue), 76/76 clips.
