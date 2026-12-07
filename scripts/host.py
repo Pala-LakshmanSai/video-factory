@@ -335,37 +335,64 @@ def compose(broll, host, cuts, out):
                f"geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                f"a='if(gt(abs(X-{bw}/2),{bw}/2-{r})*gt(abs(Y-{bh}/2),{bh}/2-{r}),"
                f"if(lte(hypot(abs(X-{bw}/2)-({bw}/2-{r}),abs(Y-{bh}/2)-({bh}/2-{r})),{r}),255,0),255)'", f"{x}:{y}")
-    # one host input per segment, seeked to its window; full-screen windows get the two-camera edit (cam_plan)
-    args, fg, last, i = ["-i", broll], [], "0:v", 1
-    for n, (s, off) in enumerate(zip(c["segments"], offs)):
-        # whole frames, seeked half a frame early: a seek between two frames drops the earlier one and runs the host a
-        # frame ahead, so a jump cut on the out point shows one frame before the style video's cut (a flash)
-        a = round((s["start"] + off) * FPS) / FPS
-        args += ["-ss", f"{max(0.0, a - 0.5 / FPS):.4f}", "-t", f"{s['end'] - s['start'] + 0.2:.4f}", "-i", host]
-        t0 = round(s["start"] * FPS) / FPS + max(0.0, -a)
-        if full_look(c, n, s):
-            look, pos = fit + "," + camera(plan_of(c, n, s, tags, off), t0, face), "0:0"
-        else:
-            look, pos = box
-        fg.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},setpts=PTS+round({t0:.4f}/TB),{look}[h{i}]")
-        # whole frames, edges half a frame off: a window starting on a frame never misses it to float rounding
-        en = f"between(t,{(round(s['start'] * FPS) - 0.5) / FPS:.4f},{(round(s['end'] * FPS) - 0.5) / FPS:.4f})"
-        fg.append(f"[{last}][h{i}]overlay={pos}:eof_action=pass:enable='{en}'[v{i}]")
-        last, i = f"v{i}", i + 1
+    # The composite is cut into chunks at the middle of b-roll gaps (no host window, no overlay crosses a boundary) and
+    # the chunks run in parallel, then join by stream copy: one ffmpeg over a 22-min video took ~60 min (2026-12-07).
     base = os.path.dirname(os.path.abspath(cuts))
-    for o in c.get("overlays", []):  # graphics over the host: full-frame transparent PNGs with short fades
-        args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{o['t1'] + 0.5:.3f}", "-i", os.path.join(base, o["png"])]
-        fi, fo = o.get("fade", 0.45), 0.3  # the channel fades words over the presenter in over 0.4-0.5 s
-        fg.append(f"[{i}:v]format=rgba,fade=t=in:st={o['t0']:.3f}:d={fi}:alpha=1,fade=t=out:st={o['t1'] - fo:.3f}:d={fo}:alpha=1[o{i}]")
-        fg.append(f"[{last}][o{i}]overlay=0:0:eof_action=pass:enable='between(t,{o['t0']:.3f},{o['t1']:.3f})'[w{i}]")
-        last, i = f"w{i}", i + 1
-    threads = os.environ.get("VF_THREADS", "0")
-    fgf = out + ".filter.txt"  # the camera expressions are long: a script file, not an argument
-    open(fgf, "w").write(";".join(fg))
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-filter_complex_script", fgf, "-map", f"[{last}]", "-map", "0:a?",
-           "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p", "-threads", threads, "-c:a", "copy", "-movflags", "+faststart", out]
-    subprocess.run(cmd, check=True)
-    os.remove(fgf)
+    segs, ovs = c["segments"], c.get("overlays", [])
+    length = probe(broll)[2]
+    n = max(1, min(int(os.environ.get("HOST_CHUNKS", "0")) or (os.cpu_count() or 4) // 4, len(segs)))
+    cand = [round((x["end"] + y["start"]) / 2 * FPS) / FPS for x, y in zip(segs, segs[1:])]
+    cand = [t for t in cand if not any(o["t0"] - 0.5 < t < o["t1"] + 0.5 for o in ovs)]
+    bounds = sorted({min(cand, key=lambda t: abs(t - length * k / n)) for k in range(1, n)}) if cand and n > 1 else []
+    edges = [0.0] + bounds + [length]
+
+    def part(k):
+        cs, ce = edges[k], edges[k + 1]
+        args, fg, last, i = ["-ss", f"{cs:.4f}", "-t", f"{ce - cs:.4f}", "-i", broll], [], "0:v", 1
+        for n_, (s, off) in enumerate(zip(segs, offs)):
+            if not cs <= s["start"] < ce:
+                continue
+            # whole frames, seeked half a frame early: a seek between two frames drops the earlier one and runs the host a
+            # frame ahead, so a jump cut on the out point shows one frame before the style video's cut (a flash)
+            a = round((s["start"] + off) * FPS) / FPS
+            args += ["-ss", f"{max(0.0, a - 0.5 / FPS):.4f}", "-t", f"{s['end'] - s['start'] + 0.2:.4f}", "-i", host]
+            t0 = round(s["start"] * FPS) / FPS + max(0.0, -a)
+            if full_look(c, n_, s):
+                look, pos = fit + "," + camera(plan_of(c, n_, s, tags, off), t0, face), "0:0"
+            else:
+                look, pos = box
+            fg.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},setpts=PTS+round({t0 - cs:.4f}/TB),{look}[h{i}]")
+            # whole frames, edges half a frame off: a window starting on a frame never misses it to float rounding
+            en = f"between(t,{(round(s['start'] * FPS) - 0.5) / FPS - cs:.4f},{(round(s['end'] * FPS) - 0.5) / FPS - cs:.4f})"
+            fg.append(f"[{last}][h{i}]overlay={pos}:eof_action=pass:enable='{en}'[v{i}]")
+            last, i = f"v{i}", i + 1
+        for o in ovs:  # graphics over the host: full-frame transparent PNGs with short fades
+            if not cs <= o["t0"] < ce:
+                continue
+            args += ["-loop", "1", "-framerate", str(FPS), "-t", f"{o['t1'] - cs + 0.5:.3f}", "-i", os.path.join(base, o["png"])]
+            fi, fo = o.get("fade", 0.45), 0.3  # the channel fades words over the presenter in over 0.4-0.5 s
+            fg.append(f"[{i}:v]format=rgba,fade=t=in:st={o['t0'] - cs:.3f}:d={fi}:alpha=1,fade=t=out:st={o['t1'] - cs - fo:.3f}:d={fo}:alpha=1[o{i}]")
+            fg.append(f"[{last}][o{i}]overlay=0:0:eof_action=pass:enable='between(t,{o['t0'] - cs:.3f},{o['t1'] - cs:.3f})'[w{i}]")
+            last, i = f"w{i}", i + 1
+        if not fg:
+            fg.append("[0:v]null[v0]"); last = "v0"
+        fgf = f"{out}.{k}.filter.txt"  # the camera expressions are long: a script file, not an argument
+        open(fgf, "w").write(";".join(fg))
+        po = f"{out}.{k}.mp4"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-filter_complex_script", fgf, "-map", f"[{last}]",
+                        "-frames:v", str(round(ce * FPS) - round(cs * FPS)), "-an", "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"),
+                        "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", str(max(1, (os.cpu_count() or 4) // len(edges[1:]))), po], check=True)
+        os.remove(fgf)
+        return po
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(edges) - 1) as ex:
+        parts = list(ex.map(part, range(len(edges) - 1)))
+    open(out + ".list.txt", "w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in parts))
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", out + ".list.txt", "-i", broll,
+                    "-map", "0:v", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", out], check=True)
+    for x in parts + [out + ".list.txt"]:
+        os.remove(x)
+    print(f"composed in {len(parts)} parallel chunks")
     flashes = flicker_scan(out, [(x["start"], x["end"]) for x in c["segments"]])
     if flashes:
         sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #61)")
