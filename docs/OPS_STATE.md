@@ -359,6 +359,11 @@ fallback landed 1.4 LU short on peaky mixes). Renderer image pinned sha256:d232b
 deployed. Already-finished videos were fixed with an audio-only pod job (`~/Downloads/.loudfix/run.sh`, video copied):
 Challenger, Tigress, Sampoong, Mariana Trench (-15.8, TP -0.8), Nonstick (was -43 LUFS: its sound mix came out 23 LU too quiet), neo/Amazon samples. Escobar
 already measured -14.2.
+- 2026-12-07 (181f38c): the AAC encode overshot the limiter by 1.5-5 dB of true peak on transient-heavy mixes (Maine
+  video left the pod at +1.2 dBTP). `encodeLoud` (ffmpeg.ts) now encodes, measures the true peak and re-encodes with the
+  ceiling lowered by the overshoot + 0.3 dB, at most 3 encodes; used by footage `normalizeLoudness` and `renderFinal`.
+  Image sha256:bb587df5…ded1f3 pinned (100f900), qualify-image 47752546972 passed, Worker f869f2aa, admission on.
+  Check: Maine re-delivery measured -14.8 LUFS / -2.7 dBTP (the extra passes cost ~0.8 LU on very peaky mixes).
 
 ## Music: own tracks only (owner pref #84, 2026-12-02)
 YouTube Content-ID claimed the Mariana Trench upload (and others) for "Melody or lyrics": Undertow, I Walk With Ghosts,
@@ -609,3 +614,10 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   -14 LUFS, TP -3.4, bed 15.5 LU under. A 195 s render: 2.5 GPU min, ~$0.04.
 - engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
   +40 dB. The same bug likely exists in other skills' sound.js copies (not changed yet).
+
+## 2026-12-07 maine-court (washington-minutes, owner voiceover 22:40)
+"Maine's Governor Told Trump 'See You in Court' — And 21 Months Later, She Won": 31 PD/CC photos (credits in
+jobs/maine-court/credits_photos.txt), final in ~/Downloads, sent to Sujal on Discord (old link 1nsCoY0…). Re-delivered
+through a pass-through footage bundle (jobs/maine-court-deliver) on the fixed image: Drive 1tFv_aaqnenzuGZwOgp--HB2fQx-AhILB.
+bundle.sh now also copies splice_map.json, words.json and clips.json. The Drive MCP refuses 512 MB uploads by reference:
+deliver big finals through a pass-through footage job.
