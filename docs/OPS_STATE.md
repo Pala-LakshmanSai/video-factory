@@ -632,3 +632,14 @@ final kept on KIOXIA (internal disk full, owner OK). Failed tries: j_ae60945c86e
 edit), j_fbc52428763c488a (one DVIDS fetch failed; then a bundle without `--host` rendered black host holds),
 j_0e6c4e1196ae413a and j_f1053eb9d01545e4 (`host.py compose` flash check: host out-points between frames, then one source
 clip cutting 0.3 s after a host out-point). Fixes in the skill's Lessons and style/example/run.sh (fetch retry).
+
+**doomsday "Every Hero in Doomsday Ranked by Their Chances Against Doom" (2026-12-07, 17:05, 596 shots, job folder
+jobs/doom-heroes):** final j_e11e12f2210c4f67 (47.2 GPU min incl. 2 revise rounds, $0.76), Drive
+1NVXT2zEQhqXcBhG7uG_dn_O3Kz-yE2d4, -14.2 LUFS, saved to ~/Downloads. Owner VO, voice stage j_3741e0fe685d485b.
+8 chapter subagents (BRIEF.md + validate.py + merge.py, the doom-magneto pattern; merge now keeps every hero tag and
+fits pops around them). Lessons: (1) YouTube still bot-walls pods (39/40 yt-dlp fetches failed): download on the Mac,
+catalog on a pod (`catalog.py . <file name>`, not a footage/src path). (2) /Volumes/KIOXIA/vf-work/doomsday-peggy and
+doomsday-s1 source mp4s are gone (only catalogs/crops left); re-download before reusing them. (3) The pod's cropdetect
+missed burned-in letterbox / banner text on several 2025 clips (Wakanda Forever, F4 First Steps "Streaming on Disney+"
+bar): `barcheck.py` (per-shot frame bars, on a pod) + pinned `<src>.crop` files fixed them; the 0-pct state on
+footage jobs is normal (preview came after ~40 min for 17 min).
