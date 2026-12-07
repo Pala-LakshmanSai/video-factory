@@ -296,7 +296,11 @@ def offsets(c, broll, host, rate=4000, search=30.0):
             print(f"  segment {ts(s['start'])}: weak audio match ({r[peak] / norm:.2f}), using offset 0", file=sys.stderr)
             off = 0.0
         out.append(round(off * FPS) / FPS)
-    return out
+    # one take, one sync: per-window readings jitter by a frame (AAC priming, bed under the voice), and a window that
+    # starts on a jump cut then shows one frame of the other side of it (a flash). Readings within 2 frames of the
+    # median are that jitter: use the median.
+    m = sorted(out)[len(out) // 2] if out else 0.0
+    return [m if abs(o - m) <= 2 / FPS + 1e-6 else o for o in out]
 
 
 def compose(broll, host, cuts, out):
