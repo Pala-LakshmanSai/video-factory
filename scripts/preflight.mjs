@@ -89,7 +89,7 @@ const f = path.resolve(process.argv[1]);
  * so a missing module or file, or a syntax error in the engine it pulls in, fails here and not on the pod. Returns
  * {errs, warns, notes, edits: [{rel, cuts, duration}]}.
  */
-export async function loadTest(entries, skillDir) {
+export async function loadTest(entries, skillDir, fetched = new Set()) {
 	const errs = [], warns = [], notes = [], edits = [];
 	const nodePath = [join(skillDir ?? "", "engine/node_modules"), join(skillDir ?? "", "node_modules"), join(skillDir ?? "", "scripts/node_modules"), process.env.NODE_PATH]
 		.filter((p) => p && existsSync(p)).join(process.platform === "win32" ? ";" : ":");
@@ -104,7 +104,10 @@ export async function loadTest(entries, skillDir) {
 		} else {
 			const msg = bad ? JSON.parse(bad[1]).message : r.stderr || r.stdout;
 			const pkg = msg.match(/Cannot find module '([^'./][^']*)'/)?.[1];
-			if (pkg) notes.push(`${rel}: load test skipped, package ${pkg} is not installed on this machine (npm install in the skill's engine to test locally)`);
+			// footage the pod downloads itself (fetch.json/links.json) is not here yet: not an error
+			const pod = [...fetched].find((f) => msg.includes(f) || msg.includes(f.replace(/\.[^.]+$/, "")));
+			if (pod) notes.push(`${rel}: load test skipped, it needs ${pod}, which the pod fetches (fetch.json/links.json)`);
+			else if (pkg) notes.push(`${rel}: load test skipped, package ${pkg} is not installed on this machine (npm install in the skill's engine to test locally)`);
 			else errs.push(`${rel} does not load: ${firstLine(msg).slice(0, 3).join(" | ").slice(0, 400)}`);
 		}
 	}
@@ -308,13 +311,13 @@ export async function preflight(o) {
 	else checks.push("python syntax");
 	if (o.kind === "stage") return { errors, warnings, notes, checks };
 
-	const lt = js.length ? { errs: [], warns: [], notes: ["load test skipped (fix the syntax errors first)"], edits: [] } : await loadTest(entries, o.skillDir);
+	const fl = fetchList(entries);
+	const lt = js.length ? { errs: [], warns: [], notes: ["load test skipped (fix the syntax errors first)"], edits: [] } : await loadTest(entries, o.skillDir, fl.outs);
 	errors.push(...lt.errs);
 	warnings.push(...lt.warns);
 	notes.push(...lt.notes);
 	checks.push("load test");
 
-	const fl = fetchList(entries);
 	errors.push(...fl.errs, ...missingRefs(entries, fl.outs));
 	warnings.push(...fl.warns);
 	checks.push("references + links");
