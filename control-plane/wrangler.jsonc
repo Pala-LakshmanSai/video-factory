@@ -14,7 +14,7 @@
     "CP_URL": "https://video-factory.lakshmansai121.workers.dev",
     "MCP_RESOURCE": "https://video-factory.lakshmansai121.workers.dev/mcp",
     // Phase 4 CI output, e.g. docker.io/<user>/video-renderer:<git sha>
-    "RENDERER_IMAGE": "docker.io/lakshmansai121/video-renderer@sha256:bb587df584fbcfb68b3c21614724c2768ba5082c98a62651a8bef154d7ded1f3",
+    "RENDERER_IMAGE": "docker.io/lakshmansai121/video-renderer@sha256:a0e31eb68131caaca5d8b285c57173d59280c4f35aeb1ce0f62e26b0cec897fd",
     "ALLOWED_GITHUB_LOGIN": "Pala-LakshmanSai",
     // how the dashboard names the GitHub owner sign-in (this Mac); owner keys show under their own names
     "OWNER_NAME": "Lakshman Mac",
