@@ -46,9 +46,10 @@ export async function durationOf(file: string): Promise<number> {
 	return Number(r.stdout.trim());
 }
 
-/** Owner pref #72: every final mix plays at one level, -14 LUFS integrated (YouTube's reference), true peak <= -1.5 dBTP. */
-// TP is the limiter ceiling: 2 dB under the -1.5 dBTP delivery limit because the AAC encode adds ~1.6 dB of inter-sample peak.
-export const LOUDNESS = { I: -14, TP: -3.5 };
+/** Owner pref #72: every final mix plays at one level, -14 LUFS integrated (YouTube's reference), true peak <= MAX_TP dBTP. */
+// TP is the first limiter ceiling: 2 dB under MAX_TP because the AAC encode adds inter-sample peak (~1.6 dB on most mixes,
+// up to ~5 dB on transient-heavy ones: encodeLoud lowers the ceiling then).
+export const LOUDNESS = { I: -14, TP: -3.5, MAX_TP: -1.5 };
 
 /** Integrated loudness of `file`'s first audio stream after `af` (null when silent). */
 async function measureI(file: string, af?: string): Promise<number | null> {
@@ -64,12 +65,12 @@ async function measureI(file: string, af?: string): Promise<number | null> {
  * lands >1 LU short. When the limiter eats loudness, the shortfall is added back (up to 3 passes, within 0.3 LU).
  * null when the file has no audio or only silence.
  */
-export async function loudnessFilter(file: string): Promise<string | null> {
+export async function loudnessFilter(file: string, tp = LOUDNESS.TP): Promise<string | null> {
 	const a = await must("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", file]);
 	if (!a.stdout.trim()) return null;
 	const i0 = await measureI(file);
 	if (i0 === null) return null;
-	const lim = 10 ** (LOUDNESS.TP / 20);
+	const lim = 10 ** (tp / 20);
 	const chain = (g: number) => `volume=${g.toFixed(2)}dB,aresample=192000,alimiter=limit=${lim.toFixed(3)}:attack=0.5:release=40:level=false,aresample=48000`;
 	let gain = LOUDNESS.I - i0;
 	for (let pass = 0; pass < 3; pass++) {
@@ -78,4 +79,28 @@ export async function loudnessFilter(file: string): Promise<string | null> {
 		gain += LOUDNESS.I - i;
 	}
 	return chain(gain);
+}
+
+/** True peak (dBTP) of `file`'s first audio stream, null when it has none. */
+export async function truePeak(file: string): Promise<number | null> {
+	const r = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]);
+	const tp = Number(/Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(r.stderr.slice(r.stderr.lastIndexOf("Summary")))?.[1]);
+	return Number.isFinite(tp) ? tp : null;
+}
+
+/**
+ * Encode with the loudness filter of `src` (`encode(af)` writes `out`), then measure `out`: the AAC encoder overshoots
+ * the limiter by 1.5-5 dB of true peak on transient-heavy mixes (whooshes, hits; found 2026-12-07 on a 22-min
+ * washington-minutes mix, +1.2 dBTP from a -3.5 ceiling), so the ceiling drops by the overshoot and it encodes again
+ * (at most 3 encodes). loudnessFilter keeps the level at -14 LUFS at every ceiling.
+ */
+export async function encodeLoud(src: string, out: string, encode: (af: string | null) => Promise<unknown>): Promise<void> {
+	let tp = LOUDNESS.TP;
+	for (let pass = 0; ; pass++) {
+		const af = await loudnessFilter(src, tp);
+		await encode(af);
+		const peak = af ? await truePeak(out) : null;
+		if (peak === null || peak <= LOUDNESS.MAX_TP || pass === 2) return;
+		tp -= peak - LOUDNESS.MAX_TP + 0.3;
+	}
 }

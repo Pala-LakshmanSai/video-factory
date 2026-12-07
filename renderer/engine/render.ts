@@ -10,7 +10,7 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import type { ScenePlan } from "../../packages/contract/src/index.ts";
-import { loudnessFilter, X264, encoderArgs, must, pickEncoder, run, type Encoder } from "./ffmpeg.ts";
+import { encodeLoud, X264, encoderArgs, must, pickEncoder, run, type Encoder } from "./ffmpeg.ts";
 import { previewTimes, timeScenes, type Timed } from "./timing.ts";
 
 export class TemplateError extends Error {
@@ -334,12 +334,12 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 	if (!inp.audioPath) {
 		await must("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-c", "copy", "-movflags", "+faststart", "-fflags", "+bitexact", out]);
 	} else {
-		const af = await loudnessFilter(inp.audioPath);
-		await must("ffmpeg", [
-			"-hide_banner", "-loglevel", "error", "-y", "-i", video, "-i", inp.audioPath,
+		const audio = inp.audioPath;
+		await encodeLoud(audio, out, (af) => must("ffmpeg", [
+			"-hide_banner", "-loglevel", "error", "-y", "-i", video, "-i", audio,
 			"-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", ...(af ? ["-af", af] : []), "-c:a", "aac", "-b:a", "192k", "-flags:a", "+bitexact",
 			"-t", (total / plan.fps).toFixed(3), "-movflags", "+faststart", "-fflags", "+bitexact", "-map_metadata", "-1", out,
-		]);
+		]));
 	}
 	return out;
 }

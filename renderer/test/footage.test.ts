@@ -90,3 +90,19 @@ test("normalizeLoudness: a quiet mix leaves at -14 LUFS, video copied, silent/no
 	const v = await must("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", f]);
 	assert.equal(v.stdout.trim(), "h264");
 });
+
+test("normalizeLoudness: transient bursts the AAC encoder overshoots still leave at <= -1.5 dBTP, -14 LUFS", async () => {
+	const { normalizeLoudness } = await import("../agent/footage.ts");
+	const { must, truePeak } = await import("../engine/ffmpeg.ts");
+	const f = join(mkdtempSync(join(tmpdir(), "loudtp-")), "b.mp4");
+	// Decaying noise hits: from a -3.5 dB limiter ceiling the default AAC encode lands near +0.8 dBTP (found on a real mix).
+	await must("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=8", "-f", "lavfi", "-i", "aevalsrc='(random(0)*2-1)*exp(-20*mod(t,0.5))|(random(1)*2-1)*exp(-20*mod(t,0.5))':s=48000:d=8",
+		"-c:v", "libx264", "-c:a", "pcm_s16le", "-shortest", f.replace(".mp4", ".mov")]);
+	await must("ffmpeg", ["-v", "error", "-y", "-i", f.replace(".mp4", ".mov"), "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", f]);
+	await normalizeLoudness(f, () => undefined);
+	const r = await must("ffmpeg", ["-hide_banner", "-nostats", "-i", f, "-af", "ebur128", "-f", "null", "-"]);
+	const i = Number(/I:\s+(-?[\d.]+) LUFS/.exec(r.stderr.slice(r.stderr.lastIndexOf("Summary")))?.[1]);
+	const tp = await truePeak(f);
+	assert.ok(tp !== null && tp <= -1.5, `true peak ${tp}`);
+	assert.ok(Math.abs(i + 14) <= 0.7, `integrated ${i}`);
+});
