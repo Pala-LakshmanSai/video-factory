@@ -12,7 +12,7 @@ import { DriveAuthError, DriveFullError, createSession, fileMeta, shareAnyone, s
 import { alert } from "./alerts";
 import { kieProxy } from "./usage";
 import { getPackage, packageSha256 } from "./packages";
-import { b2, footageLink, footagePutLink, footageText } from "./blobs";
+import { b2, footageLink, footagePutLink, footageText, styleCachePut } from "./blobs";
 import { recordBench } from "./bench";
 import { boundaryOf, parts } from "./multipart";
 import { hasFault } from "./faults";
@@ -381,7 +381,8 @@ const MAX_LINKS = 1000; // per request; the pod asks in chunks
 /** Style "stage": signed PUT links for the output files the pod is about to send back (footage/<sha256>). */
 agentApp.post("/output", async (c) => {
 	const job = c.get("job");
-	if (job.style !== "stage") return c.json({ error: "only style stage jobs return files" }, 409);
+	// footage: a host video's finished style render, stored for reuse (POST /style-cache below)
+	if (job.style !== "stage" && job.style !== "footage") return c.json({ error: "only style stage and footage jobs store files" }, 409);
 	const s = b2(c.env);
 	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
 	const { sha256s } = await c.req.json<StageOutputIn>();
@@ -389,6 +390,20 @@ agentApp.post("/output", async (c) => {
 	const links: Record<string, string> = {};
 	for (const sha of sha256s) links[sha] ??= await footagePutLink(s, sha);
 	return c.json({ links });
+});
+
+/** Style "footage" with a host: the pod stored its finished style render (PUT via /output); record it under the
+ *  bundle's style key, so the next bundle with only host changes ships it instead of rendering again. */
+agentApp.post("/style-cache", async (c) => {
+	const job = c.get("job");
+	if (job.style !== "footage") return c.json({ error: "only style footage jobs record style renders" }, 409);
+	const s = b2(c.env);
+	if (!s) return c.json({ error: "file storage is not configured on this server" }, 503);
+	const b = await c.req.json<{ key?: string; sha256?: string }>().catch(() => ({}) as { key?: string; sha256?: string });
+	const err = await styleCachePut(s, String(b.key ?? ""), String(b.sha256 ?? ""));
+	if (err) return c.json({ error: err }, 400);
+	await logEvent(c.env.DB, job.id, "style_cached", { key: b.key, sha256: b.sha256 });
+	return c.json({ ok: true });
 });
 
 /**

@@ -144,6 +144,9 @@ export interface FootageManifest {
   out: string;               // bundle-relative path of the finished mp4 (style "stage": "" when returns is set)
   files: Record<string, { sha256: string; size: number }>;   // bundle-relative path -> content
   returns?: string[];        // style "stage": cwd-relative files/dirs sent back to the caller after cmd
+  style_key?: string;        // footage with --host: sha256 of the bundle without host files; the pod keeps the finished
+                             // style render at $VF_BUNDLE/.vf-style-cache/<style_key>.mp4 and stores it (POST /output,
+                             // POST /style-cache {key, sha256}) so a host-only fix reuses it
 }
 /** Style "stage" (Extension 13): the same bundle, but the pod returns files instead of a video. Pod -> control plane:
  *  POST /output {sha256s} -> {links: sha256 -> signed PUT url, valid 1 h}; the pod PUTs each file to footage/<sha256>;

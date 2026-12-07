@@ -58,6 +58,18 @@ engine. Registry style `footage` runs that same script on a pod: one GPU job per
    (ships the folder without node_modules/.git; the command runs inside it and must write `--out`).
    Files go to R2 `footage/<sha256>` through signed links; already-stored files are skipped, so after a dropped
    connection the same command resumes. It prints the bundle sha and writes the scene_plan.
+   **Preflight** (scripts/preflight.mjs, before any upload or pod; one line per problem, `--no-preflight` skips it):
+   `node --check` on the bundle's engine/scripts and the job's .js, python syntax, a load test of edit.js (`build()`)
+   and cues.js, files named in picks/footage/edit json that neither ship nor are in fetch.json/links.json, expired
+   signed links, images over 40 MP (warning), a host plan or host-led skill without `--host` (`--no-host` when faceless
+   on purpose); with `--host`: host windows on whole frames, style cuts within 0.4 s of a host edge (edits whose
+   `build()` returns `shots[{t0,t1}]`), `host.py check` and `host.py prescan` (the take's own flashes; `--no-host-scan`).
+   `vf stage` checks the syntax of the scripts its command names.
+   **Host renders** (`--host`): the style render is kept under a style key (the bundle without `host/*`): on the pod
+   across revisions, and in storage by the pod agent, so a host-only fix (cuts.json, host.mp4, overlays) ships the
+   stored render and only composes (`--rerender-style` forces a new one); compose runs with `--fix-flashes` (a flash at
+   a host edge moves that edge 1-2 frames onto/clear of the other cut and recomposes only that chunk; writes
+   `<out>.cuts.fixed.json`; `--no-fix-flashes` restores the old fail-fast).
 3. MCP: `acquire_gpu {style:"footage", title, voiceover:{none:true}, chat_key}` → `submit_job {job_id, scene_plan}`
    → `wait_job until:"preview"` (12 frames of the finished render) → `approve` → `wait_job until:"done"` → Drive link.
    A fix: re-run `vf footage` and `revise_scene {scene:1, patch:{props:{bundle:"<new sha>"}}}`; the pod fetches only

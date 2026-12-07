@@ -7,8 +7,9 @@
 //   GitHub release assets   file bytes of skills + style kits (content-addressed)      -> this tool
 // One credential everywhere: your GitHub login (gh auth login). No other secrets.
 //
-// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>] |
-//   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs | pref add|retire | docs publish | hook session-start|stop
+// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>]
+//   [--no-preflight] [--no-host] [--no-host-scan] [--rerender-style] [--no-fix-flashes] |
+//   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs [<style>] | pref add|retire | docs publish | hook session-start|stop
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -21,7 +22,9 @@ import path, { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { cleanStage, doomsdayBundle, folderBundle, footagePlan, soundStage, stageBundle, voiceStage } from "./footage-bundle.mjs";
+import { prefsSessionText, prefsText as formatPrefs } from "./prefs-text.mjs";
+import { preflight } from "./preflight.mjs";
+import { cleanStage, doomsdayBundle, folderBundle, footagePlan, hostWrapper, soundStage, stageBundle, styleKeyOf, voiceStage } from "./footage-bundle.mjs";
 
 const WIN = process.platform === "win32";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -103,13 +106,32 @@ async function footageCmd() {
 		// cut by any tool other than host.py cut; gs4 failed on the pod without it)
 		const edl = join(dirname(realpathSync(join(hd, "host.mp4"))), "edl.json");
 		if (existsSync(edl)) entries.push(["host/edl.json", edl]);
-		const out = path.posix.relative(b.manifest.cwd ?? ".", b.manifest.out), up = path.posix.relative(b.manifest.cwd ?? ".", "host");
-		b.manifest.cmd = ["bash", "-c", `set -e; "$@"; python3 ${up}/host.py compose "${out}" ${up}/host.mp4 ${up}/cuts.json "${out}.host.mp4"; mv "${out}.host.mp4" "${out}"`, "host", ...b.manifest.cmd];
 	}
 	if (b.edit) {
 		const f = join(work, `edit-${process.pid}.json`);
 		writeFileSync(f, JSON.stringify(b.edit.json, null, 1));
 		entries.push([b.edit.path, f]);
+	}
+	// Preflight (before anything uploads or a pod is rented): what failed 7 of 11 cloud jobs near the end of full renders
+	if (!flag("--no-preflight"))
+		await preflightOrExit({
+			kind: "footage", entries, manifest: b.manifest, seconds: b.seconds, hostDir: opt("--host") ? resolve(opt("--host")) : null, noHost: flag("--no-host"), noHostScan: flag("--no-host-scan"),
+			dir: resolve(opt("--dir") ?? dirname(resolve(argv[1] ?? "."))), skillDir: opt("--skill-dir") ?? join(homedir(), ".claude/skills", b.manifest.skill),
+		});
+	if (opt("--host")) {
+		// Host compose is its own retryable step (owner 2026-12-07): the style render is keyed by everything except the
+		// host files (style key), kept on the pod and stored by the pod agent, so a host-only fix (cuts.json, host.mp4,
+		// overlays) reuses the finished style video instead of rendering 28 minutes again; compose fixes a flash at a host
+		// edge by itself (--fix-flashes) instead of failing the job.
+		const key = await styleKey(b.manifest, entries.filter(([rel]) => !rel.startsWith("host/")));
+		b.manifest.style_key = key;
+		const hit = flag("--rerender-style") ? null : await api("GET", `/sync/style-cache/${key}`).then((r) => (r.status === 200 && /^[0-9a-f]{64}$/.test(r.json.sha256) ? r.json : null)).catch(() => null);
+		if (hit) {
+			entries.push(["host/style.mp4", { sha256: hit.sha256, size: hit.size }]);
+			say(`style render reused from storage (style key ${key.slice(0, 12)}, ${fmtB(hit.size)}): only the host is composed`);
+		}
+		const out = path.posix.relative(b.manifest.cwd ?? ".", b.manifest.out), up = path.posix.relative(b.manifest.cwd ?? ".", "host");
+		b.manifest.cmd = ["bash", "-c", hostWrapper(out, up, key, flag("--no-fix-flashes")), "host", ...b.manifest.cmd];
 	}
 	b.manifest.project = resolve(opt("--dir") ?? dirname(resolve(argv[1] ?? "."))); // the job folder: links the render to its costs
 	const { msha, manifest } = await uploadBundle(entries, b.manifest);
@@ -120,6 +142,28 @@ async function footageCmd() {
 	console.log(`bundle ${msha} (${b.seconds.toFixed(2)} s video)\nscene_plan: ${planFile}\n` +
 		`Next (MCP): acquire_gpu {style:"footage", title, brief, project:"${resolve(opt("--dir") ?? dirname(resolve(argv[1] ?? ".")))}", voiceover:{none:true}, chat_key, compute?:"gpu" when the bundle renders Blender shots} -> submit_job {job_id, scene_plan: <that file>}` +
 		` -> wait_job until preview -> approve -> wait_job until done.`);
+}
+
+/** The style render's identity: every bundle file except the host ones (hashed, cached) + the style command. */
+async function styleKey(m, entries) {
+	const files = [];
+	for (const [rel, abs] of entries) files.push([rel, typeof abs === "object" ? abs.sha256 : await shaOf(abs)]);
+	writeJson(CACHE_F, CACHE);
+	return styleKeyOf(m, files);
+}
+
+/** Run the preflight checks; print one line per problem and stop before any upload when one is an error. */
+async function preflightOrExit(o) {
+	const t0 = Date.now();
+	const r = await preflight({ ...o, python: python(), repo: REPO, log: say });
+	for (const w of r.warnings) warn(`preflight warning: ${w}`);
+	for (const n of r.notes) say(`preflight note: ${n}`);
+	if (r.errors.length) {
+		for (const e of r.errors) console.error(`preflight ERROR: ${e}`);
+		console.error(`preflight: ${r.errors.length} problem(s) found in ${((Date.now() - t0) / 1000).toFixed(1)} s; nothing was uploaded and no pod was rented. Fix them (or pass --no-preflight to skip the checks).`);
+		process.exit(1);
+	}
+	say(`preflight OK (${r.checks.join(", ")}; ${((Date.now() - t0) / 1000).toFixed(1)} s)`);
 }
 
 /** Hash every [bundle path, local file], upload what storage lacks, then the manifest; returns its sha. */
@@ -221,6 +265,11 @@ async function stageCmd() {
 				only: opt("--only") ? opt("--only").split(",") : [], exclude: opt("--exclude") ? opt("--exclude").split(",") : [], npm: flag("--npm"), withs: argv.flatMap((a, i) => (a === "--with" ? [argv[i + 1]] : [])),
 			});
 		const entries = [...b.files].map(([rel, abs]) => [rel, typeof abs === "object" ? abs : realpathSync(abs)]);
+		// preflight: the scripts the command names (and the job's edit.js / cues.js) parse, before any upload or pod
+		if (!check && !flag("--no-preflight")) {
+			const named = new Set(b.manifest.cmd.flatMap((a) => a.split(/\s+/)).map((a) => a.replace(/^["']|["';]$/g, "")).map((a) => (a.startsWith("../") ? a.slice(3) : `job/${a.replace(/^\.\//, "")}`)));
+			await preflightOrExit({ kind: "stage", entries: entries.filter(([rel]) => named.has(rel) || /^job\/(edit|cues)\.js$/.test(rel)) });
+		}
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
 		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
@@ -1130,13 +1179,8 @@ async function fetchPrefs(fast = false) {
 	if (r.status !== 200) throw new Error(`prefs: ${r.status}`);
 	return r.json.prefs;
 }
-async function prefsText(prefs) {
-	prefs ??= await fetchPrefs();
-	const by = {};
-	for (const p of prefs) (by[p.scope] ??= []).push(p);
-	const scopes = Object.keys(by).sort((a, b) => (a === "global" ? -1 : b === "global" ? 1 : a.localeCompare(b)));
-	if (!scopes.length) return "(no owner preferences saved yet)";
-	return scopes.map((s) => `${s}:\n` + by[s].map((p) => `  #${p.id} ${p.text}`).join("\n")).join("\n");
+async function prefsText(prefs, style = null) {
+	return formatPrefs(prefs ?? (await fetchPrefs()), style);
 }
 
 async function publishDocs() {
@@ -1662,7 +1706,7 @@ async function hookSessionStart() {
 		lines.push(
 			"Owner preferences (LIVE, shared by every Claude account; they override older notes). Save new lasting ones with " +
 				'`node scripts/vf.mjs pref add <global|style-id> "<rule>"`, never in local memory:\n' +
-				(await prefsText(prefs)),
+				prefsSessionText(prefs),
 		);
 	} catch (e) {
 		lines.push(`(could not load live preferences: ${e.message})`);
@@ -1872,7 +1916,7 @@ async function main() {
 			console.log(`#${p.id} ${p.scope}: ${p.text.slice(0, 90)}${p.text.length > 90 ? "..." : ""}\n    added ${d(p.created_at)} by ${p.added_by ?? "(not recorded)"}${p.retired_at ? `; retired ${d(p.retired_at)} by ${p.retired_by ?? "(not recorded)"}${p.retired_reason ? ` (${p.retired_reason})` : ""}` : ""}`);
 		return;
 	}
-	if (cmd === "prefs") return console.log(await prefsText());
+	if (cmd === "prefs") return console.log(await prefsText(null, argv.slice(1).find((a) => !a.startsWith("--")) ?? null)); // vf prefs [<style>]
 	if (cmd === "usage") return usageCmd();
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {

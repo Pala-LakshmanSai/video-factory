@@ -15,7 +15,7 @@ import { md5File, renderFinal, renderPreviews, TemplateError, type RenderInput }
 import { prepareVoice, silence } from "../engine/voice.ts";
 import { ControlPlane, Gone, Held } from "./cp.ts";
 import { fetchPackage } from "./package.ts";
-import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, uploadReturns } from "./footage.ts";
+import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, shareStyleRender, uploadReturns } from "./footage.ts";
 import { resumableUpload } from "./upload.ts";
 import { episodeSeconds, Scores } from "./score.ts";
 
@@ -200,6 +200,7 @@ async function main() {
 	const footageDir = join(WORK, "footage");
 	const haveFiles = new Map<string, string>();
 	let footage: { sha: string; file: string } | null = null;
+	const styleShared = new Set<string>(); // style keys already stored from this pod
 	const footageRender = async (s: SpecOut): Promise<string> => {
 		const sha = String((s.scenes[0]?.props as { bundle?: unknown } | undefined)?.bundle ?? "");
 		if (footage?.sha === sha) return footage.file;
@@ -208,7 +209,13 @@ async function main() {
 		const m = await fetchBundle(footageDir, () => cp.bundle(), haveFiles, log);
 		status.stage = "footage_render";
 		const t0 = performance.now();
-		const file = await runBundle(footageDir, m, log);
+		let file: string;
+		try {
+			file = await runBundle(footageDir, m, log);
+		} finally {
+			// --host: the style render is kept (and stored for other pods) whether or not the host composite succeeded
+			if (m.style_key) await shareStyleRender(footageDir, m, cp.stageLinks, cp.styleCache, styleShared, log);
+		}
 		log(`footage render ${((performance.now() - t0) / 1000).toFixed(1)} s -> ${file}`);
 		footage = { sha, file };
 		return file;

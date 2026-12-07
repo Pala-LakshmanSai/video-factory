@@ -81,6 +81,8 @@ export class ControlPlane {
 
 	/** Style "stage": signed PUT links for output files, then the result (job done/failed; the pod is deleted). */
 	stageLinks = async (sha256s: string[]) => (await this.post<StageOutputOut>("/output", { sha256s })).links;
+	/** Style "footage" with a host: record the stored style render under the bundle's style key. */
+	styleCache = (key: string, sha256: string) => this.post<{ ok: boolean }>("/style-cache", { key, sha256 });
 	async stageResult(b: StageResultIn): Promise<void> {
 		for (let i = 0; ; i++) {
 			try {

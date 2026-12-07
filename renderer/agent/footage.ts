@@ -258,6 +258,33 @@ export async function uploadReturns(files: Map<string, { abs: string; sha256: st
 	return failed;
 }
 
+/**
+ * A host video's finished style render (`vf footage --host`: the command keeps it at .vf-style-cache/<style_key>.mp4 in
+ * the bundle) goes to storage once, so a later bundle that changes only host files ships it instead of rendering the
+ * style again (on another pod too). Best effort: a failure is logged, never fails the job. Returns the sha256 stored.
+ */
+export async function shareStyleRender(dir: string, m: FootageManifest, links: (shas: string[]) => Promise<Record<string, string>>,
+	record: (key: string, sha256: string) => Promise<unknown>, done: Set<string>, log = console.log): Promise<string | null> {
+	const key = m.style_key;
+	if (!key || !SHA.test(key) || done.has(key)) return null;
+	const file = join(dir, ".vf-style-cache", `${key}.mp4`);
+	const st = await stat(file).catch(() => null);
+	if (!st?.size) return null;
+	done.add(key);
+	try {
+		const files = await collectReturns(join(dir, ".vf-style-cache"), [`${key}.mp4`]);
+		const failed = await uploadReturns(files, links, log);
+		const f = [...files.values()][0];
+		if (!f || failed.size) throw new Error("upload failed");
+		await record(key, f.sha256);
+		log(`style render stored for reuse (style key ${key.slice(0, 12)}, ${(f.size / 1e6).toFixed(0)} MB)`);
+		return f.sha256;
+	} catch (e) {
+		log(`style render not stored (a host-only fix renders the style again on another pod): ${(e as Error).message}`);
+		return null;
+	}
+}
+
 /** `n` evenly spaced 1280 px JPEG frames of the finished video, as preview parts "scene-1-<idx>". */
 export async function previewFrames(file: string, seconds: number, dir: string, n = 12): Promise<Map<string, Buffer>> {
 	await mkdir(dir, { recursive: true });

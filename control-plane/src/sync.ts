@@ -5,7 +5,7 @@
 // ("vfk_...", src/access.ts) instead of a GitHub token; managing keys and storage cleanup is owner-only. File bytes never pass through the Worker: clients move them to/from object storage (Cloudflare R2, or Backblaze B2) with signed links (src/blobs.ts), or GitHub release assets for older entries.
 
 import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
-import { B2_ASSET, b2, blobGc, blobRoute, footageBatch } from "./blobs";
+import { B2_ASSET, b2, blobGc, blobRoute, footageBatch, styleCacheGet } from "./blobs";
 import { constantTimeEqual } from "./db";
 import { stageRoute } from "./stage";
 import { kieProxy, secretFile, usage } from "./usage";
@@ -227,6 +227,13 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			for (let i = 0; i < shas.length; i += 50)
 				await db.batch(shas.slice(i, i + 50).map((s) => db.prepare("INSERT INTO kept_footage (sha, label, at) VALUES (?, ?, ?) ON CONFLICT(sha) DO UPDATE SET label = excluded.label").bind(s, label, Date.now())));
 			return Response.json({ kept: shas.length });
+		}
+		// `vf footage --host`: a finished style render stored under this bundle's style key (src/blobs.ts styleCacheGet)
+		if (p.startsWith("/sync/style-cache/") && req.method === "GET") {
+			const s = b2(e);
+			if (!s) return bad("file storage is not configured on this server", 503);
+			const hit = await styleCacheGet(s, p.slice("/sync/style-cache/".length));
+			return hit ? Response.json(hit) : bad("no stored style render for this key", 404);
 		}
 		if (p.startsWith("/sync/footage/")) return blobRoute(req, b2(e), p.slice("/sync/footage/".length).split("/"), "footage");
 		// Pod stages (`vf stage`): rent a pod for one compute stage, poll it, cancel it (src/stage.ts).

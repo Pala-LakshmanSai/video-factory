@@ -117,11 +117,11 @@ describe("style stage", () => {
 		expect(got).toMatchObject({ state: "failed", result: { files }, error: expect.stringMatching(/^stage_failed: exited 1\n.*402 out of credits/) });
 	});
 
-	it("only stage jobs return files; cancel releases a stage job; other jobs are not visible", async () => {
+	it("only stage jobs post a result (footage jobs may store files); cancel releases a stage job; other jobs are not visible", async () => {
 		const id = await booted();
 		const v = await acquireGpu(env, env.DB, { style: "footage", title: "t", voiceover: { none: true }, chat_key: "foot1" });
 		await env.DB.prepare("UPDATE jobs SET state = 'rendering', job_token_sha256 = ?, token_expires_at = ? WHERE id = ?").bind(await sha256Hex("tok"), Date.now() + 3_600_000, v.job_id).run();
-		expect((await agent(v.job_id, "/output", { sha256s: [OUT] })).status).toBe(409);
+		expect((await agent(v.job_id, "/output", { sha256s: [OUT] })).status).toBe(200); // footage: a host video's style render is stored for reuse
 		expect((await agent(v.job_id, "/result", { files: {}, seconds: 1 })).status).toBe(409);
 		expect((await call("GET", [v.job_id])).status).toBe(404);
 		expect(await (await call("POST", [id, "cancel"])).json()).toEqual({ state: "cancelled" });

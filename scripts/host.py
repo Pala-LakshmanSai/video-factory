@@ -5,7 +5,10 @@
   python3 host.py cut <raw.mp4> <edl.json> <host.mp4>          render the cleaned host video (pod)
   python3 host.py check <cuts.json> [--length S] [--host host.mp4]   cut sheet + rules (host.mp4 next to cuts.json by default)
   python3 host.py compose <broll.mp4> <host.mp4> <cuts.json> <out.mp4>   (refuses flicker, scans its output)
+  python3 host.py compose ... --fix-flashes                    a flash at a host edge: move that edge 1-2 frames (onto the
+                                                               other cut) and recompose only its chunk, instead of failing
   python3 host.py scan <video.mp4> [cuts.json]                 flash check on a render (host windows only with cuts.json)
+  python3 host.py prescan <cuts.json> [--host host.mp4]       before rendering: flashes in the host take's own windows
 
 cuts.json:
   {"mode": "full" | "corner",
@@ -303,7 +306,7 @@ def offsets(c, broll, host, rate=4000, search=30.0):
     return [m if abs(o - m) <= 2 / FPS + 1e-6 else o for o in out]
 
 
-def compose(broll, host, cuts, out):
+def compose(broll, host, cuts, out, fix=False):
     c = load(cuts)
     hw, hh, hdur = probe(host)
     offs = offsets(c, broll, host)
@@ -379,44 +382,170 @@ def compose(broll, host, cuts, out):
         fgf = f"{out}.{k}.filter.txt"  # the camera expressions are long: a script file, not an argument
         open(fgf, "w").write(";".join(fg))
         po = f"{out}.{k}.mp4"
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, "-filter_complex_script", fgf, "-map", f"[{last}]",
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, *filter_script(fgf), "-map", f"[{last}]",
                         "-frames:v", str(round(ce * FPS) - round(cs * FPS)), "-an", "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"),
                         "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", str(max(1, (os.cpu_count() or 4) // len(edges[1:]))), po], check=True)
         os.remove(fgf)
         return po
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(len(edges) - 1) as ex:
-        parts = list(ex.map(part, range(len(edges) - 1)))
-    open(out + ".list.txt", "w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in parts))
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", out + ".list.txt", "-i", broll,
-                    "-map", "0:v", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", out], check=True)
-    for x in parts + [out + ".list.txt"]:
-        os.remove(x)
+    nk = len(edges) - 1
+    with ThreadPoolExecutor(nk) as ex:
+        parts = list(ex.map(part, range(nk)))
+
+    def join_parts():
+        open(out + ".list.txt", "w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in parts))
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", out + ".list.txt", "-i", broll,
+                        "-map", "0:v", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", out], check=True)
+        os.remove(out + ".list.txt")
+
+    join_parts()
     print(f"composed in {len(parts)} parallel chunks")
-    flashes = flicker_scan(out, [(x["start"], x["end"]) for x in c["segments"]])
-    if flashes and c.get("flash_ok"):  # owner accepted edge flashes for this video (speed over pref #61): report only
-        print(f"compose: WARNING single-frame flashes at {', '.join(ts(t) for t in flashes)} (flash_ok in cuts.json)")
-    elif flashes:
-        sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #61)")
+    pairs = flicker_pairs(out, [(x["start"], x["end"]) for x in segs])
+    if pairs and fix:
+        # The style render is finished and good: a flash at a host edge is fixed here (the edge moved onto the other cut,
+        # or 1-2 frames off it), and only the chunks holding those windows are composed again (owner 2026-12-07: a
+        # host-only problem never throws away a 28-min style render).
+        moved = fix_flashes(c, pairs, tags["joins"], offs, edges)
+        if moved:
+            for n, old, new, why in moved:
+                print(f"  fix: host window {n + 1} {ts(old[0])}-{ts(old[1])} -> {new[0]:.3f}-{new[1]:.3f} ({why})")
+            json.dump({k: v for k, v in c.items() if not k.startswith("_")}, open(out + ".cuts.fixed.json", "w"), indent=1)
+            redo = sorted({k for n, *_ in moved for k in range(nk) if edges[k] <= segs[n]["start"] < edges[k + 1]})
+            with ThreadPoolExecutor(len(redo)) as ex:
+                for k, po in zip(redo, ex.map(part, redo)):
+                    parts[k] = po
+            join_parts()
+            print(f"recomposed {len(redo)} chunk(s) after {len(moved)} host edge fix(es); cut sheet: {out}.cuts.fixed.json")
+            pairs = scan_windows(out, [(x["start"], x["end"]) for x in segs])
+    for x in parts:
+        os.remove(x)
+    if pairs and c.get("flash_ok"):  # owner accepted edge flashes for this video (speed over pref #61): report only
+        print(f"compose: WARNING single-frame flashes at {', '.join(ts(a) for a, _ in pairs)} (flash_ok in cuts.json)")
+    elif pairs:
+        sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(a) + f' ({a:.3f})' for a, _ in pairs)} (pref #61)"
+                 + ("" if fix else "; `compose ... --fix-flashes` moves the host edge onto the other cut and recomposes"))
     print(f"wrote {out} (flicker scan clean)")
+
+
+def fix_flashes(c, pairs, joins, offs, bounds, short=0.4, max_trim=0.5):
+    """Move host window edges so each flash (two picture cuts < short s apart, one of them a host in/out point)
+    becomes one cut: the edge goes onto the other cut when that is inside the window (a host jump cut or gesture: end
+    the window on it) or at most 2 frames outside it; otherwise the window is trimmed (<= max_trim s) to end short s
+    before the other cut. Every change keeps whole frames, keeps picture() clean, stays inside its compose chunk and
+    leaves >= 1 s of host. Returns [(segment index, (old start, end), (new start, end), reason)]; [] when any flash
+    cannot be fixed this way (then nothing is changed)."""
+    F = lambda t: round(t * FPS) / FPS
+    segs, plan = c["segments"], {}
+    for a, b in pairs:
+        hit = None
+        for n, s in enumerate(segs):
+            for side in ("start", "end"):
+                e = F(s[side])
+                for cut, other in ((a, b), (b, a)):
+                    if abs(cut - e) <= 1.5 / FPS and (hit is None or abs(cut - e) < hit[3]):
+                        hit = (n, side, other, abs(cut - e))
+        if hit is None:
+            return []  # a flash inside the style video or between two host cuts: not an edge problem
+        n, side, o = hit[:3]
+        s0, s1 = plan[n][:2] if n in plan else (F(segs[n]["start"]), F(segs[n]["end"]))
+        e = s0 if side == "start" else s1
+        inside = s0 < o < s1
+        if inside or abs(o - e) <= 2.5 / FPS:
+            new, why = F(o), f"{side} onto the cut at {o:.3f}"
+        else:
+            new = F(o + short + 1 / FPS) if side == "start" else F(o - short - 1 / FPS)
+            why = f"{side} trimmed {abs(new - e):.2f} s clear of the cut at {o:.3f}"
+            if abs(new - e) > max_trim + 1e-6:
+                return []
+        s0, s1 = (new, s1) if side == "start" else (s0, new)
+        if s1 - s0 < 1.0:
+            return []
+        plan[n] = (s0, s1, why if n not in plan else plan[n][2] + "; " + why)
+    out = []
+    for n, (s0, s1, why) in sorted(plan.items()):
+        old = (segs[n]["start"], segs[n]["end"])
+        k = next((i for i in range(len(bounds) - 1) if bounds[i] <= old[0] < bounds[i + 1]), None)
+        if k is None or not (bounds[k] <= s0 and s1 <= bounds[k + 1]):
+            return []
+        if n > 0 and s0 < segs[n - 1]["end"] or n + 1 < len(segs) and s1 > segs[n + 1]["start"]:
+            return []
+        out.append((n, old, (s0, s1), why))
+    trial = {"mode": c.get("mode", "full"), "segments": [dict(x) for x in segs]}
+    for n, _, (s0, s1), _ in out:
+        trial["segments"][n]["start"], trial["segments"][n]["end"] = s0, s1
+    if picture(trial, joins, offs):
+        return []
+    for n, _, new, _ in out:
+        segs[n]["start"], segs[n]["end"] = new
+    return out
+
+
+def filter_script(path):
+    """A filter graph read from a file: -filter_complex_script (ffmpeg <= 8), or -/filter_complex (7+, the only form in 9)."""
+    global _FCS
+    if "_FCS" not in globals():
+        h = subprocess.run(["ffmpeg", "-hide_banner", "-h", "long"], capture_output=True, text=True).stdout
+        _FCS = "-filter_complex_script" in h
+    return ["-filter_complex_script" if _FCS else "-/filter_complex", path]
+
+
+def flicker_cuts(y, t, big=6.0):
+    # a cut is a spike against its neighbours: continuous motion (pans, handheld real footage) changes every frame a
+    # little and is no cut; a real cut into or out of moving footage still stands out several times over
+    nb = lambda i: sorted(y[max(0, i - 3):i] + y[i + 1:i + 4])
+    return [a for i, (a, d) in enumerate(zip(t, y)) if d > big and d > 2.5 * nb(i)[len(nb(i)) // 2]]
+
+
+def frame_diffs(path, start=None, dur=None):
+    """Mean absolute change into each frame (160x90 gray, exact pixel diffs of decoded frames: ffmpeg's tblend reported
+    phantom changes on a cut), with the time of that frame."""
+    import numpy as np
+    seek = [] if start is None else ["-ss", f"{start:.4f}", "-t", f"{dur:.4f}"]
+    raw = subprocess.run(["ffmpeg", "-v", "error", *seek, "-i", path, "-an", "-vf", f"fps={FPS},scale=160:90,format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    fr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.int16)
+    y = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2)).tolist()  # y[i]: change into frame i + 1
+    t0 = 0.0 if start is None else round(start * FPS) / FPS
+    return y, [t0 + (i + 1) / FPS for i in range(len(y))]
+
+
+def flicker_pairs(path, windows=None, big=6.0, short=0.4):
+    """flicker_scan as (cut, next cut) pairs."""
+    y, t = frame_diffs(path)
+    cuts = flicker_cuts(y, t, big)
+    near = lambda x: windows is None or any(s - short <= x <= e + short for s, e in windows)
+    return [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a < short and (near(a) or near(b))]
 
 
 def flicker_scan(path, windows=None, big=6.0, short=0.4):
     """Two picture cuts closer than `short` s (a flash, or a zoom and a jump cut stacked), around host windows
     when given (b-roll's own fast motion is not judged). Bare jump cuts change too little to see here: picture()
     prevents those by construction."""
-    import numpy as np  # exact pixel diffs of decoded frames (ffmpeg's tblend reported phantom changes on a cut)
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-an", "-vf", f"fps={FPS},scale=160:90,format=gray", "-f", "rawvideo", "-"],
-                         capture_output=True, check=True).stdout
-    fr = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.int16)
-    y = np.abs(np.diff(fr, axis=0)).mean(axis=(1, 2)).tolist()  # y[i]: change into frame i + 1
-    t = [(i + 1) / FPS for i in range(len(y))]
-    # a cut is a spike against its neighbours: continuous motion (pans, handheld real footage) changes every frame a
-    # little and is no cut; a real cut into or out of moving footage still stands out several times over
-    nb = lambda i: sorted(y[max(0, i - 3):i] + y[i + 1:i + 4])
-    cuts = [a for i, (a, d) in enumerate(zip(t, y)) if d > big and d > 2.5 * nb(i)[len(nb(i)) // 2]]
-    near = lambda x: windows is None or any(s - short <= x <= e + short for s, e in windows)
-    return [a for a, b in zip(cuts, cuts[1:]) if b - a < short and (near(a) or near(b))]
+    return [a for a, _ in flicker_pairs(path, windows, big, short)]
+
+
+def scan_windows(path, windows, big=6.0, short=0.4, edges=False):
+    """flicker_pairs decoding only the windows (+-1 s; in parallel): seconds instead of a whole-video decode. With
+    edges=True (a host take before compose, host timeline = style timeline) a single cut within `short` s of a window
+    edge, not on it, is reported too as (cut, edge): with the composite's own cut at that edge it would flash."""
+    from concurrent.futures import ThreadPoolExecutor
+    def one(w):
+        s, e = w
+        a0 = max(0.0, s - 1.0)
+        y, t = frame_diffs(path, a0, e + 1.0 - a0)
+        cuts = flicker_cuts(y, t, big)
+        out = [(a, b) for a, b in zip(cuts, cuts[1:]) if b - a < short and (s - short <= a <= e + short or s - short <= b <= e + short)]
+        if edges:
+            F = lambda x: round(x * FPS) / FPS
+            for x in cuts:
+                for edge in (F(s), F(e)):
+                    inside = F(s) <= x <= F(e)
+                    if inside and 1.5 / FPS < abs(x - edge) < short:
+                        out.append((x, edge))
+        return out
+    with ThreadPoolExecutor(max(1, min(len(windows), (os.cpu_count() or 4)))) as ex:
+        res = sorted({p for r in ex.map(one, windows) for p in r})
+    return res
 
 # ---------------------------------------------------------------- raw take clean-up (pauses + retakes)
 PACING = {"tight": 0.18, "medium": 0.35, "loose": 0.6}  # longest pause kept, seconds
@@ -685,6 +814,17 @@ if __name__ == "__main__":
         assert retake_of(W("[BLANK_AUDIO]", "Banks failed overnight.", "[BLANK_AUDIO]"), E(3), 0) is None
         assert retake_of(W("The market crashed in 2008", "Banks failed overnight across the country", "The market crashed in 2008"), E(3), 0) is None
         assert retake_of(W("The market crashed in 2008", "sorry, again", "The market crashed in 2008"), E(3), 0) == 2
+        # compose --fix-flashes: a host edge 1 frame off the style cut snaps onto it; a host cut inside the window ends
+        # it there; a style cut 0.3 s after the out point trims the window clear; a flash away from any edge is left
+        fx = lambda: {"mode": "full", "segments": [{"start": 0.0, "end": 3.0}, {"start": 10.0, "end": 14.0}]}
+        c = fx(); r = fix_flashes(c, [(14.0, 14.0 + 1 / FPS)], [], [0, 0], [0.0, 6.5, 20.0])
+        assert r and abs(c["segments"][1]["end"] - (14.0 + 1 / FPS)) < 1e-6, r
+        c = fx(); r = fix_flashes(c, [(13.8, 14.0)], [], [0, 0], [0.0, 6.5, 20.0])
+        assert r and abs(c["segments"][1]["end"] - 13.8) < 1e-6, r
+        c = fx(); r = fix_flashes(c, [(14.0, 14.3)], [], [0, 0], [0.0, 6.5, 20.0])
+        assert r and abs(c["segments"][1]["end"] - round((14.3 - 0.4 - 1 / FPS) * FPS) / FPS) < 1e-6 and c["segments"][1]["end"] < 14.0, r
+        c = fx(); assert fix_flashes(c, [(7.0, 7.2)], [], [0, 0], [0.0, 6.5, 20.0]) == [] and c == fx()
+        c = fx(); assert fix_flashes(c, [(14.0, 14.3)], [13.6], [0, 0], [0.0, 6.5, 20.0]) == [] and c == fx()  # trim would land near a jump cut
         print("selftest OK")
     elif a[:1] == ["scan"] and len(a) in (2, 3):  # a rendered video: flashes (around the host windows of cuts.json)
         f = flicker_scan(a[1], [(x["start"], x["end"]) for x in load(a[2])["segments"]] if len(a) == 3 else None)
@@ -694,8 +834,15 @@ if __name__ == "__main__":
         plan(a[1], a[2], a[a.index("--pacing") + 1] if "--pacing" in a else "medium")
     elif a[:1] == ["cut"] and len(a) == 4:
         cut(*a[1:])
-    elif a[:1] == ["compose"] and len(a) == 5:
-        compose(*a[1:])
+    elif a[:1] == ["compose"] and len([x for x in a if x != "--fix-flashes"]) == 5:
+        compose(*[x for x in a[1:] if x != "--fix-flashes"], fix="--fix-flashes" in a)
+    elif a[:1] == ["prescan"] and len(a) >= 2:  # before any render: the host take's own flashes inside / at the windows
+        c = load(a[1])
+        hp = a[a.index("--host") + 1] if "--host" in a else os.path.join(os.path.dirname(os.path.abspath(a[1])), "host.mp4")
+        f = scan_windows(hp, [(x["start"], x["end"]) for x in c["segments"]], edges=True)
+        print("host prescan clean" if not f else "HOST FLASHES (end the window before, or on, the flagged time): " +
+              ", ".join(f"{ts(x)} ({x:.3f}, next {y:.3f})" for x, y in f))
+        sys.exit(1 if f else 0)
     else:
         print(__doc__)
         sys.exit(2)

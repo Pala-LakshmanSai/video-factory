@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { FootageManifest } from "../../packages/contract/src/index.ts";
-import { checkManifest, collectReturns, runCmd, uploadReturns } from "../agent/footage.ts";
+import { checkManifest, collectReturns, runCmd, shareStyleRender, uploadReturns } from "../agent/footage.ts";
 
 const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
 
@@ -123,6 +123,35 @@ test("a file that cannot be uploaded is reported back; the rest are kept", async
 		assert.deepEqual([...failed], [sha("bad")]);
 		assert.ok(s.got.has(sha("ok")));
 		assert.equal(asks, 3); // the first batch + a fresh link for each retry of the failing file
+	} finally {
+		s.close();
+	}
+});
+
+test("footage --host: the kept style render is stored once and recorded under its style key; nothing without one", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "vf-style-"));
+	const key = "c".repeat(64);
+	mkdirSync(join(dir, ".vf-style-cache"));
+	writeFileSync(join(dir, ".vf-style-cache", `${key}.mp4`), "style video");
+	const m: FootageManifest = { ...manifest(["true"]), returns: undefined, out: "job/final.mp4", style_key: key };
+	const s = await sink();
+	try {
+		const recorded: string[][] = [], done = new Set<string>();
+		const links = async (shas: string[]) => Object.fromEntries(shas.map((h) => [h, `${s.base}/${h}`]));
+		const rec = async (k: string, h: string) => recorded.push([k, h]);
+		assert.equal(await shareStyleRender(dir, m, links, rec, done, () => {}), sha("style video"));
+		assert.equal(s.got.get(sha("style video"))!.toString(), "style video");
+		assert.deepEqual(recorded, [[key, sha("style video")]]);
+		assert.equal(await shareStyleRender(dir, m, links, rec, done, () => {}), null); // once per pod
+		assert.equal(await shareStyleRender(dir, { ...m, style_key: "d".repeat(64) }, links, rec, new Set(), () => {}), null); // not rendered here
+		assert.equal(await shareStyleRender(dir, { ...m, style_key: undefined }, links, rec, new Set(), () => {}), null);
+		// a control plane without the route (not deployed yet): logged, never thrown
+		const logs: string[] = [];
+		const old = async () => {
+			throw new Error("/style-cache: 404");
+		};
+		assert.equal(await shareStyleRender(dir, m, links, old, new Set(), (l) => logs.push(String(l))), null);
+		assert.match(logs.join("\n"), /style render not stored .*404/);
 	} finally {
 		s.close();
 	}

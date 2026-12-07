@@ -66,6 +66,45 @@ describe("style footage", () => {
 		stored.clear();
 		expect((await get("/input/bundle")).status).toBe(404);
 	});
+
+	it("style cache (vf footage --host): the pod records its stored style render; a lookup returns it while the object exists", async () => {
+		await seed(planOf());
+		const KEY = "c".repeat(64), MP4 = "d".repeat(64);
+		const cache = new Map<string, string>();
+		mockFetch((url, init) => {
+			const u = new URL(url);
+			const sc = /\/style-cache\/([0-9a-f]{64})$/.exec(u.pathname);
+			if (url.startsWith(R2) && sc) {
+				if (init.method === "PUT") { // aws4fetch sends a Request (its body is not visible here): record what was put where
+					cache.set(sc[1], JSON.stringify({ sha256: MP4 }));
+					return new Response(null, { status: 200 });
+				}
+				return cache.has(sc[1]) ? new Response(cache.get(sc[1]), { status: 200 }) : new Response(null, { status: 404 });
+			}
+			const m = /\/footage\/([0-9a-f]{64})$/.exec(u.pathname);
+			if (!url.startsWith(R2) || !m) return undefined;
+			return stored.has(m[1]) ? new Response(null, { status: 200, headers: { "Content-Length": "4242" } }) : new Response(null, { status: 404 });
+		});
+		const post = (path: string, body: unknown) => agentApp.fetch(new Request(`https://cp.test/agent/j1${path}`, { method: "POST", headers: { Authorization: "Bearer tok", "Content-Type": "application/json" }, body: JSON.stringify(body) }), env);
+		const links = (await (await post("/output", { sha256s: [MP4] })).json()) as { links: Record<string, string> };
+		expect(links.links[MP4]).toMatch(new RegExp(`^${R2}/footage/${MP4}\\?X-Amz-Expires=3600`));
+		expect((await post("/style-cache", { key: KEY, sha256: MP4 })).status).toBe(400); // not uploaded yet
+		stored.add(MP4);
+		expect(await (await post("/style-cache", { key: KEY, sha256: MP4 })).json()).toEqual({ ok: true });
+		const { styleCacheGet } = await import("../src/blobs");
+		expect(await styleCacheGet(b2(env)!, KEY)).toEqual({ sha256: MP4, size: 4242 });
+		expect(await styleCacheGet(b2(env)!, "e".repeat(64))).toBeNull();
+		stored.delete(MP4); // the render was cleaned up: the pointer no longer counts
+		expect(await styleCacheGet(b2(env)!, KEY)).toBeNull();
+		// what styleCachePut writes: {sha256, size} at style-cache/<key> (a plain fake store, bodies visible)
+		const { styleCachePut } = await import("../src/blobs");
+		const puts: [string, string][] = [];
+		const fake = { base: "https://s", client: { fetch: async (u: string, i: RequestInit = {}) => (i.method === "PUT" ? (puts.push([u, String(i.body)]), new Response(null)) : new Response(null, { headers: { "Content-Length": "7" } })) } };
+		expect(await styleCachePut(fake as never, KEY, MP4)).toBeNull();
+		expect(puts[0][0]).toBe(`https://s/style-cache/${KEY}`);
+		expect(JSON.parse(puts[0][1])).toMatchObject({ sha256: MP4, size: 7 });
+		expect(await styleCachePut(fake as never, "bad", MP4)).toMatch(/sha256 hex/);
+	});
 });
 
 import { runMinFor } from "../src/mcp";

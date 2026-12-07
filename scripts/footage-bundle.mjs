@@ -94,6 +94,36 @@ export function folderBundle(dir, { cmd, out, skill, seconds, exclude = ["node_m
 	return { manifest: { v: 1, skill, cwd: "job", cmd, out: `job/${out}` }, files: f.map, edit: null, seconds: Number(seconds) || (existsSync(join(base, out)) ? probeSeconds(join(base, out)) : 0) };
 }
 
+/** Style key of a host video's bundle: [bundle path, sha256] of every file except host/* + the style command. A
+ *  host-only change keeps it, so the finished style render is reused (vf footage --host). */
+export function styleKeyOf(m, files) {
+	const f = files.filter(([rel]) => !rel.startsWith("host/")).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+	return createHash("sha256").update(JSON.stringify({ v: 1, skill: m.skill, cwd: m.cwd ?? ".", cmd: m.cmd, out: m.out, files: f })).digest("hex");
+}
+
+/**
+ * The pod command for `vf footage --host` (bash -c <this> host <style argv...>), run in the manifest's cwd:
+ *   1. the style video: host/style.mp4 when the bundle ships a stored render of this style key, else the pod's own copy
+ *      ($VF_BUNDLE/.vf-style-cache/<key>.mp4, kept across revisions of the job), else the style command renders it and
+ *      it is kept there (the pod agent also stores it for other pods);
+ *   2. host.py compose over it, with --fix-flashes (a flash at a host edge moves that edge 1-2 frames and recomposes
+ *      only that chunk, instead of failing the job after the full render).
+ * Paths are cwd-relative (out: the style mp4, up: the bundle's host/ folder).
+ */
+export function hostWrapper(out, up, key, noFix = false) {
+	const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+	return [
+		"set -e",
+		`OUT=${q(out)}; H=${q(up)}; K=${q(key)}`,
+		'C="${VF_BUNDLE:-$PWD}/.vf-style-cache"; mkdir -p "$C" "$(dirname "$OUT")"',
+		'if [ -s "$H/style.mp4" ]; then echo "[host] style render reused from storage ($K)"; rm -f "$OUT"; ln "$H/style.mp4" "$OUT" 2>/dev/null || cp "$H/style.mp4" "$OUT"',
+		'elif [ -s "$C/$K.mp4" ]; then echo "[host] style render reused from this pod ($K)"; rm -f "$OUT"; ln "$C/$K.mp4" "$OUT" 2>/dev/null || cp "$C/$K.mp4" "$OUT"',
+		'else "$@"; rm -f "$C/$K.mp4"; ln "$OUT" "$C/$K.mp4" 2>/dev/null || cp "$OUT" "$C/$K.mp4"; fi',
+		`python3 "$H/host.py" compose "$OUT" "$H/host.mp4" "$H/cuts.json" "$OUT.host.mp4"${noFix ? "" : " --fix-flashes"}`,
+		'mv "$OUT.host.mp4" "$OUT"',
+	].join("\n");
+}
+
 /** The scene_plan submit_job takes for a footage bundle. */
 export const footagePlan = (bundleSha, skill, seconds) => ({
 	style: "footage", fps: 30, resolution: "1920x1080",

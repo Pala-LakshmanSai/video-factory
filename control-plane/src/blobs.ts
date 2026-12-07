@@ -57,6 +57,33 @@ export async function footageText(s: Store, sha: string) {
 	return r.status === 200 ? r.text() : null;
 }
 
+/**
+ * Finished style renders of host videos (`vf footage --host`), so a host-only fix never renders the style again: the
+ * pod stores the style mp4 as footage/<sha256> and records "style-cache/<style key>" -> {sha256, size}; the style key
+ * hashes the bundle without the host files. `vf footage` looks the key up and ships the stored render in the bundle.
+ * The pointer is ~80 bytes and outlives its object harmlessly: a lookup HEADs the object (and refreshes its age).
+ */
+export async function styleCacheGet(s: Store, key: string): Promise<{ sha256: string; size: number } | null> {
+	if (!SHA.test(key)) return null;
+	const r = await s.client.fetch(`${s.base}/style-cache/${key}`);
+	if (r.status !== 200) return null;
+	const v = (await r.json().catch(() => null)) as { sha256?: string } | null;
+	if (!v?.sha256 || !SHA.test(v.sha256)) return null;
+	const head = await s.client.fetch(`${s.base}/footage/${v.sha256}`, { method: "HEAD" });
+	if (head.status !== 200) return null;
+	await touch(s, `footage/${v.sha256}`);
+	return { sha256: v.sha256, size: Number(head.headers.get("Content-Length") ?? 0) };
+}
+/** Record a style render the pod has stored (footage/<sha256> must exist). */
+export async function styleCachePut(s: Store, key: string, sha256: string): Promise<string | null> {
+	if (!SHA.test(key) || !SHA.test(sha256)) return "key and sha256: sha256 hex strings";
+	const head = await s.client.fetch(`${s.base}/footage/${sha256}`, { method: "HEAD" });
+	if (head.status !== 200) return `footage/${sha256} is not stored (${head.status})`;
+	const size = Number(head.headers.get("Content-Length") ?? 0);
+	const r = await s.client.fetch(`${s.base}/style-cache/${key}`, { method: "PUT", body: JSON.stringify({ sha256, size, at: Date.now() }), headers: { "Content-Type": "application/json" } });
+	return r.ok ? null : `storage refused the record (${r.status})`;
+}
+
 /** Reset an object's LastModified: S3 CopyObject onto itself with REPLACE metadata (server-side, up to 5 GB). */
 async function touch(s: Store, key: string) {
 	const bucket = new URL(s.base).pathname.replace(/^\/+|\/+$/g, "");

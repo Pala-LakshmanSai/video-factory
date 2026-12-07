@@ -41,8 +41,11 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
    the style video is hidden, so plan cheap holds there (no Kie spend) and never land a key graphic inside one.
    Corner mode: keep the box area clear (CORNER.md).
 4. **Render with the host:**
-   - single-job skills (canvas skills, doomsday): `vf footage ... --host <job>/host` → the pod renders the style,
-     composites the host (`scripts/host.py compose`), then preview / approve / Drive as usual;
+   - single-job skills (canvas skills, doomsday): `vf footage ... --host <job>/host` → preflight (host frames, style
+     cuts near host edges, `host.py check`, `host.py prescan`), then the pod renders the style, composites the host
+     (`scripts/host.py compose --fix-flashes`), then preview / approve / Drive as usual. A host-only fix re-runs
+     `vf footage ... --host` + `revise_scene`: the finished style render is reused (same pod, or from storage), only
+     the composite runs again;
    - part-rendered skills (gta, aviation, paper-style) and registry styles: when the final style mp4 is ready,
      `vf stage --job <job>/host --skill <id> --no-skill --with <repo>/scripts/host.py=host.py
      --cmd '["python3","../with/host.py","compose","broll.mp4","host.mp4","cuts.json","final.mp4"]' --get final.mp4`
