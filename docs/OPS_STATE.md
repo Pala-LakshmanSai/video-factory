@@ -613,7 +613,9 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   95.1 vs 95.9, 23.7 vs 22.2 changes/min, luma 74 vs 80, sat 9.7 vs 14 (the gap is the reference's real logos/footage),
   -14 LUFS, TP -3.4, bed 15.5 LU under. A 195 s render: 2.5 GPU min, ~$0.04.
 - engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
-  +40 dB. The same bug likely exists in other skills' sound.js copies (not changed yet).
+  +40 dB. Ported the same fix to inside-the-ranks-usa and washington-minutes (the only other skills that gain cues
+  one by one; the rest measure whole buses). Checked on maine-court's cues (pod remix + mixstats): the effects stem went
+  from 3.3 LU to 13.9 LU under the voice, mix -13.9 LUFS / -2.0 dBTP. The delivered Maine video still has the old mix.
 
 ## 2026-12-07 maine-court (washington-minutes, owner voiceover 22:40)
 "Maine's Governor Told Trump 'See You in Court' — And 21 Months Later, She Won": 31 PD/CC photos (credits in
