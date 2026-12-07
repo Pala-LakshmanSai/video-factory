@@ -18,7 +18,7 @@ cuts.json:
                                                               # reference never zooms); a segment's own "scale" = a hard
                                                               # punch-in for that run (wonny: close ~1.25 on ~10 % of runs)
                                                               # reference never zooms, e.g. good-steward)
-   "rules": {"share": [0.2, 0.3], "per_min": [3.0, 5.0], "min_gap": 1.5, "max_run": 75, "intro": [8, 12]},  # optional style pacing; intro = host hook length (default 25-35 s)
+   "rules": {"share": [0.2, 0.3], "per_min": [3.0, 5.0], "min_gap": 1.5, "max_run": 75, "intro": [8, 12], "host_max": 75},  # optional style pacing; intro = host hook length (default 2-4 s), host_max = longest later host run (default 5 s, pref #159)
                                                               # (after the intro); defaults are FULLSCREEN.md's
    "overlays": [{"t0": 4.0, "t1": 9.0, "png": "ov/stat.png"}]}  # drawn OVER the host (full-frame transparent PNGs,
                                                                   # path relative to cuts.json), 0.45 s fade in, 0.3 s out
@@ -222,7 +222,7 @@ def check(c, length):
           f"median clip {statistics.median(durs):.1f} s, median gap {statistics.median(gaps) if gaps else 0:.1f} s, "
           f"longest b-roll run {max(gaps + edge):.1f} s")
     first = segs[0]
-    lo, hi = c.get("rules", {}).get("intro", [25, 35])  # a style may set its own hook length (good-steward: 4-6 s, pref #90)
+    lo, hi = c.get("rules", {}).get("intro", [2, 4])  # pref #159: 2-4 s host hook by default; a host style sets its own (good-steward 4-6 s)
     if first["start"] > 0.5 / FPS or not lo <= first["end"] <= hi:
         bad.append(f"intro: the video opens on the host (frame 0) and stays on it for {lo:g}-{hi:g} s, "
                    f"got {ts(first['start'])}-{ts(first['end'])} (pref #55, or the style's rules.intro)")
@@ -246,7 +246,10 @@ def check(c, length):
     short = sum(d <= 4 for d in durs) / max(1, len(durs))
     print(f"short <=4 s {short:.0%}, medium 5-12 s {sum(4 < d <= 12 for d in durs) / max(1, len(durs)):.0%}, "
           f"long >=15 s {sum(d >= 15 for d in durs) / max(1, len(durs)):.0%}")
-    sh, pm = R.get("share", [0.13, 0.28]), R.get("per_min", [1.2, 2.1])
+    hm = R.get("host_max", 5.0)  # pref #159: no host run after the hook longer than 4-5 s (a host style sets its own)
+    for s in rest:
+        if s["end"] - s["start"] > hm + 0.01: bad.append(f"host run {ts(s['start'])}-{ts(s['end'])} is {s['end'] - s['start']:.1f} s (max {hm:g} s, pref #159)")
+    sh, pm = R.get("share", [0.03, 0.28]), R.get("per_min", [1.2, 2.1])
     if rlen >= 90 and not sh[0] <= share <= sh[1]: bad.append(f"host share after the intro {share:.0%} (rule {sh[0]:.0%}-{sh[1]:.0%})")
     if rlen >= 180 and not pm[0] <= per_min <= pm[1]: bad.append(f"{per_min:.2f} host cuts/min (rule {pm[0]}-{pm[1]})")
     runs = [(segs[0]["start"], 0.0)] + [(b["start"] - a["end"], a["end"]) for a, b in zip(segs, segs[1:])] + [(length - segs[-1]["end"], segs[-1]["end"])]

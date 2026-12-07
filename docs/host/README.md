@@ -1,5 +1,11 @@
 # Talking-head host on any style
 
+
+> **Faceless styles with a host take (owner pref #159, 2026-12-07):** the host is a short accent: a 2-4 s hook on
+> frame 0, then every later host run at most 4-5 s (end it on a jump cut in range); footage/graphics carry the rest.
+> `host.py check` enforces it by default (`rules.intro` [2, 4], `rules.host_max` 5); host-led styles (good-steward,
+> wonny, steve-talks-food) set their own `rules` in cuts.json.
+
 The owner can upload their own talking-head video and have it edited into any style (registry or skill). The host
 video's audio is the voiceover; the style video is made over that audio exactly as usual, then the host picture goes
 on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER.md).
