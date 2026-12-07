@@ -667,3 +667,9 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
   and webShot `{ file }` decodes on first draw, so a worker holds only its own range's pages.
 - Sourcing benchmark (same 95 searches + 76 clips): old yt-dlp way 378 s search + 387 s clips, 63/76 clips (13 bot-walled);
   GrowFaceless 184 s search (-51 %) + 665 s clips (+72 %, median 129 s a clip in the API queue), 76/76 clips.
+- v2 with host (pref #160, 2026-12-07): host cut on a pod from the WeTransfer raw (j_992f7e5963ed42bf, 5 min) to the exact
+  voice timeline (v3/host/mkkeep.py), 38 host runs (2 s hook, 3-5 s), b-roll split <= 4.5 s with 94 alternate real shots
+  from 5 parallel GrowFaceless subagents. Final j_19e83027d0dc46de (14.6 GPU min, $0.23), Drive 1hcSqRo8r5P6_DwkPu7FHt-QOVtPInZaP.
+- Host flash lessons: host edges must be whole frames and every b-roll cut sits 0.4 s INSIDE a host window (a host a
+  frame late otherwise shows one frame of the next hidden shot); host ends never on a host jump cut. The single-pass
+  compose + failed flicker scan retried for ~2 h (j_a8f92dbc64ef40eb); compose now runs in parallel chunks (~2 min).
