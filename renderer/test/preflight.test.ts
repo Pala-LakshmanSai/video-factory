@@ -120,6 +120,15 @@ test("fetch list: expired signed links fail, soon-expiring ones warn, plain page
 	assert.match(r.warns[0], /F03\.mp4 expires in 30 min/);
 });
 
+test("pictures and clips edit.js names must ship or be fetched (a job that kept only the .json sidecars)", () => {
+	const d = tmp();
+	const e = put(d, "job/edit.js", "shot('vid/p_bowl.mp4'); shot(\"img/a.png\"); shot('assets/clips/F01.mp4');\n");
+	const a = put(d, "job/assets/img/a.png", "x");
+	const errs = P.missingRefs([["job/job/edit.js", e], ["job/job/assets/img/a.png", a]], new Set(["F01.mp4"]));
+	assert.equal(errs.length, 1);
+	assert.match(errs[0], /names 1 picture\/clip file\(s\).*vid\/p_bowl\.mp4/);
+});
+
 test("files the job's JSON names must ship or be fetched", () => {
 	const d = tmp();
 	const picks = put(d, "job/picks.json", JSON.stringify({ F01: { f: "F01.mp4", src: 3.2 }, F02: { f: "F02.mp4" }, P01: { f: "P01.jpg" } }));
