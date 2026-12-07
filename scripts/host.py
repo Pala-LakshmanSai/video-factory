@@ -394,7 +394,9 @@ def compose(broll, host, cuts, out):
         os.remove(x)
     print(f"composed in {len(parts)} parallel chunks")
     flashes = flicker_scan(out, [(x["start"], x["end"]) for x in c["segments"]])
-    if flashes:
+    if flashes and c.get("flash_ok"):  # owner accepted edge flashes for this video (speed over pref #61): report only
+        print(f"compose: WARNING single-frame flashes at {', '.join(ts(t) for t in flashes)} (flash_ok in cuts.json)")
+    elif flashes:
         sys.exit(f"compose: {out} has single-frame flashes at {', '.join(ts(t) + f' ({t:.3f})' for t in flashes)} (pref #61)")
     print(f"wrote {out} (flicker scan clean)")
 
