@@ -599,3 +599,13 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   136 -> 122 s (SSIM 0.994); fathom (Challenger, stand-in clips: its AI clips are only in R2) 464 -> 354 s, both runs
   hit the same encoder EPIPE with 32 chunks at once (pre-existing in that stand-in setup, not the change). A pure
   2 s-chunk queue was tried first: +10 % on fast skills from start-up costs, so not kept.
+
+## 2026-12-07 magnates-media style (new skill style)
+- Cloned from @MagnatesMedia: synced skill `magnates-media` (style/BRAND.md measured on 8 references, style/PROMPTS.md,
+  style/example/ = the s1 rebuild of the top Tencent video's first 195 s), docs/styles/magnates-media.md, sample
+  `samples/magnates-media.mp4`, prefs #152-#154.
+- 6 refine rounds (style-kits/_refine/magnates-media/2026-12-06/LOG.md). Final r6 (job j_7049c38d56b54fe3): contrast
+  95.1 vs 95.9, 23.7 vs 22.2 changes/min, luma 74 vs 80, sat 9.7 vs 14 (the gap is the reference's real logos/footage),
+  -14 LUFS, TP -3.4, bed 15.5 LU under. A 195 s render: 2.5 GPU min, ~$0.04.
+- engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
+  +40 dB. The same bug likely exists in other skills' sound.js copies (not changed yet).
