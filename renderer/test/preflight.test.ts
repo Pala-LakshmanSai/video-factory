@@ -70,6 +70,11 @@ test("load test: edit.js build() gives the style cut times; a missing local file
 	r = await P.loadTest([["job/job/edit.js", pkg]], null);
 	assert.deepEqual(r.errs, []);
 	assert.match(r.notes[0], /package @napi-rs\/not-installed-here is not installed/);
+	const d5 = tmp(); // fathom's edit requires the engine's node_modules by path; the pod's npm install fills it
+	const abs = put(d5, "job/edit.js", "require(__dirname + '/../engine/node_modules/@napi-rs/canvas');\n");
+	r = await P.loadTest([["job/job/edit.js", abs]], null);
+	assert.deepEqual(r.errs, []);
+	assert.match(r.notes[0], /package @napi-rs\/canvas is not installed/);
 	const d4 = tmp(); // a clip the pod fetches (inside-the-ranks-usa's fetch.json) is not an error here
 	const pod = put(d4, "job/edit.js", "throw new Error('foot: no asset F01');\n");
 	r = await P.loadTest([["job/job/edit.js", pod]], null, new Set(["F01.mp4"]));

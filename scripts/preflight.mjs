@@ -103,7 +103,8 @@ export async function loadTest(entries, skillDir, fetched = new Set()) {
 			if (o.cuts) edits.push({ rel, cuts: o.cuts, duration: o.duration });
 		} else {
 			const msg = bad ? JSON.parse(bad[1]).message : r.stderr || r.stdout;
-			const pkg = msg.match(/Cannot find module '([^'./][^']*)'/)?.[1];
+			// a bare package name, or an engine/node_modules path the pod's npm install fills (fathom's edit.js)
+			const pkg = msg.match(/Cannot find module '(?:[^']*\/node_modules\/)?((?:@[^/']+\/)?[^'./][^/']*)/)?.[1];
 			// footage the pod downloads itself (fetch.json/links.json) is not here yet: not an error
 			const pod = [...fetched].find((f) => msg.includes(f) || msg.includes(f.replace(/\.[^.]+$/, "")));
 			if (pod) notes.push(`${rel}: load test skipped, it needs ${pod}, which the pod fetches (fetch.json/links.json)`);
