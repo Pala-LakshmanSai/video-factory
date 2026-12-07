@@ -625,3 +625,10 @@ jobs/maine-court/credits_photos.txt), final in ~/Downloads, sent to Sujal on Dis
 through a pass-through footage bundle (jobs/maine-court-deliver) on the fixed image: Drive 1tFv_aaqnenzuGZwOgp--HB2fQx-AhILB.
 bundle.sh now also copies splice_map.json, words.json and clips.json. The Drive MCP refuses 512 MB uploads by reference:
 deliver big finals through a pass-through footage job.
+
+**inside-the-ranks-usa host video "The First U.S. Military Execution in 65 Years" (2026-12-07, 27:07, full-screen host,
+job folder jobs/itr-host1):** final j_67500b40384c445a (28.6 GPU min, $0.46), Drive 1c54VWxpJQpPeFn3ftzEljVjKJS6eb6zT;
+final kept on KIOXIA (internal disk full, owner OK). Failed tries: j_ae60945c86ef4ae4 (itr.js syntax error from an engine
+edit), j_fbc52428763c488a (one DVIDS fetch failed; then a bundle without `--host` rendered black host holds),
+j_0e6c4e1196ae413a and j_f1053eb9d01545e4 (`host.py compose` flash check: host out-points between frames, then one source
+clip cutting 0.3 s after a host out-point). Fixes in the skill's Lessons and style/example/run.sh (fetch retry).

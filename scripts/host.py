@@ -12,10 +12,12 @@ cuts.json:
    "corner": {"pos": "br", "w": 0.30},                        # corner mode only (defaults shown)
    "face": [0.47, 0.41],                                      # full mode: the host's eyes (fraction of the frame)
    "segments": [{"start": 12.3, "end": 18.1, "tier": "2 pivot", "line": "Which brings us to..."}],
-   "camera": "static", "scale": 1.03,                         # optional: one locked framing, no moves (styles whose
+   "camera": "static", "scale": 1.03,                         # default: one locked framing, no moves (owner 2026-12-07:
+                                                              # the host never shakes); "camera": "moves" opts in to the
+                                                              # old eased two-camera edit. Styles whose
                                                               # reference never zooms); a segment's own "scale" = a hard
                                                               # punch-in for that run (wonny: close ~1.25 on ~10 % of runs)
-                                                              # reference never zooms, e.g. good-steward); default two-camera
+                                                              # reference never zooms, e.g. good-steward)
    "rules": {"share": [0.2, 0.3], "per_min": [3.0, 5.0], "min_gap": 1.5, "max_run": 75, "intro": [8, 12]},  # optional style pacing; intro = host hook length (default 25-35 s)
                                                               # (after the intro); defaults are FULLSCREEN.md's
    "overlays": [{"t0": 4.0, "t1": 9.0, "png": "ov/stat.png"}]}  # drawn OVER the host (full-frame transparent PNGs,
@@ -144,6 +146,12 @@ def zoom_at(moves, t):
 def camera(moves, t0, face):
     """ffmpeg perspective filter (sub-pixel, so a slow push never shimmers) following cam_plan moves; the window keeps
     the eyes centred and on 36 % of its height as far as the frame allows. Cuts land on whole frames."""
+    if all(z0 == z1 == moves[0][2] for _, _, z0, z1 in moves):  # locked framing: a fixed integer crop + scale, no
+        z = moves[0][2]                                         # per-frame warp (owner 2026-12-07: the host never shakes)
+        cw, ch = round(W / z / 2) * 2, round(H / z / 2) * 2
+        x = min(max(0, round(face[0] * W - cw / 2)), W - cw)
+        y = min(max(0, round(face[1] * H - 0.36 * ch)), H - ch)
+        return f"crop={cw}:{ch}:{x}:{y},scale={W}:{H}:flags=lanczos,setsar=1"
     T = f"({t0:.4f}+(in-1)/{FPS})"  # perspective counts input frames from 1
     term = lambda a, b, z0, z1: (f"+{z1 - z0:.4f}*gte({T},{(round(a * FPS) - 0.5) / FPS:.4f})" if b <= a else
                                  f"+{z1 - z0:.4f}*(0.5-0.5*cos(PI*clip(({T}-{a:.4f})/{b - a:.4f},0,1)))")
@@ -162,7 +170,7 @@ def full_look(c, n, s):
 def plan_of(c, n, s, tags, off=0.0):
     """cam_plan for segment n (style timeline); tags hold host-timeline joins (+ jump visibility) and sentence starts.
     Without measured jumps every join counts as visible."""
-    if c.get("camera") == "static":
+    if c.get("camera", "static") != "moves":  # locked by default (owner 2026-12-07: no host shake in any style); "moves" opts in
         z = float(s.get("scale", c.get("scale", WIDE)))  # per-segment framing: a hard punch-in between host runs (wonny)
         return [(s["start"], s["start"], z, z)]
     tags = tags or {}
@@ -553,23 +561,45 @@ def jumps(path, joins):
 
 def cut(raw, edl, out):
     """Clean host video: the kept pieces hard-cut together (whole frames, so audio, video and tags agree). Tags the
-    joins, how visible each jump is (jumps) and the sentence starts."""
+    joins, how visible each jump is (jumps) and the sentence starts. Each piece is cut by its own seeking ffmpeg in
+    parallel (one filter graph of every piece decoded the whole take per piece: ~7 h for 500 pieces) and the audio is
+    sliced with numpy on the same frame-rounded bounds (6 ms fades: no clicks at the joins)."""
+    import shutil, tempfile, numpy as np
+    from concurrent.futures import ThreadPoolExecutor
     e = json.load(open(edl))
     e["keep"] = keep = [[a, a + round((b - a) * FPS) / FPS] for a, b in e["keep"]]
-    fg, cat = [], ""
-    for n, (a, b) in enumerate(keep):
-        f = min(0.006, (b - a) / 4)  # tiny audio fades: no clicks at the joins
-        k = round((b - a) * FPS)
-        fg.append(f"[0:v]trim=start={a:.4f}:end={a + (k + 2) / FPS:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS[v{n}];"
-                  f"[0:a]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d={f},afade=t=out:st={b - a - f:.4f}:d={f}[a{n}]")
-        cat += f"[v{n}][a{n}]"
-    script = ";".join(fg) + f";{cat}concat=n={len(keep)}:v=1:a=1[v][a]"
-    fgf, tmp = out + ".filter.txt", out + ".tmp.mp4"
-    open(fgf, "w").write(script)
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", raw, "-filter_complex_script", fgf, "-map", "[v]", "-map", "[a]",
-                    "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p",
-                    "-threads", os.environ.get("VF_THREADS", "0"), "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", tmp], check=True)
-    os.remove(fgf)
+    tmpd = tempfile.mkdtemp(prefix="hostcut", dir=os.path.dirname(os.path.abspath(out)))
+
+    def piece(n):
+        a, b = keep[n]
+        k, s0 = round((b - a) * FPS), max(0, a - 2)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s0:.4f}", "-i", raw, "-an",
+                        "-vf", f"trim=start={a - s0:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS"
+                        + (f",scale=-2:{os.environ['HOST_HEIGHT']}:flags=lanczos" if os.environ.get("HOST_HEIGHT") else ""),
+                        "-frames:v", str(k), "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18",
+                        "-pix_fmt", "yuv420p", "-threads", "2", f"{tmpd}/p{n:05d}.mp4"], check=True)
+    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as ex:
+        list(ex.map(piece, range(len(keep))))
+    open(f"{tmpd}/list.txt", "w").write("".join(f"file 'p{n:05d}.mp4'\n" for n in range(len(keep))))
+    SR = 48000
+    x = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", raw, "-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"],
+                                     capture_output=True, check=True).stdout, np.int16).astype(np.float32)
+    f = int(0.006 * SR)
+    ramp, parts = np.linspace(0, 1, f, dtype=np.float32), []
+    for a, b in keep:
+        n, i = round((b - a) * FPS) * SR // FPS, int(round(a * SR))
+        s = np.pad(x[i:i + n].copy(), (0, max(0, n - len(x[i:i + n]))))
+        s[:f] *= ramp
+        s[-f:] *= ramp[::-1]
+        parts.append(s)
+    import wave
+    with wave.open(f"{tmpd}/a.wav", "wb") as w:
+        w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR)
+        w.writeframes(np.concatenate(parts).clip(-32768, 32767).astype(np.int16).tobytes())
+    tmp = out + ".tmp.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", f"{tmpd}/list.txt", "-i", f"{tmpd}/a.wav",
+                    "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-movflags", "+faststart", tmp], check=True)
+    shutil.rmtree(tmpd)
     joins = [round(j, 3) for j in keep_joins(keep)]
     jv = jumps(tmp, joins)
     tag = json.dumps({"joins": joins, "jumps": jv, "visible": [int(x >= JUMP) for x in jv], "beats": edl_beats(e)}, separators=(",", ":"))

@@ -127,7 +127,11 @@ Cut away from the host back to B-roll **immediately** when the script transition
 * **100% Full-Screen Cutaway:** The talking-head A-roll always replaces the B-roll across the full 16:9 frame.
 * **Strictly NO Picture-in-Picture (PiP), NO corner webcam boxes, and NO split-screen** with the host.
 
-### Framing & Camera (owner rule 2026-12-02, pref #62: static two-camera look, smooth moves)
+### Framing & Camera (owner 2026-12-07: the host never shakes; replaces pref #62)
+**Now:** every host run is one locked framing (fixed crop + scale, `"camera": "static"`, host.py's default); no eased
+zooms or push-ins. The old two-camera edit below runs only with `"camera": "moves"` in cuts.json.
+
+#### Old two-camera edit (opt-in only)
 Shot like a high-budget two-camera interview: the host is **locked off** almost all the time on one of two framings,
 and every change between them is a **smooth eased zoom** (cosine ease, sub-pixel), never a hard zoom cut, dissolve or
 blend. `host.py` (cam_plan + camera) plans and renders it by itself:
