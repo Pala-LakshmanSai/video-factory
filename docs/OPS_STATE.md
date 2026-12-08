@@ -616,6 +616,10 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
   only, no glitch/leak/whip/zoom/bars or their SFX, ~10-15 changes/min). Skill SKILL.md, GRAMMAR.md and style/example
   updated (example = the calm 3D s1 edit). Re-render j_a5fa4ef246e94560 (Drive 1m6-tAbaOyee3Zf_NccNlp5DrldpzhrI1,
   $0.13); samples/magnates-media.mp4 replaced. Work folder /Volumes/KIOXIA/magnates-media-work (s1, b10, smp10).
+- 2026-12-08 retention pass (owner: "best for retention and AVD, quiet bed, few transitions"): pref #191. Cold-open
+  dead air trimmed (2.68 s, `DT` warp in edit/cues), eye insert dropped, cream wordmark, readable articles (w 1660),
+  people under the app section from its start, scrims behind keywords, bed -34.5 LUFS (~20 LU under), effects -2 dB.
+  j_78e2275f7a754b41 (Drive 11ysipUPM5osIPqNBhRf99-goZ4eid54_, $0.28, 192.3 s); sample replaced (smp11).
 - engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
   +40 dB. Ported the same fix to inside-the-ranks-usa and washington-minutes (the only other skills that gain cues
   one by one; the rest measure whole buses). Checked on maine-court's cues (pod remix + mixstats): the effects stem went
