@@ -697,3 +697,20 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
   Preflight 4abb243: the edit.js clip check covers clips only and skips comments.
 - Pref #164 (any YouTube, transformed) now also covers inside-the-ranks-usa (#167) and the-ruling-room (#168); their
   style/source.json switched to cc_first_then_any. vf-source/secrets/contact.txt added (synced).
+
+## 2026-12-08 Speed fixes: shared chunk cache in every engine, 16-vCPU GPU pods, npm cache in the image
+- Found: only inside-the-ranks-usa's engine used the chunk cache; the other 20 had their own uncached chunk pool (and
+  most printed no VF_PROGRESS). Per-video closures made edits unkeyable (toyautopsy 0/45 chunks, fathom 23/45).
+- Fixed (7f34aca, skills synced, pref #169): all 21 engines hand their chunk loop to `H.renderChunks` (one retry per
+  chunk); vf-chunks keys a function/instance without `_vf` by its source + the bundle's `.vf/files.json` sha, so an
+  unchanged bundle reuses every chunk on any pod. Verified on RunPod, byte-identical previews: toyautopsy
+  j_e65429d85c014db4 -> j_7e0c05117422431c, fathom j_36b36326d946494e (cold, render->preview 224 s) -> j_5d9e7729504642cc
+  (fresh pod, 52 s). Fathom render alone is ~97 s cold at any chunk length (2/6/10 s measured, j stage diag).
+- A fresh pod's `npm install` (@napi-rs/canvas) took ~2 min of a 144 s toyautopsy stage: the image now carries an npm
+  cache (prefer-offline) -> 0 s. Image 2e24908d (b62c18f, a98c761), Worker eb4e733a.
+- GPU pods gave commands ~7 cores (minVCPUPerGPU 8; a talking-head clean ran 74 min and failed twice): the selector
+  now tries the first GPU attempt at 16 vCPUs with its best 4 types first (`withWideGpu`). Check j_d823e9fe82aa46f6:
+  RTX 4090 pod, nproc 14.
+- Preview stills: mjpeg `-threads 1` (frame-thread init failed on a 192-vCPU host, j_06a39ad30fe54c92).
+- Still open: RunPod account limit 64 concurrent CPU vCPUs (a second job at once falls back to a GPU pod; owner's
+  plan); a pod waiting in preview_ready bills until approve (j_5d9e7729504642cc cost $0.25 waiting ~15 min).
