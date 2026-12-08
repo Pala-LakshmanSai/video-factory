@@ -714,3 +714,12 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
 - Preview stills: mjpeg `-threads 1` (frame-thread init failed on a 192-vCPU host, j_06a39ad30fe54c92).
 - Still open: RunPod account limit 64 concurrent CPU vCPUs (a second job at once falls back to a GPU pod; owner's
   plan); a pod waiting in preview_ready bills until approve (j_5d9e7729504642cc cost $0.25 waiting ~15 min).
+
+## 2026-12-08 doom-1207 "The World Isn't Ready for Avengers: Doomsday" (doomsday, owner talking-head, full screen)
+- Final j_0d9bc653dbbe43be (11.4 GPU min, $0.18), 14:04, flash scan clean, A/V 0 ms. Five failed rounds taught the
+  host-edge rules for skill styles with a talking head (compose flash scan = two picture cuts < 0.4 s near a host edge):
+  (1) never move a shot's in-point back to start it earlier: picks start on a source cut, so that cut lands on the host
+  out; (2) source cuts the catalog missed and whip pans right after a host out flash too: decode the source there;
+  (3) a full-frame card starting < 0.45 s after a host out flashes, even on the exact frame: start it 0.5 s under the
+  host; (4) a host out exactly on a host jump cut can flash: keep it >= 0.5 s clear. Checker: jobs/doom-1207/flashcheck.py.
+- wait_job of a failed job keeps only the stack tail: poll every ~1 min while it retries to read the real error.
