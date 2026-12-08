@@ -40,6 +40,9 @@ the voice (inserted pauses, a trimmed head) still lands lip-sync.
 import json, math, os, re, statistics, subprocess, sys
 
 W, H, FPS = 1920, 1080, 30
+# pods export VF_THREADS (the container's vCPUs); os.cpu_count() reads the host machine (128 on RunPod) and oversubscribed
+# 4K decodes get OOM-killed
+CPUS = int(os.environ.get("VF_THREADS") or os.cpu_count() or 4)
 SAFE = 96  # owner layout rule: everything >= 96 px inside the frame
 GAP = 0.5  # no host in/out point closer than this to a jump cut (unless exactly on it): flicker
 MIN_PIECE = 0.8  # clean stage: no kept piece shorter than this between two joins (two jump cuts in a row)
@@ -343,7 +346,7 @@ def compose(broll, host, cuts, out, fix=False):
     base = os.path.dirname(os.path.abspath(cuts))
     segs, ovs = c["segments"], c.get("overlays", [])
     length = probe(broll)[2]
-    n = max(1, min(int(os.environ.get("HOST_CHUNKS", "0")) or (os.cpu_count() or 4) // 4, len(segs)))
+    n = max(1, min(int(os.environ.get("HOST_CHUNKS", "0")) or CPUS // 4, len(segs)))
     cand = [round((x["end"] + y["start"]) / 2 * FPS) / FPS for x, y in zip(segs, segs[1:])]
     cand = [t for t in cand if not any(o["t0"] - 0.5 < t < o["t1"] + 0.5 for o in ovs)]
     bounds = sorted({min(cand, key=lambda t: abs(t - length * k / n)) for k in range(1, n)}) if cand and n > 1 else []
@@ -384,7 +387,7 @@ def compose(broll, host, cuts, out, fix=False):
         po = f"{out}.{k}.mp4"
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, *filter_script(fgf), "-map", f"[{last}]",
                         "-frames:v", str(round(ce * FPS) - round(cs * FPS)), "-an", "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"),
-                        "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", str(max(1, (os.cpu_count() or 4) // len(edges[1:]))), po], check=True)
+                        "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", str(max(1, CPUS // len(edges[1:]))), po], check=True)
         os.remove(fgf)
         return po
     from concurrent.futures import ThreadPoolExecutor
@@ -543,7 +546,7 @@ def scan_windows(path, windows, big=6.0, short=0.4, edges=False):
                     if inside and 1.5 / FPS < abs(x - edge) < short:
                         out.append((x, edge))
         return out
-    with ThreadPoolExecutor(max(1, min(len(windows), (os.cpu_count() or 4)))) as ex:
+    with ThreadPoolExecutor(max(1, min(len(windows), CPUS))) as ex:
         res = sorted({p for r in ex.map(one, windows) for p in r})
     return res
 
@@ -587,7 +590,7 @@ def transcribe_chunks(raw, chunks, work):
     # Same model, same settings, same per-chunk transcripts: the chunks only run in parallel workers (each short chunk
     # is padded to whisper's 30 s window, so one sequential process over ~200 chunks took ~45 min of a 15 min take).
     from concurrent.futures import ThreadPoolExecutor
-    cpus = int(os.environ.get("VF_THREADS") or os.cpu_count() or 8)
+    cpus = CPUS
     nw = max(1, min(int(os.environ.get("WHISPER_WORKERS", 0)) or cpus // 4, len(files), 4))  # <= 4: each worker holds the model (VRAM)
     def run(group):
         args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-t", str(max(2, cpus // nw))]
@@ -743,7 +746,7 @@ def cut(raw, edl, out):
                         + (f",scale=-2:{os.environ['HOST_HEIGHT']}:flags=lanczos" if os.environ.get("HOST_HEIGHT") else ""),
                         "-frames:v", str(k), "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18",
                         "-pix_fmt", "yuv420p", "-threads", "2", f"{tmpd}/p{n:05d}.mp4"], check=True)
-    with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as ex:
+    with ThreadPoolExecutor(max(2, CPUS // 2)) as ex:
         list(ex.map(piece, range(len(keep))))
     open(f"{tmpd}/list.txt", "w").write("".join(f"file 'p{n:05d}.mp4'\n" for n in range(len(keep))))
     SR = 48000

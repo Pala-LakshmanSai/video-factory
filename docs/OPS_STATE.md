@@ -777,3 +777,16 @@ Sample s1 (Apollo 13 video, first 195 s) renders: j_111251e5e8c34d1c failed $0.0
 j_fddc914dc7d444c5 $0.07, j_c4e7439a0bf44a7b $0.08, j_28a3c26e545440d7 $0.10, j_2fea5580464440e3 $0.11 (final).
 Stages and study ~$3.7 (the GrowFaceless reference-download attempt alone ~$1.6). Kie: 6 CG stills + 3 Suno beds
 ~$0.55. Total ~$4.7. No control-plane change (skill styles are not listed in styles.ts / mcp.ts).
+
+## 2026-12-08 wendover-host-1 (Amazon Prime 60+ take, 4K HEVC 29:16, 4.6 GB)
+- A 4.6 GB single-PUT upload from the Mac failed 4 runs in a row ("fetch failed"); byte-split it (`split -b 1900m`,
+  sha256 checked) and `cat` the parts on the pod. Drive served the file to pods once, then returned an empty HTML page
+  (per-file download limit) - don't count on pods pulling big Drive files twice.
+- `host.py cut` on a 4K take keeps 4K at CRF 18: the 28-min host.mp4 was too big to return (R2 single PUT cap 5 GiB).
+  Cut with `HOST_HEIGHT=1440` (2.45 GB; final is 1080p, static framing).
+- `host.py` sized its pools from os.cpu_count() = the RunPod host's 128 CPUs: 64 parallel 4K decodes got OOM-killed.
+  Now uses VF_THREADS (the pod's vCPUs).
+- A warm pod reused after a task that returned edl.json ran the next task without edl.json in the job folder (returns
+  are deleted after upload, the bundle cache still counted it): ship such inputs via `--with` and don't `--get` them.
+- The clean stage misses retakes inside one whisper chunk (16 here: reworded restarts, repeats > 10 words); scan
+  words.json for repeated 4-grams within 40 words and edit `keep` before cutting (pref #192).
