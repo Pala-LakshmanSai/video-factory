@@ -228,7 +228,8 @@ export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = n
 	const voice = vdir ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : "";
 	const b = stageBundle({
 		job, only: null, skillDir: vdir, withs, skill: vdir ? voiceSkill : "host", returns: ["host.mp4", "edl.json", ...(vdir ? ["voice"] : [])],
-		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; ${wrap}python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`],
+		// HOST_HEIGHT 1440: a 4K 30-min take cut at CRF 18 passes R2 5 GiB single-PUT cap (wv-skincare, 2026-12-08)
+		cmd: ["bash", "-c", `set -e; export HOST_HEIGHT="\${HOST_HEIGHT:-1440}" WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; ${wrap}python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`],
 	});
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;
