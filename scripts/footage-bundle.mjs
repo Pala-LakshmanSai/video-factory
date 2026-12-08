@@ -209,11 +209,18 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = null, skillsRoot = join(homedir(), ".claude/skills") }) {
 	if (!["tight", "medium", "loose"].includes(pacing)) throw new Error(`pacing must be tight, medium or loose (got "${pacing}")`);
 	const model = WHISPER();
-	const withs = [`${resolve(video)}=in/${basename(video)}`, `${join(repo, "scripts", "host.py")}=host.py`];
+	// a URL (e.g. a Google Drive share link) is fetched by the pod: a multi-GB take uploaded from the Mac in one PUT
+	// can die with ECONNRESET (wv-skincare, 4.8 GB, 2026-12-08)
+	const drive = /drive\.google\.com\/file\/d\/([\w-]+)/.exec(video)?.[1];
+	const url = drive ? `https://drive.usercontent.google.com/download?id=${drive}&export=download&confirm=t` : /^https?:\/\//.test(video) ? video : null;
+	const withs = [...(url ? [] : [`${resolve(video)}=in/${basename(video)}`]), `${join(repo, "scripts", "host.py")}=host.py`];
 	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
 	const prev = join(resolve(job), "edl.json"); // a re-clean of the same take reuses its chunk transcripts
 	if (existsSync(prev)) withs.push(`${prev}=prev/edl.json`);
-	const raw = `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	// an audio-only voiceover (mp3/wav/m4a...) is cleaned the same way: the pod wraps it over a small black picture first
+	const audio = !url && /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(video);
+	const raw = url ? "take_in.mp4" : audio ? "raw.mp4" : `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	const wrap = url ? `curl -fsSL --retry 5 -o take_in.mp4 '${url.replace(/'/g, "")}'; ` : audio ? `ffmpeg -v error -y -f lavfi -i color=black:s=320x180:r=30 -i "$VF_BUNDLE/with/in/${basename(video)}" -map 0:v -map 1:a -shortest -c:v libx264 -preset ultrafast -c:a aac -b:a 256k raw.mp4; ` : "";
 	// --voice <skill>: the skill's voice timing runs in the same pod job on the fresh host.mp4 (one pod round trip and one
 	// 3 GB host download fewer); its files land in <job>/voice/ (voice.wav, words.json, lines.txt, ...).
 	const vdir = voiceSkill ? join(skillsRoot, voiceSkill === "doomsday" ? "gta" : voiceSkill) : null;
@@ -221,7 +228,7 @@ export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = n
 	const voice = vdir ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : "";
 	const b = stageBundle({
 		job, only: null, skillDir: vdir, withs, skill: vdir ? voiceSkill : "host", returns: ["host.mp4", "edl.json", ...(vdir ? ["voice"] : [])],
-		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`],
+		cmd: ["bash", "-c", `set -e; export WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; ${wrap}python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`],
 	});
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;
