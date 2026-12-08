@@ -8,7 +8,7 @@ import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
 import { B2_ASSET, b2, blobGc, blobRoute, footageBatch, styleCacheGet } from "./blobs";
 import { constantTimeEqual } from "./db";
 import { stageRoute } from "./stage";
-import { kieProxy, report, secretFile, usage } from "./usage";
+import { kieProxy, secretFile, timers, usage } from "./usage";
 
 const SHA = /^[0-9a-f]{64}$/;
 const ROOT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -227,14 +227,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		}
 		if (p === "/sync/timers" && req.method === "GET") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
-			const r = await report(db, Number(url.searchParams.get("days") ?? 30), String((e as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner"));
-			const name = new Map(r.people.map((x) => [x.id, x.name]));
-			return Response.json({
-				since: r.since,
-				now: r.now,
-				// a video has a timer mark or a final render; a folder with only pod steps is prep or a test
-				videos: r.projects.filter((x) => x.marked || x.renders.length).map((x) => ({ by: name.get(x.by) ?? x.by, folder: x.folder, title: x.renders[0]?.title ?? x.name, skill: x.skill, started: x.started, finished: x.finished, took_ms: x.took_ms, renders: x.renders.length, usd: x.total_usd })),
-			});
+			return Response.json(await timers(db, Number(url.searchParams.get("days") ?? 30), String((e as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner")));
 		}
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());

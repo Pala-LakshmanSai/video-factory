@@ -228,9 +228,9 @@ describe("what a team key may not do", () => {
 		await ins("r2", "done", "/home/va/jobs/titanic", t0 + 4 * h, t0 + 5 * h); // a re-render: finish moves
 		await ins("r3", "rendering", "/home/va/jobs/pfas", t0 + h, t0 + h); // no mark, still rendering
 		expect((await req("/sync/timers", {}, ro)).status).toBe(403);
-		const v = ((await (await req("/sync/timers")).json()) as { videos: { folder: string; by: string; started: number; finished: number | null; took_ms: number | null }[] }).videos;
+		const v = ((await (await req("/sync/timers")).json()) as { videos: { folder: string; by: string; started: number; finished: number | null; took_ms: number | null; status: string; test: boolean }[] }).videos;
 		expect(v.find((x) => x.folder === "titanic")).toMatchObject({ by: "Va", started: t0, finished: t0 + 5 * h, took_ms: 5 * h });
-		expect(v.find((x) => x.folder === "pfas")).toMatchObject({ started: t0 + h, finished: null, took_ms: null });
+		expect(v.find((x) => x.folder === "pfas")).toMatchObject({ started: t0 + h, finished: null, took_ms: null, status: "in_progress", test: false });
 		const job = (id: string, title: string, style: string, project: string | null, at: number) =>
 			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, created_by, project, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 'key:Va', ?, ?, ?)").bind(id, id, title, style, project, at, at + h).run();
 		await job("s0", "voice fathom titanic", "stage", "/home/va/jobs/titanic", t0 + h);
@@ -239,6 +239,10 @@ describe("what a team key may not do", () => {
 		const v2 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; started: number; took_ms: number | null }[] }).videos;
 		expect(v2.find((x) => x.folder === "titanic")!.started).toBe(t0 - 5 * h);
 		expect(v2.some((x) => x.folder === "scratch")).toBe(false); // pod steps only: not a video
+		await ins("smp", "preview_ready", "/home/va/jobs/smp", t0 - 30 * h, t0 - 30 * h); // left at its preview
+		await env.DB.prepare("UPDATE jobs SET title = 'Fathom style sample round 3' WHERE id = 'smp'").run();
+		const v3 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; status: string; test: boolean }[] }).videos;
+		expect(v3.find((x) => x.folder === "smp")).toMatchObject({ status: "stalled", test: true });
 	});
 	it("balances: real charges are the drops between snapshots; unpriced music shares its window's Kie drop", async () => {
 		const { priceFromBalance, report } = await import("../src/usage");

@@ -8,8 +8,9 @@ import { selectAndCreate } from "./selector";
 import { acquireGpu } from "./mcp";
 import { PendingCmdBusy, armFault } from "./faults";
 import { now, randomId } from "./db";
-import { report } from "./usage";
+import { report, timers } from "./usage";
 import { usagePage } from "./usage-page";
+import { timersPage } from "./timers-page";
 
 type Ctx = { Bindings: Env };
 export const adminApp = new Hono<Ctx>();
@@ -118,21 +119,21 @@ async function usageSession(c: { req: { header: (n: string) => string | undefine
 	const [exp, sig] = decodeURIComponent(m[1]).split("|");
 	return Number(exp) > now() && sig === (await hmac(c.env.COOKIE_ENCRYPTION_KEY, `usage|${exp}|${pwHash(c.env)}`));
 }
-const loginPage = (msg = "") => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Who made what - sign in</title>
+const loginPage = (msg = "", next = "/admin/usage") => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Who made what - sign in</title>
 <style>body{font:15px system-ui,sans-serif;background:#f6f7f9;display:grid;place-items:center;min-height:100vh;margin:0}form{background:#fff;border:1px solid #dfe3e8;border-radius:10px;padding:24px;width:300px}
 h1{font-size:18px;margin:0 0 14px}input{width:100%;box-sizing:border-box;padding:9px 10px;font:inherit;border:1px solid #c5cbd3;border-radius:6px;margin-bottom:12px}button{width:100%;padding:9px;font:inherit;font-weight:600;border:0;border-radius:6px;background:#1b1f24;color:#fff;cursor:pointer}.err{color:#b3261e;font-size:13px;margin:-4px 0 10px}</style>
-<form method=post action="/admin/usage/login"><h1>Who made what</h1>${msg ? `<div class=err>${esc(msg)}</div>` : ""}<input type=password name=password placeholder=Password autofocus required autocomplete=current-password><button>Open dashboard</button></form>`;
+<form method=post action="/admin/usage/login"><h1>Who made what</h1>${msg ? `<div class=err>${esc(msg)}</div>` : ""}<input type=hidden name=next value="${esc(next)}"><input type=password name=password placeholder=Password autofocus required autocomplete=current-password><button>Open dashboard</button></form>`;
 
 adminApp.post("/admin/usage/login", async (c) => {
 	if (!pwHash(c.env)) return c.html(loginPage("No dashboard password is set yet."), 503);
 	const form = await c.req.parseBody();
 	if (!(await passwordOk(c.env, String(form.password ?? "")))) {
 		await new Promise((r) => setTimeout(r, 800)); // slows guessing
-		return c.html(loginPage("Wrong password."), 401);
+		return c.html(loginPage("Wrong password.", String(form.next ?? "")), 401);
 	}
 	const exp = now() + 30 * 86400_000;
 	const v = `${exp}|${await hmac(c.env.COOKIE_ENCRYPTION_KEY, `usage|${exp}|${pwHash(c.env)}`)}`;
-	return new Response(null, { status: 303, headers: { Location: "/admin/usage", "Set-Cookie": `${USAGE_COOKIE}=${encodeURIComponent(v)}; Path=/admin/usage; HttpOnly; Secure; SameSite=Strict; Max-Age=${30 * 86400}` } });
+	return new Response(null, { status: 303, headers: { Location: String(form.next) === "/admin/usage/timers" ? "/admin/usage/timers" : "/admin/usage", "Set-Cookie": `${USAGE_COOKIE}=${encodeURIComponent(v)}; Path=/admin/usage; HttpOnly; Secure; SameSite=Strict; Max-Age=${30 * 86400}` } });
 });
 
 adminApp.get("/admin/usage/logout", () => new Response(null, { status: 303, headers: { Location: "/admin/usage", "Set-Cookie": `${USAGE_COOKIE}=; Path=/admin/usage; HttpOnly; Secure; SameSite=Strict; Max-Age=0` } }));
@@ -141,6 +142,17 @@ adminApp.get("/admin/usage", async (c) => {
 	if (!(await usageSession(c))) return c.html(loginPage(), 401);
 	const days = [1, 7, 30, 90].includes(Number(c.req.query("days"))) ? Number(c.req.query("days")) : 7;
 	return c.html(usagePage(await report(c.env.DB, days, String((c.env as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner")), days));
+});
+
+// Live video timers: the page polls the JSON every 30 s (src/timers-page.ts).
+const tDays = (q?: string) => ([7, 30, 90].includes(Number(q)) ? Number(q) : 30);
+adminApp.get("/admin/usage/timers", async (c) => {
+	if (!(await usageSession(c))) return c.html(loginPage("", "/admin/usage/timers"), 401);
+	return c.html(timersPage(tDays(c.req.query("days"))));
+});
+adminApp.get("/admin/usage/timers.json", async (c) => {
+	if (!(await usageSession(c))) return c.json({ error: "sign in" }, 401);
+	return c.json(await timers(c.env.DB, tDays(c.req.query("days")), String((c.env as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner")), 200, { "Cache-Control": "no-store" });
 });
 
 adminApp.post("/admin/fault", async (c) => {

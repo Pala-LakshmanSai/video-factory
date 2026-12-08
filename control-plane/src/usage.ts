@@ -147,6 +147,11 @@ export function timer(started: number, renders: { at: number; state: string; don
 	return { started, finished, took_ms: finished == null ? null : finished - started };
 }
 
+/** A style sample, probe, drill or other internal test, told by its title; kept apart from real videos in the timers. */
+export const isTest = (title: string) => /\b(sample|test|probe|drill|requal|qual|dummy|internal|cachefix|speed-upgrade)\b/i.test(title);
+/** A video not finished and with no activity for 24 h was dropped or left at its preview. */
+export const STALL_MS = 24 * 3600_000;
+
 /** Everything the dashboard shows. The unit is a project: one job folder with its final renders, the pod steps run
  *  for it and the AI pictures, clips and music made in it. A render from before renders recorded their folder is
  *  matched by its title (the folder name in it), else to the only project of that skill busy in the 48 hours before it. */
@@ -268,5 +273,23 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 		},
 		people,
 		projects: list,
+	};
+}
+
+/** Every video's timer for `vf timers` and the live /admin/usage/timers page. A video has a timer mark or a final
+ *  render (a folder with only pod steps is prep or a test); samples and tests are flagged by title. */
+export async function timers(db: D1Database, days: number, ownerName = "Owner") {
+	const r = await report(db, days, ownerName);
+	const name = new Map(r.people.map((x) => [x.id, x.name]));
+	return {
+		since: r.since,
+		now: r.now,
+		videos: r.projects
+			.filter((x) => x.marked || x.renders.length)
+			.map((x) => {
+				const title = x.renders[0]?.title ?? x.name;
+				const status = x.finished != null ? "finished" : r.now - x.last > STALL_MS ? "stalled" : "in_progress";
+				return { by: name.get(x.by) ?? x.by, folder: x.folder, title, test: isTest(title), status, skill: x.skill, started: x.started, finished: x.finished, last: x.last, took_ms: x.took_ms, renders: x.renders.length, usd: x.total_usd, link: x.renders.find((y) => y.link)?.link ?? null };
+			}),
 	};
 }

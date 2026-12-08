@@ -1820,7 +1820,7 @@ async function usageCmd() {
 }
 
 // vf timer start <job folder> [--title "..."]   marks when a video was started (any key; the first mark wins).
-// vf timers [--days 30] [--by <name>]   owner only: every video, who made it, when it started and finished, how long it took.
+// vf timers [--days 30] [--by <name>] [--all]   owner only: every video, who made it, when it started and finished, how long it took.
 async function timerCmd(sub) {
 	if (sub === "start") {
 		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title"));
@@ -1834,12 +1834,16 @@ async function timerCmd(sub) {
 	const t = (ms) => (ms ? new Date(ms).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "-");
 	const dur = (ms) => { const m = Math.round(ms / 6e4); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : `${Math.floor(m / 60)}h ${m % 60}m`; };
 	const by = opt("--by")?.toLowerCase();
-	const vids = r.json.videos.filter((v) => !by || v.by.toLowerCase().includes(by)).sort((a, b) => b.started - a.started);
-	console.log(`videos since ${t(r.json.since)}: ${vids.length}`);
-	for (const v of vids)
-		console.log(`${v.by.padEnd(14)} ${(v.skill ?? "").padEnd(14)} started ${t(v.started).padEnd(17)} ${v.finished ? `finished ${t(v.finished).padEnd(17)} took ${dur(v.took_ms)}` : `in progress ${dur(r.json.now - v.started)}`}  ${v.title}`);
-	const done = vids.filter((v) => v.took_ms != null);
-	if (done.length) console.log(`\nfinished: ${done.length}, average ${dur(done.reduce((a, v) => a + v.took_ms, 0) / done.length)}`);
+	const all = r.json.videos.filter((v) => !by || v.by.toLowerCase().includes(by)).sort((a, b) => b.started - a.started);
+	const line = (v) => console.log(`${v.by.padEnd(16)} ${(v.skill ?? "").padEnd(16)} started ${t(v.started).padEnd(17)} ${v.status === "finished" ? `took ${dur(v.took_ms).padEnd(8)}` : v.status === "stalled" ? `stalled ${t(v.last)}` : `running ${dur(r.json.now - v.started)}`}  ${v.title}`);
+	const real = all.filter((v) => !v.test), tests = all.filter((v) => v.test);
+	const n = (s, xs = real) => xs.filter((v) => v.status === s).length;
+	console.log(`videos since ${t(r.json.since)}: ${real.length} (${n("finished")} finished, ${n("in_progress")} running, ${n("stalled")} stalled)`);
+	real.forEach(line);
+	const done = real.filter((v) => v.status === "finished");
+	if (done.length) console.log(`average time per finished video: ${dur(done.reduce((a, v) => a + v.took_ms, 0) / done.length)}`);
+	if (flag("--all")) console.log(`\nsamples and tests: ${tests.length}`), tests.forEach(line);
+	else if (tests.length) console.log(`(+${tests.length} style samples and tests hidden; --all shows them)`);
 }
 
 function samplesCmd() {
