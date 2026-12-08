@@ -727,3 +727,12 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
   (3) a full-frame card starting < 0.45 s after a host out flashes, even on the exact frame: start it 0.5 s under the
   host; (4) a host out exactly on a host jump cut can flash: keep it >= 0.5 s clear. Checker: jobs/doom-1207/flashcheck.py.
 - wait_job of a failed job keeps only the stack tail: poll every ~1 min while it retries to read the real error.
+
+## 2026-12-08 englishman-in-new-york style (new skill style, channel clone)
+Skill `~/.claude/skills/englishman-in-new-york` (synced), doc docs/styles/englishman-in-new-york.md, sample
+samples/englishman-in-new-york.mp4. Host-led commentary on the owner's own take: chyron/kicker/handle/name-tag furniture on
+host shots, CC/PD soundbites 15-30 s with sound (pref #179), window over a code-drawn flag set, cuts/dissolve/push/wash/flash,
+no music, -14 LUFS. Prefs #179-#181. Refine log: style-kits/_refine/englishman-in-new-york/2026-12-08/LOG.md.
+Sample s1 (china-bootcamps take, 216 s) renders: j_0f0f20c4584c42e8 $0.087, j_ada21f9234944bc2 $0.148,
+j_dcfb0556f3eb4ba1 $0.111, j_dd6d1a0c687f4eab $0.097 (final). Stages ~$0.45. No Kie. Kicker/handle in the sample are
+placeholders ("The Video Factory", "@videofactory"): real videos need the owner's channel name and handle.
