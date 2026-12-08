@@ -686,7 +686,14 @@ real links only). 114 shots, 68 % clips / 32 % pages. Final j_b4a4c48e09f84c0a (
 - Test j_336924b0dc2948ad (inside-the-ranks-usa s1, 195 s, patched engine): pct/ETA in wait_job (89.9 % ETA 4 s), 960x540
   preview_video + checks report, 5.2 GPU min, $0.08. Warm `vf stage`: second stage on the same folder 12 s vs 23 s cold
   ("no new pod"); the pod ended after 10 idle min. Broken edit.js: preflight stops in 0.1 s, nothing uploaded.
-- toyautopsy / fathom renders NOT yet verified on the patched engines: the only local jobs (toyautopsy-work/s1,
-  fathom-work/challenger) no longer hold their clips; test them on the next real video of each style.
+- toyautopsy / fathom verified on the patched engines with 90 s test jobs (toyautopsy-work/speedtest, fathom-work/speedtest;
+  stand-in clips made on a pod from each job's own stills, silent/trimmed mix): fathom j_b4eb328b849445cd 4.4 GPU min
+  $0.065, toyautopsy j_d7c47395958f4499 2.5 GPU min $0.041; pct/ETA, preview_video and checks all worked. Same bundles
+  re-rendered (chunk cache): fathom j_b44780bfd3fd494f 4.3 min, toyautopsy j_caaca55bbcf64dd7 2.0 min, so the cache
+  saves little on a fresh pod (most of the time is boot + encode). The checks' "black run" at 29.5-33.1 s in the fathom
+  test is its dark teal map shot (m01), not missing media.
+- Bug found by those tests and fixed in all 21 skill engines (synced): a shot slowed past a trimmed end made an empty
+  chunk, which broke the mux and cut the video short (74 s of 90). Chunk ranges are now filtered (`r[0] < r[1]`).
+  Preflight 4abb243: the edit.js clip check covers clips only and skips comments.
 - Pref #164 (any YouTube, transformed) now also covers inside-the-ranks-usa (#167) and the-ruling-room (#168); their
   style/source.json switched to cc_first_then_any. vf-source/secrets/contact.txt added (synced).
