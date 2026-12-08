@@ -89,10 +89,13 @@ engine. Registry style `footage` runs that same script on a pod: one GPU job per
    neighbours), the edit's scalars/untimed entries, the files they name (content sha), the engine folder's code, crf and
    ffmpeg's version. Hits come from the pod (`$VF_BUNDLE/.vf-chunk-cache`, kept across revisions, <= 20 GB) or R2
    `footage/chunks/<key>.mp4` (`POST /agent/<job>/chunks` signs GET/PUT links; deleted 7 days after storing), checked
-   by frame count. A fix re-renders only the chunks it touches. Closures are opaque: an engine's factories mark what
-   they make with `_vf = {fn, args, files}` (inside-the-ranks-usa's itr.js does); an entry with a function and no
-   `_vf` makes its chunks render every time, and when most chunks cannot be keyed the engine's own partition runs as
-   before. Off: `render.js final ... --no-cache` or `VF_CHUNK_CACHE=0`. The helper runs one chunk encoder per vCPU (no cap,
+   by frame count. A fix re-renders only the chunks it touches. Every skill engine with a chunk loop uses it (21 of 22,
+   2026-12-08; paper-style has its own renderer). Closures are opaque: an engine's factories can mark what they make
+   with `_vf = {fn, args, files}` (inside-the-ranks-usa's itr.js does) for per-entry keys; any other function or class
+   instance is keyed on a pod by its source plus the sha of the whole bundle (`.vf/files.json`), so an unchanged
+   bundle reuses every chunk on any pod and a bundle change re-renders the chunks such code draws in (off a pod it is
+   uncacheable). When most chunks cannot be keyed the engine's own partition runs as before. Off: `VF_CHUNK_CACHE=0`
+   (inside-the-ranks-usa also `render.js final ... --no-cache`). The helper runs one chunk encoder per vCPU (no cap,
    owner 2026-12-07); a style that crashes sets `VF_MAX_ENCODERS` itself (fathom: 16), and runs a whole-video `render.js qa` in 60 s ranges (`H.qaRanges`,
    `VF_QA_RANGE_S`), one process each.
 

@@ -15,8 +15,9 @@
 // the engine's code, crf, ffmpeg's version). Kept on the pod (VF_CHUNK_DIR) and in storage under
 // footage/chunks/<key>.mp4 (POST $CP_URL/agent/$JOB_ID/chunks, the job's own token), so a fix re-renders only the
 // chunks it touches. Conservative: an entry the key cannot see into (a function or class instance without a `_vf`
-// description from its factory) makes that chunk uncacheable, and when most chunks are, the caller's own partition is
-// used exactly as before. VF_CHUNK_CACHE=0 or edit.chunkCache === false turns the cache off.
+// description from its factory) is keyed on a pod by its source plus the sha of the whole bundle ($VF_BUNDLE/.vf/files.json),
+// so an unchanged bundle reuses every chunk on any pod while a change anywhere re-renders the chunks such code draws in;
+// off a pod it makes that chunk uncacheable. When most chunks are, the caller's own partition is used exactly as before. VF_CHUNK_CACHE=0 or edit.chunkCache === false turns the cache off.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -99,6 +100,22 @@ function fileSha(abs) {
   return fileMemo.get(k);
 }
 
+/** sha of the bundle's file list (path -> sha, size) written by the pod agent; null off a pod. */
+const bundleMemo = new Map();
+function bundleSha() {
+  const b = process.env.VF_BUNDLE;
+  if (!b) return null;
+  if (!bundleMemo.has(b)) { let h = null; try { h = sha(fs.readFileSync(path.join(b, '.vf', 'files.json'))); } catch {} bundleMemo.set(b, h); }
+  return bundleMemo.get(b);
+}
+/** Code the key cannot see into (a per-video closure, an untagged class instance): keyed with the whole bundle, or
+ *  uncacheable when there is no bundle list. Its captured values come from the bundle's own code and files. */
+function opaque(ctx) {
+  const b = bundleSha();
+  if (!b) throw UNC;
+  ctx.files['#bundle'] = b;
+}
+
 /**
  * JSON-able form of a value for the key. tagged: inside an entry whose factory described itself (`_vf`), so a
  * function's source and a class instance's name are enough (its content arrived through the factory's args).
@@ -121,7 +138,7 @@ function ser(v, ctx, tagged, depth, seen) {
   try {
     if (typeof v === 'function') {
       if (v._vf) return { _vf: ser(v._vf, ctx, true, depth + 1, seen) };
-      if (!tagged) throw UNC;
+      if (!tagged) opaque(ctx);
       const src = Function.prototype.toString.call(v);
       if (/\[native code\]/.test(src)) throw UNC;
       return `fn:${src}`;
@@ -135,7 +152,7 @@ function ser(v, ctx, tagged, depth, seen) {
       if (v instanceof Map) return { map: ser([...v], ctx, isTagged, depth + 1, seen) };
       if (v instanceof Set) return { set: ser([...v], ctx, isTagged, depth + 1, seen) };
       if (v instanceof Date) return `date:${v.getTime()}`;
-      if (!tagged) throw UNC;
+      if (!tagged) opaque(ctx);
       return `obj:${(v.constructor && v.constructor.name) || '?'}`;
     }
     const out = {};

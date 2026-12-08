@@ -243,7 +243,7 @@ async function shrink(jpeg: Buffer): Promise<Buffer> {
 	for (const q of [3, 6, 10, 16]) {
 		const src = new PassThrough();
 		src.end(jpeg);
-		const r = await runBuffer(["-hide_banner", "-loglevel", "error", "-f", "image2pipe", "-i", "-", "-vf", "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'", "-q:v", String(q), "-f", "image2", "-c:v", "mjpeg", "-"], src);
+		const r = await runBuffer(["-hide_banner", "-loglevel", "error", "-f", "image2pipe", "-i", "-", "-vf", "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'", "-q:v", String(q), "-threads", "1", "-f", "image2", "-c:v", "mjpeg", "-"], src);
 		if (r.length < 500 * 1024) return r;
 	}
 	throw new Error("preview could not be made smaller than 500 KB");

@@ -2,12 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GPU_RANK, REGION_TIERS } from "../src/config";
 import { getJob } from "../src/db";
 import { deletePod, deps, listPods } from "../src/runpod";
-import { ABSENT_CLEAR_MS, UNCERTAIN_GIVE_UP_MS, cpuAttempts, planAttempts, selectAndCreate } from "../src/selector";
+import { ABSENT_CLEAR_MS, UNCERTAIN_GIVE_UP_MS, cpuAttempts, planAttempts, selectAndCreate, withWideGpu } from "../src/selector";
 import { GPU_FIRST, L40S, RTX4090, catalogOf, gpuFirst, json, makeEnv, mockFetch, v2list, v2pod } from "./helpers";
 
 deps.sleep = async () => {};
 
 describe("planAttempts: §8 ordering", () => {
+	it("withWideGpu: the first GPU attempt is tried first at 16 vCPUs with its best 4 types; CPU-only lists unchanged", () => {
+		const cpu = { computeTier: "CPU" as const, dataCenterIds: ["EU-RO-1"], gpuTypeIds: [] };
+		const gpu = { computeTier: "GPU/SECURE" as const, dataCenterIds: ["EU-RO-1"], gpuTypeIds: ["a", "b", "c", "d", "e"] };
+		const out = withWideGpu([cpu, gpu, { ...gpu, computeTier: "GPU/COMMUNITY" as const }]);
+		expect(out.map((a) => [a.computeTier, a.gpuTypeIds.length, a.minVcpuPerGpu ?? 8])).toEqual([["CPU", 0, 8], ["GPU/SECURE", 4, 16], ["GPU/SECURE", 5, 8], ["GPU/COMMUNITY", 5, 8]]);
+		expect(withWideGpu([cpu])).toEqual([cpu]);
+	});
 	it("compute tier is the OUTER loop, region tier inner, nearest first", () => {
 		const cat = catalogOf({ "AP-IN-1": { [RTX4090]: "HIGH" }, "EU-RO-1": { [L40S]: "LOW" }, "US-TX-3": { [RTX4090]: "MEDIUM" } });
 		const a = planAttempts(cat, GPU_RANK, [], REGION_TIERS, GPU_FIRST);
@@ -86,8 +93,9 @@ describe("selectAndCreate against a fake RunPod", () => {
 		expect(job.state).toBe("booting");
 		expect(job.gpu_label).toBe("RTX 4090 · EU-RO-1");
 		expect(job.job_token_sha256).toMatch(/^[0-9a-f]{64}$/);
-		const body = calls.find((c) => c.method === "POST")!.body as Record<string, any>;
-		expect(body).toMatchObject({ name: "vf-j1", computeType: "GPU", cloudType: "SECURE", gpuTypePriority: "custom", dataCenterPriority: "custom", volumeInGb: 0, ports: [], minVCPUPerGPU: 8 });
+		const posts = calls.filter((c) => c.method === "POST").map((c) => c.body as Record<string, any>);
+		expect(posts[0]).toMatchObject({ name: "vf-j1", computeType: "GPU", cloudType: "SECURE", gpuTypePriority: "custom", dataCenterPriority: "custom", volumeInGb: 0, ports: [], minVCPUPerGPU: 16 }); // the wide try first
+		const body = posts[0];
 		expect(body.env).toMatchObject({ JOB_ID: "j1", CP_URL: "https://cp.test", TTL_MIN: "1800", NVIDIA_DRIVER_CAPABILITIES: "compute,utility,video" });
 		const kinds = (await env.DB.prepare("SELECT kind FROM events").all<{ kind: string }>()).results.map((e) => e.kind);
 		expect(kinds).toEqual(["cost_reject", "pod_created", "state"]);

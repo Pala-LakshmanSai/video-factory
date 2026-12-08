@@ -209,7 +209,7 @@ export interface CreatePodBody {
   dataCenterIds: string[];
   dataCenterPriority: "custom";
   gpuCount?: 1;
-  minVCPUPerGPU?: 8;
+  minVCPUPerGPU?: 8 | 16; // 16: the first GPU attempt (selector withWideGpu)
   cpuFlavorIds?: string[];                    // §6.2b CPU flavors, best first (live CPU catalog)
   cpuFlavorPriority?: "custom";
   vcpuCount?: number;                         // largest size the flavors offer first, then smaller

@@ -312,7 +312,7 @@ export async function previewFrames(file: string, seconds: number, dir: string, 
 	for (let i = 0; i < n; i++) {
 		const t = ((i + 0.5) / n) * seconds;
 		const jpg = join(dir, `f${i}.jpg`);
-		await must("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", t.toFixed(3), "-i", file, "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "5", jpg]);
+		await must("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-ss", t.toFixed(3), "-i", file, "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "5", "-threads", "1", jpg]); // one thread: on a 192-vCPU host mjpeg's frame threads failed to start (2026-12-08)
 		frames.set(`scene-1-${i}`, await readFile(jpg));
 	}
 	return frames;

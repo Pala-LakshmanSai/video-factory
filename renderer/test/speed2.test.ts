@@ -148,6 +148,25 @@ test("chunk keys: only the chunks an edit touches change; an opaque function mak
 	assert.equal(k4.filter((k: string | null) => k === null).length, 3); // 30-36 s: the chunks within 1 s of 31-34 s
 	const global = { ...editOf(), onFrame: () => 1 };
 	assert.equal(H.prepareKeys(global, o), null);
+	// on a pod (the bundle's file list): opaque code is keyed with the whole bundle; a bundle change re-keys only its chunks
+	mkdirSync(join(dir, ".vf"));
+	writeFileSync(join(dir, ".vf", "files.json"), JSON.stringify({ "edit.js": ["aa", 1] }));
+	process.env.VF_BUNDLE = dir;
+	try {
+		const k5 = keys(opaque);
+		assert.ok(k5.every(Boolean));
+		assert.deepEqual(k5.map((k: string, i: number) => (k === k3[i] ? i : -1)).filter((i: number) => i >= 0), k4.map((k: string | null, i: number) => (k ? i : -1)).filter((i: number) => i >= 0));
+		assert.deepEqual(keys(opaque), k5); // same bundle, same keys (another pod finds them)
+		assert.ok(H.prepareKeys(global, o)); // a global function too
+		const d2 = mkdtempSync(join(tmpdir(), "vf-key2-"));
+		mkdirSync(join(d2, ".vf"));
+		writeFileSync(join(d2, ".vf", "files.json"), JSON.stringify({ "edit.js": ["bb", 1] }));
+		process.env.VF_BUNDLE = d2;
+		const k6 = keys(opaque);
+		assert.deepEqual(k6.map((k: string, i: number) => (k !== k5[i] ? i : -1)).filter((i: number) => i >= 0), [15, 16, 17]);
+	} finally {
+		delete process.env.VF_BUNDLE;
+	}
 });
 
 test("renderChunks: second run reuses every chunk; a text fix re-renders only its chunks", { skip: !hasFfmpeg && "no ffmpeg" }, async () => {

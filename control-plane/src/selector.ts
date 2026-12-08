@@ -20,6 +20,21 @@ export interface Attempt {
 	gpuTypeIds: string[]; // exact catalog ids, rank order (empty for CPU)
 	cpuFlavorIds?: string[]; // CPU: flavors best first (default CPU_FLAVORS)
 	vcpuCount?: number; // CPU: requested size (default 16)
+	minVcpuPerGpu?: 8 | 16; // GPU: vCPUs the pod must have (default 8)
+}
+
+/**
+ * Every style draws and encodes on the CPU, and a GPU pod at the minimum 8 vCPUs gives the command ~7 cores (a 74 min
+ * talking-head clean on 2026-12-08). So the first GPU attempt is tried once more in front of itself asking 16 vCPUs, with
+ * its best few GPU types only: a handful of extra create calls at most, then the usual 8-vCPU attempts.
+ */
+export const WIDE_GPU_VCPU = 16 as const;
+export const WIDE_GPU_TYPES = 4;
+export function withWideGpu(attempts: Attempt[]): Attempt[] {
+	const i = attempts.findIndex((a) => a.computeTier !== "CPU");
+	if (i < 0) return attempts;
+	const a = attempts[i];
+	return [...attempts.slice(0, i), { ...a, gpuTypeIds: a.gpuTypeIds.slice(0, WIDE_GPU_TYPES), minVcpuPerGpu: WIDE_GPU_VCPU }, ...attempts.slice(i)];
 }
 
 /** Flavor family id ("cpu5c-2-4" -> "cpu5c"): what pod create takes as cpu.id. */
@@ -106,7 +121,7 @@ export function podBody(env: Env, job: JobRow, a: Attempt, token: string): Creat
 		gpuTypeIds: a.gpuTypeIds,
 		gpuTypePriority: "custom",
 		gpuCount: 1,
-		minVCPUPerGPU: 8,
+		minVCPUPerGPU: a.minVcpuPerGpu ?? 8,
 	};
 }
 
@@ -271,9 +286,9 @@ export async function selectAndCreate(
 		await failJob(env, db, job, "pod_replacements", `${job.attempts} pods lost`);
 		return "no_capacity";
 	}
-	const attempts = planAttempts(cat, rank, [...JSON.parse(job.skip_dcs), ...(blocked ? [blocked] : [])], REGION_TIERS, tiers, cpus).filter(
+	const attempts = withWideGpu(planAttempts(cat, rank, [...JSON.parse(job.skip_dcs), ...(blocked ? [blocked] : [])], REGION_TIERS, tiers, cpus).filter(
 		(a) => !opts.gpuOnly || a.computeTier !== "CPU",
-	);
+	));
 
 	// One token per selection, stored BEFORE any create: a pod adopted after an uncertain create already
 	// carries this token in its env, so its /hello must verify.
