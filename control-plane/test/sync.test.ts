@@ -216,6 +216,30 @@ describe("what a team key may not do", () => {
 		expect(r.people.find((x) => x.id === "key:Va")).toMatchObject({ role: "va", renders: 3, steps: 3, gens: 2, machines: ["pc/va"] });
 		expect(r.totals.matched).toEqual({ folder: 1, title: 1, time: 0, none: 1 });
 	});
+	it("timers: a video starts at its mark (else first activity) and finishes when its last final render is done", async () => {
+		const ro = ((await (await req("/sync/access", { method: "POST", json: { name: "Va", role: "read" } })).json()) as { key: string }).key;
+		const h = 3600_000, t0 = Date.now() - 10 * h;
+		expect((await req("/sync/video-start", { json: { folder: "/home/va/jobs/titanic/" } }, ro)).status).toBe(200);
+		await env.DB.prepare("UPDATE video_starts SET at = ?").bind(t0).run();
+		expect((await req("/sync/video-start", { json: { folder: "titanic" } }, ro)).status).toBe(200); // first mark wins
+		const ins = (id: string, state: string, project: string, at: number, done: number) =>
+			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, created_by, project, created_at, updated_at) VALUES (?, ?, ?, ?, 'footage', '{}', 'key:Va', ?, ?, ?)").bind(id, id, state, id, project, at, done).run();
+		await ins("r1", "done", "/home/va/jobs/titanic", t0 + 2 * h, t0 + 3 * h);
+		await ins("r2", "done", "/home/va/jobs/titanic", t0 + 4 * h, t0 + 5 * h); // a re-render: finish moves
+		await ins("r3", "rendering", "/home/va/jobs/pfas", t0 + h, t0 + h); // no mark, still rendering
+		expect((await req("/sync/timers", {}, ro)).status).toBe(403);
+		const v = ((await (await req("/sync/timers")).json()) as { videos: { folder: string; by: string; started: number; finished: number | null; took_ms: number | null }[] }).videos;
+		expect(v.find((x) => x.folder === "titanic")).toMatchObject({ by: "Va", started: t0, finished: t0 + 5 * h, took_ms: 5 * h });
+		expect(v.find((x) => x.folder === "pfas")).toMatchObject({ started: t0 + h, finished: null, took_ms: null });
+		const job = (id: string, title: string, style: string, project: string | null, at: number) =>
+			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, created_by, project, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 'key:Va', ?, ?, ?)").bind(id, id, title, style, project, at, at + h).run();
+		await job("s0", "voice fathom titanic", "stage", "/home/va/jobs/titanic", t0 + h);
+		await job("old", "Titanic old cut", "footage", null, t0 - 5 * h); // a render older than the mark, matched by its title
+		await job("s1", "stage x scratch", "stage", "/tmp/scratch", t0);
+		const v2 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; started: number; took_ms: number | null }[] }).videos;
+		expect(v2.find((x) => x.folder === "titanic")!.started).toBe(t0 - 5 * h);
+		expect(v2.some((x) => x.folder === "scratch")).toBe(false); // pod steps only: not a video
+	});
 	it("balances: real charges are the drops between snapshots; unpriced music shares its window's Kie drop", async () => {
 		const { priceFromBalance, report } = await import("../src/usage");
 		const t = Date.now() - 60 * 60_000;

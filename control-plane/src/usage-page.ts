@@ -201,6 +201,7 @@ function ledger(){
   el.replaceChildren(...list.slice(0,shown).map(p=>row(p,max)),list.length>shown?$("button",{class:"showmore",onclick:()=>{shown+=40;ledger()}},"Show "+Math.min(40,list.length-shown)+" more ("+(list.length-shown)+" left)"):null);
 }
 
+const dur=ms=>{const m=Math.round(ms/6e4),d=Math.floor(m/1440),h=Math.floor(m%1440/60);return d?d+"d "+h+"h":h?h+"h "+m%60+"m":m+"m"};
 const MATCH={title:"matched to this project by its title",time:"matched by time: the only project of this style in progress"};
 function row(p,max){
   const open=openKey===p.key,r=$("div",{class:"prow"+(open?" open":""),id:"p-"+encodeURIComponent(p.key)});
@@ -208,7 +209,7 @@ function row(p,max){
   const head=$("button",{"aria-expanded":String(open),onclick:()=>{openKey=openKey===p.key?null:p.key;ledger()}},
     $("div",{},$("div",{class:"pn"},top&&p.folder?top.title:p.name),
       $("div",{class:"pm"},$("span",{},person(p.by).name),p.skill?$("span",{class:"chip"},p.skill):null,
-        $("span",{},p.last-p.first>36e5?day(p.first)+" to "+when(p.last):when(p.last)),
+        $("span",{},"started "+when(p.started)+(p.finished?", finished "+when(p.finished)+", took "+dur(p.took_ms):", in progress for "+dur(D.now-p.started))),
         p.folder&&top?$("span",{},"folder "+p.folder):null,
         $("span",{},[p.renders.length&&plural(p.renders.length,"render"),p.steps.length&&plural(p.steps.length,"prep step"),p.ai.count&&plural(p.ai.count,"AI item")].filter(Boolean).join(", ")))),
     strip(parts(p.render_usd,p.steps_usd,p.ai.usd),max),$("div",{class:"amt"},usd(p.total_usd)));

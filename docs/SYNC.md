@@ -119,6 +119,9 @@ The owner (`ALLOWED_GITHUB_LOGIN`) always has access; the /admin page stays owne
   (`~/.video-factory/kie.json`, written at session start); the Worker adds the factory's `KIE_API_KEY` secret and logs
   every paid call in `kie_calls` (who, when, model, project folder, prompt);
 - every job records `created_by` and `brief` (MCP `acquire_gpu` requires `brief`; `vf stage --brief`).
+- video timers: `vf timer start <job folder>` (any key, first mark wins) records when a video was started, else its first
+  logged activity counts; it is finished when its last final render is done. `vf timers [--days N] [--by name]` (owner)
+  lists every video's start, finish and time taken per person; the dashboard shows the same on each project row.
 The owner reads it all with `vf usage`, or live in the browser at `<factory>/admin/usage` (people with roles, machines and spend; every video with a cost
 breakdown: render, pod steps and AI items from its job folder, Kie's own credit count at $0.005 a credit; spending tied
 to no video is listed apart; its own password, owner only, not GitHub; the Worker keeps only

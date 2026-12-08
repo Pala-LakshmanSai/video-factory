@@ -1819,6 +1819,29 @@ async function usageCmd() {
 	for (const c of r.json.calls ?? []) console.log(`  ${t(c.at)}  ${c.model ?? c.path}  ${c.project ?? ""}  ${c.prompt ?? ""}`.slice(0, 300));
 }
 
+// vf timer start <job folder> [--title "..."]   marks when a video was started (any key; the first mark wins).
+// vf timers [--days 30] [--by <name>]   owner only: every video, who made it, when it started and finished, how long it took.
+async function timerCmd(sub) {
+	if (sub === "start") {
+		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title"));
+		if (!folder) throw new Error('usage: vf timer start <job folder> [--title "Video title"]');
+		const r = await api("POST", "/sync/video-start", { folder: resolve(folder), ...(opt("--title") ? { title: opt("--title") } : {}) });
+		if (r.status !== 200) throw new Error(r.json.error ?? `timer: ${r.status}`);
+		return console.log(`timer for ${r.json.folder} started ${new Date(r.json.at).toLocaleString()}`);
+	}
+	const r = await api("GET", `/sync/timers?days=${Number(opt("--days", 30))}`);
+	if (r.status !== 200) throw new Error(r.json.error ?? `timers: ${r.status}`);
+	const t = (ms) => (ms ? new Date(ms).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "-");
+	const dur = (ms) => { const m = Math.round(ms / 6e4); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : `${Math.floor(m / 60)}h ${m % 60}m`; };
+	const by = opt("--by")?.toLowerCase();
+	const vids = r.json.videos.filter((v) => !by || v.by.toLowerCase().includes(by)).sort((a, b) => b.started - a.started);
+	console.log(`videos since ${t(r.json.since)}: ${vids.length}`);
+	for (const v of vids)
+		console.log(`${v.by.padEnd(14)} ${(v.skill ?? "").padEnd(14)} started ${t(v.started).padEnd(17)} ${v.finished ? `finished ${t(v.finished).padEnd(17)} took ${dur(v.took_ms)}` : `in progress ${dur(r.json.now - v.started)}`}  ${v.title}`);
+	const done = vids.filter((v) => v.took_ms != null);
+	if (done.length) console.log(`\nfinished: ${done.length}, average ${dur(done.reduce((a, v) => a + v.took_ms, 0) / done.length)}`);
+}
+
 function samplesCmd() {
 	const dir = join(MAIN, "samples");
 	const have = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".mp4")).map((f) => f.slice(0, -4)).sort() : [];
@@ -1935,6 +1958,7 @@ async function main() {
 	}
 	if (cmd === "prefs") return console.log(await prefsText(null, argv.slice(1).find((a) => !a.startsWith("--")) ?? null)); // vf prefs [<style>]
 	if (cmd === "usage") return usageCmd();
+	if (cmd === "timer" || cmd === "timers") return timerCmd(cmd === "timer" ? sub : "list");
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
 	if (cmd === "pref" && sub === "add") {
 		const [scope, ...words] = argv.slice(2).filter((a) => !a.startsWith("--"));

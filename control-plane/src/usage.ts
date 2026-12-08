@@ -99,12 +99,12 @@ async function charged(db: D1Database, t: number) {
 	return out;
 }
 
-type JobRow = { id: string; created_at: number; created_by: string | null; title: string; brief: string | null; style: string; state: string; cost_usd: number | null; client: string | null; project: string | null; drive_link: string | null; skill: string | null };
+type JobRow = { id: string; created_at: number; created_by: string | null; title: string; brief: string | null; style: string; state: string; cost_usd: number | null; client: string | null; project: string | null; drive_link: string | null; skill: string | null; updated_at: number };
 type KieRow = { at: number; by: string; model: string | null; project: string | null; host: string | null; credits: number | null; credits_src: string | null; state: string | null; prompt: string | null };
 
 const since = (days: number) => Date.now() - Math.max(1, Math.min(365, days || 30)) * 86400_000;
 const jobsSince = (db: D1Database, t: number) =>
-	db.prepare("SELECT id, created_at, created_by, title, brief, style, state, cost_usd, client, project, drive_link, json_extract(plan_json, '$.scenes[0].props.skill') AS skill FROM jobs WHERE created_at > ? ORDER BY created_at DESC LIMIT 3000").bind(t).all<JobRow>();
+	db.prepare("SELECT id, created_at, created_by, title, brief, style, state, cost_usd, client, project, drive_link, updated_at, json_extract(plan_json, '$.scenes[0].props.skill') AS skill FROM jobs WHERE created_at > ? ORDER BY created_at DESC LIMIT 3000").bind(t).all<JobRow>();
 
 /** Owner report for `vf usage`: every job and Kie use per person and project; ?by= lists one person's calls in full. */
 export async function usage(db: D1Database, days: number, by?: string | null) {
@@ -138,6 +138,15 @@ const addAi = (a: Ai, k: KieRow) => {
 	if (k.credits_src === "balance") a.from_balance++;
 };
 
+/** A video's timer: finished when its last final render is done; a newer render still running reopens it. */
+export function timer(started: number, renders: { at: number; state: string; done_at: number | null }[]) {
+	const done = renders.filter((r) => r.done_at != null).sort((a, b) => b.at - a.at)[0];
+	const busy = renders.some((r) => !["done", "failed", "cancelled"].includes(r.state) && (!done || r.at > done.at));
+	const finished = done && !busy ? done.done_at! : null;
+	started = Math.min(started, ...renders.map((r) => r.at)); // a render older than the mark: the video began earlier
+	return { started, finished, took_ms: finished == null ? null : finished - started };
+}
+
 /** Everything the dashboard shows. The unit is a project: one job folder with its final renders, the pod steps run
  *  for it and the AI pictures, clips and music made in it. A render from before renders recorded their folder is
  *  matched by its title (the folder name in it), else to the only project of that skill busy in the 48 hours before it. */
@@ -151,7 +160,7 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 	// keys for automated checks (CI ...) are not people
 	const keys = (await db.prepare("SELECT name, role, created_at, revoked_at, last_used_at FROM access_keys WHERE name NOT LIKE 'CI %' AND name != ? ORDER BY created_at").bind(ownerName).all<{ name: string; role: string; created_at: number; revoked_at: number | null; last_used_at: number | null }>()).results;
 
-	type Item = { id: string; at: number; title: string; state: string; usd: number; client: string | null };
+	type Item = { id: string; at: number; title: string; state: string; usd: number; client: string | null; done_at: number | null };
 	type Render = Item & { brief: string | null; style: string; skill: string | null; link: string | null; matched: "folder" | "title" | "time" | null };
 	type Project = { key: string; by: string; folder: string | null; name: string; skill: string | null; first: number; last: number; renders: Render[]; steps: Item[]; ai: Ai; hosts: Set<string>; render_usd: number; steps_usd: number; total_usd: number };
 	const projects = new Map<string, Project>();
@@ -163,7 +172,7 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 		p.skill ??= skill;
 		return p;
 	};
-	const item = (j: JobRow): Item => ({ id: j.id, at: j.created_at, title: j.title, state: j.state, usd: j.cost_usd ?? 0, client: j.client });
+	const item = (j: JobRow): Item => ({ id: j.id, at: j.created_at, title: j.title, state: j.state, usd: j.cost_usd ?? 0, client: j.client, done_at: j.state === "done" ? j.updated_at : null });
 	for (const j of jobs.filter((x) => x.style === "stage")) {
 		const p = proj(j.created_by!, folderOf(j), j.created_at, undefined, j.skill ?? j.title.split(/\s+/)[1] ?? null);
 		p.steps.push(item(j));
@@ -200,11 +209,19 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 		const p = [...projects.values()].find((x) => x.by === k.by && x.folder && segs.has(x.folder)) ??
 			proj(k.by, k.project ? (k.project.split(/\s+/)[0].split(/[\\/]/).filter(Boolean).pop() ?? k.project) : null, k.at);
 		addAi(p.ai, k);
+		p.first = Math.min(p.first, k.at);
 		p.last = Math.max(p.last, k.at);
 		if (k.host) p.hosts.add(k.host);
 	}
+	// timers: started = the `vf timer start` mark, else the first logged activity; finished = the last final render done
+	const starts = (await db.prepare("SELECT by, folder, at, title FROM video_starts WHERE at > ?").bind(t).all<{ by: string; folder: string; at: number; title: string | null }>()).results;
+	const marked = new Map<string, number>();
+	for (const s of starts) {
+		const p = proj(same(s.by), s.folder, s.at, s.title ?? s.folder);
+		marked.set(p.key, s.at);
+	}
 	const list = [...projects.values()]
-		.map((p) => ({ ...p, hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
+		.map((p) => ({ ...p, ...timer(marked.get(p.key) ?? p.first, p.renders), marked: marked.has(p.key), hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
 		.sort((a, b) => b.last - a.last);
 
 	// people: the owner, every access key (removed ones only if they did something), anyone else seen in the period

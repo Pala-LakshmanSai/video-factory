@@ -8,7 +8,7 @@ import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
 import { B2_ASSET, b2, blobGc, blobRoute, footageBatch, styleCacheGet } from "./blobs";
 import { constantTimeEqual } from "./db";
 import { stageRoute } from "./stage";
-import { kieProxy, secretFile, usage } from "./usage";
+import { kieProxy, report, secretFile, usage } from "./usage";
 
 const SHA = /^[0-9a-f]{64}$/;
 const ROOT = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -187,7 +187,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	const who = async () => (keyUser ? `key:${keyUser.name}` : (await ownerOnly()) ? "owner" : "github");
 	// Read-only keys use the factory (pull, renders, pod stages) but change nothing shared: no file commits or
 	// uploads, no preferences, no roots.
-	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/") || p.startsWith("/sync/kie/");
+	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/") || p.startsWith("/sync/kie/") || p === "/sync/video-start";
 	if (keyUser?.role === "read" && req.method !== "GET" && !renderPath) return bad("read-only access key: this machine can use the styles but not change them (ask the owner)", 403);
 	const db = e.DB;
 	const by = (req.headers.get("X-VF-Client") ?? "unknown").slice(0, 120);
@@ -214,6 +214,27 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		if (p === "/sync/usage" && req.method === "GET") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			return Response.json(await usage(db, Number(url.searchParams.get("days") ?? 30), url.searchParams.get("by")));
+		}
+		// Video timers: `vf timer start <job folder>` marks when a video was started (the first mark wins); `vf timers`
+		// (owner) lists every video's start, finish and time taken, per person (src/usage.ts timer()).
+		if (p === "/sync/video-start" && req.method === "POST") {
+			const b = await body();
+			const folder = String(b.folder ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop()!.slice(0, 200);
+			if (!folder) return bad("folder: the video's job folder");
+			const at = Date.now();
+			await db.prepare("INSERT OR IGNORE INTO video_starts (by, folder, at, title) VALUES (?, ?, ?, ?)").bind(await who(), folder, at, String(b.title ?? "").slice(0, 200) || null).run();
+			return Response.json(await db.prepare("SELECT folder, at, title FROM video_starts WHERE by = ? AND folder = ?").bind(await who(), folder).first());
+		}
+		if (p === "/sync/timers" && req.method === "GET") {
+			if (!(await ownerOnly())) return bad("owner only", 403);
+			const r = await report(db, Number(url.searchParams.get("days") ?? 30), String((e as unknown as Record<string, string | undefined>).OWNER_NAME ?? "Owner"));
+			const name = new Map(r.people.map((x) => [x.id, x.name]));
+			return Response.json({
+				since: r.since,
+				now: r.now,
+				// a video has a timer mark or a final render; a folder with only pod steps is prep or a test
+				videos: r.projects.filter((x) => x.marked || x.renders.length).map((x) => ({ by: name.get(x.by) ?? x.by, folder: x.folder, title: x.renders[0]?.title ?? x.name, skill: x.skill, started: x.started, finished: x.finished, took_ms: x.took_ms, renders: x.renders.length, usd: x.total_usd })),
+			});
 		}
 		// Footage-job bundles (`vf footage`): same signed-link upload, own prefix, never garbage-collected with sync files.
 		if (p === "/sync/footage-batch" && req.method === "POST") return footageBatch(b2(e), await body());
