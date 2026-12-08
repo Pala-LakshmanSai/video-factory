@@ -215,12 +215,14 @@ export function missingRefs(entries, fetched) {
 		walkJ(j, "", rel, out);
 		if (out.size) errs.push(`${rel} names ${out.size} file(s) that neither ship nor are in fetch.json/links.json: ${[...out].slice(0, 6).join(", ")}${out.size > 6 ? ", ..." : ""}`);
 	}
-	// edit.js names its pictures and clips as string literals ('vid/p_bowl.mp4'): a job folder that kept only the .json
-	// sidecars shipped none of them, and the pod failed three times on the first missing one
+	// edit.js names its clips as string literals ('vid/p_bowl.mp4'): a job folder that kept only the .json sidecars
+	// shipped none of them, and the pod failed three times on the first missing one. Clips only: fathom's shot data also
+	// names reference pictures used to make stills, which bundle.sh rightly leaves out.
 	for (const [rel, abs] of local(entries).filter(([rel]) => basename(rel) === "edit.js")) {
-		const out = new Set([...readFileSync(abs, "utf8").matchAll(/['"`]([\w./-]+\.(?:mp4|mov|webm|png|jpe?g|webp))['"`]/gi)].map((m) => m[1])
+		const code = readFileSync(abs, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1"); // comments name example files
+		const out = new Set([...code.matchAll(/['"`]([\w./-]+\.(?:mp4|mov|webm))['"`]/gi)].map((m) => m[1])
 			.filter((v) => !have.has(basename(v)) && !fetched.has(basename(v))));
-		if (out.size) errs.push(`${rel} names ${out.size} picture/clip file(s) that neither ship nor are in fetch.json/links.json: ${[...out].slice(0, 6).join(", ")}${out.size > 6 ? ", ..." : ""}`);
+		if (out.size) errs.push(`${rel} names ${out.size} clip(s) that neither ship nor are in fetch.json/links.json: ${[...out].slice(0, 6).join(", ")}${out.size > 6 ? ", ..." : ""}`);
 	}
 	return errs;
 }

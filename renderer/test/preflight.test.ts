@@ -120,13 +120,13 @@ test("fetch list: expired signed links fail, soon-expiring ones warn, plain page
 	assert.match(r.warns[0], /F03\.mp4 expires in 30 min/);
 });
 
-test("pictures and clips edit.js names must ship or be fetched (a job that kept only the .json sidecars)", () => {
+test("clips edit.js names must ship or be fetched (a job that kept only the .json sidecars)", () => {
 	const d = tmp();
-	const e = put(d, "job/edit.js", "shot('vid/p_bowl.mp4'); shot(\"img/a.png\"); shot('assets/clips/F01.mp4');\n");
-	const a = put(d, "job/assets/img/a.png", "x");
-	const errs = P.missingRefs([["job/job/edit.js", e], ["job/job/assets/img/a.png", a]], new Set(["F01.mp4"]));
+	const e = put(d, "job/edit.js", "/** o.clip = 'vid/x.mp4' passes that clip */\n// e.g. 'vid/y.mp4'\nshot('vid/p_bowl.mp4'); shot(\"img/a.mp4\"); ref('h-pad.png'); shot('assets/clips/F01.mp4');\n");
+	const a = put(d, "job/assets/img/a.mp4", "x");
+	const errs = P.missingRefs([["job/job/edit.js", e], ["job/job/assets/img/a.mp4", a]], new Set(["F01.mp4"]));
 	assert.equal(errs.length, 1);
-	assert.match(errs[0], /names 1 picture\/clip file\(s\).*vid\/p_bowl\.mp4/);
+	assert.match(errs[0], /names 1 clip\(s\).*vid\/p_bowl\.mp4/);
 });
 
 test("files the job's JSON names must ship or be fetched", () => {
