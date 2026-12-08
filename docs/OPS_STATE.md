@@ -736,3 +736,15 @@ no music, -14 LUFS. Prefs #179-#181. Refine log: style-kits/_refine/englishman-i
 Sample s1 (china-bootcamps take, 216 s) renders: j_0f0f20c4584c42e8 $0.087, j_ada21f9234944bc2 $0.148,
 j_dcfb0556f3eb4ba1 $0.111, j_dd6d1a0c687f4eab $0.097 (final). Stages ~$0.45. No Kie. Kicker/handle in the sample are
 placeholders ("The Video Factory", "@videofactory"): real videos need the owner's channel name and handle.
+
+## 2026-12-08 usa-counts style (new skill style, channel clone of @USACounts)
+Skill `~/.claude/skills/usa-counts` (synced), doc docs/styles/usa-counts.md, sample samples/usa-counts.mp4. Calm
+election data-explainer: cream paper boards (gold kicker, heavy condensed caps titles, blue/red giant numbers, yellow
+highlighter, portrait cards, waffle grids, pills) and dark slate 3D extruded state maps (us-atlas, counties/k-means
+districts) joined by left-to-right wipes, no hard cuts, no AI pictures (CC/PD photos and Pexels clips in cards with
+credit chips), own underscore ~30 LU under the voice, -14 LUFS. Prefs #182-#184. Refine log:
+style-kits/_refine/usa-counts/2026-12-08/LOG.md (4 rounds, overall 7 -> 8 -> 8 -> 9).
+Sample s1 = first 196 s of the reference's own voice (internal only, never publish), work dir /Volumes/KIOXIA/usa-counts-work.
+Renders: j_147ff69682de422a $0.168, j_f9aa56a9e9d64659 $0.121, j_4408d20e001e42a1 $0.045, j_1b2c4a4eb44c4624 $0.071
+(final). Compares t_d0fd84c268ec43ab, t_230bbb6c5269428a, t_c8bc4449e5c24dad, t_ec0386fb2f974856 (~$0.14); sample cut
+t_f60c119cacaa4512 $0.031; study, sourcing, sound and stills stages ~$0.70. Total ~$1.30 RunPod, Kie $0.
