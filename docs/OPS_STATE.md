@@ -612,6 +612,10 @@ generic beats had no honest free footage: ~125 of 256 beats are drawn cards; AI 
 - 6 refine rounds (style-kits/_refine/magnates-media/2026-12-06/LOG.md). Final r6 (job j_7049c38d56b54fe3): contrast
   95.1 vs 95.9, 23.7 vs 22.2 changes/min, luma 74 vs 80, sat 9.7 vs 14 (the gap is the reference's real logos/footage),
   -14 LUFS, TP -3.4, bed 15.5 LU under. A 195 s render: 2.5 GPU min, ~$0.04.
+- 2026-12-08 owner: "too many transitions and interruptions". Pref #153 retired, #178 added (hard cuts/smooth camera
+  only, no glitch/leak/whip/zoom/bars or their SFX, ~10-15 changes/min). Skill SKILL.md, GRAMMAR.md and style/example
+  updated (example = the calm 3D s1 edit). Re-render j_a5fa4ef246e94560 (Drive 1m6-tAbaOyee3Zf_NccNlp5DrldpzhrI1,
+  $0.13); samples/magnates-media.mp4 replaced. Work folder /Volumes/KIOXIA/magnates-media-work (s1, b10, smp10).
 - engine/sound.js fix: short effect cues are loudness-measured looped (+24 dB cap); ebur128 gating had given them
   +40 dB. Ported the same fix to inside-the-ranks-usa and washington-minutes (the only other skills that gain cues
   one by one; the rest measure whole buses). Checked on maine-court's cues (pod remix + mixstats): the effects stem went
