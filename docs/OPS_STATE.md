@@ -748,3 +748,14 @@ Sample s1 = first 196 s of the reference's own voice (internal only, never publi
 Renders: j_147ff69682de422a $0.168, j_f9aa56a9e9d64659 $0.121, j_4408d20e001e42a1 $0.045, j_1b2c4a4eb44c4624 $0.071
 (final). Compares t_d0fd84c268ec43ab, t_230bbb6c5269428a, t_c8bc4449e5c24dad, t_ec0386fb2f974856 (~$0.14); sample cut
 t_f60c119cacaa4512 $0.031; study, sourcing, sound and stills stages ~$0.70. Total ~$1.30 RunPod, Kie $0.
+
+## 2026-12-08 wendover-productions style (new skill style, channel clone)
+Skill `~/.claude/skills/wendover-productions` (synced), doc docs/styles/wendover-productions.md, sample
+samples/wendover-productions.mp4. Calm logistics/military/aviation explainer: DVIDS/NASA footage joined by 0.4 s
+dissolves (0 hard cuts), flat satellite maps with salmon pins/routes, greyed real-water boards (teal ship tags, bottle
+flag-ship fleet rows, top-view deck plan, trefoil), big shadowed numbers, "[n]" markers, own sting, Suno bed ~19 LU
+under the voice. Prefs #185-#187. Refine log: style-kits/_refine/wendover-productions/2026-12-08/LOG.md.
+Sample s1 (carrier video, first 195 s) renders: j_3ffb6b6a7aaa44cb $0.32, j_3b0308671f2c439b $0.09,
+j_00d7d62660774a37 $0.10, j_8fd5bdf8e8a44598 $0.10 (final). Stages and study ~$1.3. No Kie. Total ~$1.89.
+fitshots.py (this skill) now fits each beat's dur + FIT_PAD 0.4 s, because the compositor plays a clip over the
+dissolve overlaps too; inside-the-ranks-usa's copy still fits dur only.
