@@ -110,6 +110,15 @@ RUN shell="$(find /opt/ms-playwright -type f \( -name chrome-headless-shell -o -
  && test -x "$shell" && printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$shell" > /usr/local/bin/chromium \
  && chmod 755 /usr/local/bin/chromium
 
+# ---- stage marker: npm cache for skill engines. Every skill's engine/package.json needs @napi-rs/canvas (paper-style:
+# puppeteer-core) and its run.sh runs `npm install` on each new pod: up to ~2 min from the registry (2026-12-08). With
+# this cache and prefer-offline the install resolves locally; a version newer than the cached one still downloads.
+ENV npm_config_cache=/opt/npm-cache \
+    npm_config_prefer_offline=true
+RUN mkdir /tmp/warm && cd /tmp/warm && npm init -y > /dev/null \
+ && npm install --no-audit --no-fund --loglevel=error @napi-rs/canvas@^1.1.1 puppeteer-core@^25.17.0 \
+ && node -e "require('@napi-rs/canvas')" && cd / && rm -rf /tmp/warm && chmod -R a+rwX /opt/npm-cache
+
 # ---- stage marker: code, styles, bench plan
 COPY packages/contract /app/packages/contract
 COPY bench /app/bench
