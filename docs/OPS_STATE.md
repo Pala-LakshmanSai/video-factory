@@ -759,3 +759,17 @@ Sample s1 (carrier video, first 195 s) renders: j_3ffb6b6a7aaa44cb $0.32, j_3b03
 j_00d7d62660774a37 $0.10, j_8fd5bdf8e8a44598 $0.10 (final). Stages and study ~$1.3. No Kie. Total ~$1.89.
 fitshots.py (this skill) now fits each beat's dur + FIT_PAD 0.4 s, because the compositor plays a clip over the
 dissolve overlaps too; inside-the-ranks-usa's copy still fits dur only.
+
+## 2026-12-08 coldfusion style (new skill style, channel clone)
+Skill `~/.claude/skills/coldfusion` (synced), doc docs/styles/coldfusion.md, sample samples/coldfusion.mp4. Calm
+tech/business/space documentary: real NASA/archive/news footage in long holds joined by dissolves and fades through
+black, coral Oswald Light number cards, Playfair quotes, italic caps chapter titles, star-field orbit diagrams, one Kie
+hero CG model per object with italic caps labels, torn-slice glitch turns, own line-diamond sting and corner bug, own
+Suno beds >=15 LU under the voice. Prefs #188-#190. Refine log: style-kits/_refine/coldfusion/2026-12-08/LOG.md.
+Engine: `FrameReader` (media.js) clamps a clip start past the clip's end (ffprobe) instead of failing the chunk;
+cf.js `glitch` must hash its rng seed (util xorshift starts near 0 for small seeds). Grades darken by gain, not by
+lowering contrast (that lifts the blacks). Reference whole videos download locally (yt-dlp); pods are bot-walled.
+Sample s1 (Apollo 13 video, first 195 s) renders: j_111251e5e8c34d1c failed $0.05 (clip overrun, fixed),
+j_fddc914dc7d444c5 $0.07, j_c4e7439a0bf44a7b $0.08, j_28a3c26e545440d7 $0.10, j_2fea5580464440e3 $0.11 (final).
+Stages and study ~$3.7 (the GrowFaceless reference-download attempt alone ~$1.6). Kie: 6 CG stills + 3 Suno beds
+~$0.55. Total ~$4.7. No control-plane change (skill styles are not listed in styles.ts / mcp.ts).
