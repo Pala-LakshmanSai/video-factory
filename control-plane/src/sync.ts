@@ -221,9 +221,18 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			const b = await body();
 			const folder = String(b.folder ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).pop()!.slice(0, 200);
 			if (!folder) return bad("folder: the video's job folder");
-			const at = Date.now();
-			await db.prepare("INSERT OR IGNORE INTO video_starts (by, folder, at, title) VALUES (?, ?, ?, ?)").bind(await who(), folder, at, String(b.title ?? "").slice(0, 200) || null).run();
-			return Response.json(await db.prepare("SELECT folder, at, title FROM video_starts WHERE by = ? AND folder = ?").bind(await who(), folder).first());
+			const t = Date.now();
+			// at: when the owner asked for the video (vf reads it from the Claude session); never in the future, at most 7 days back
+			const at = Number.isFinite(Number(b.at)) && Number(b.at) > 0 ? Math.min(t, Math.max(t - 7 * 86400_000, Number(b.at))) : t;
+			const title = String(b.title ?? "").trim().slice(0, 200) || null;
+			const me = await who();
+			const had = await db.prepare("SELECT at, title FROM video_starts WHERE by = ? AND folder = ?").bind(me, folder).first<{ at: number; title: string | null }>();
+			const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
+			if (had && title && had.title && norm(had.title) !== norm(title) && !b.force)
+				return bad(`job folder "${folder}" is already the timer of another video ("${had.title}", started ${new Date(had.at).toISOString()}): use a new job folder for this video`, 409);
+			if (!had || b.force) await db.prepare("INSERT OR REPLACE INTO video_starts (by, folder, at, title) VALUES (?, ?, ?, ?)").bind(me, folder, at, title ?? had?.title ?? null).run();
+			else await db.prepare("UPDATE video_starts SET at = MIN(at, ?), title = COALESCE(title, ?) WHERE by = ? AND folder = ?").bind(at, title, me, folder).run();
+			return Response.json(await db.prepare("SELECT folder, at, title FROM video_starts WHERE by = ? AND folder = ?").bind(me, folder).first());
 		}
 		if (p === "/sync/timers" && req.method === "GET") {
 			if (!(await ownerOnly())) return bad("owner only", 403);

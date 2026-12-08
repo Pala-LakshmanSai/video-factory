@@ -223,7 +223,7 @@ async function uploadBundle(entries, base) {
 		say(`  ${done}/${bySha.size} checked, ${sent} uploaded (${fmtB(sentB)})`);
 	});
 	writeJson(seenF, seen);
-	if (errs.length) throw new Error(`${errs.length} uploads failed (run the same command again to resume): ${errs[0][1].message}`);
+	if (errs.length) throw new Error(`${errs.length} uploads failed (run the same command again to resume): ${errs[0][1].message}${errs[0][1].cause ? ` (${errs[0][1].cause.code ?? ""} ${errs[0][1].cause.message ?? errs[0][1].cause})` : ""}`);
 	const manifest = { ...base, files };
 	const mf = join(work, `manifest-${process.pid}.json`);
 	writeFileSync(mf, JSON.stringify(manifest));
@@ -1337,7 +1337,7 @@ async function publishAsset(name) {
 		bytes += out[rel].size;
 		if (++done % 200 === 0) say(`  ${done}/${files.size}`);
 	});
-	if (errs.length) throw new Error(`${errs.length} upload(s) failed (run again to resume): ${errs[0][1].message}`);
+	if (errs.length) throw new Error(`${errs.length} upload(s) failed (run again to resume): ${errs[0][1].message}${errs[0][1].cause ? ` (${errs[0][1].cause.code ?? ""} ${errs[0][1].cause.message ?? errs[0][1].cause})` : ""}`);
 	if (ASSET_MARKER[name] && !out[ASSET_MARKER[name]]) throw new Error(`${name} has no ${ASSET_MARKER[name]}: not a finished copy`);
 	const mf = join(LOCAL, "assets", `publish-${name}.json`);
 	mkdirSync(dirname(mf), { recursive: true });
@@ -1819,15 +1819,53 @@ async function usageCmd() {
 	for (const c of r.json.calls ?? []) console.log(`  ${t(c.at)}  ${c.model ?? c.path}  ${c.project ?? ""}  ${c.prompt ?? ""}`.slice(0, 300));
 }
 
-// vf timer start <job folder> [--title "..."]   marks when a video was started (any key; the first mark wins).
+// vf timer start <job folder> [--title "..."] [--at <time>] [--force]   marks when a video was started: when the owner
+// asked in this Claude session (any key; the earliest mark wins; a folder holding another video's timer is refused).
 // vf timers [--days 30] [--by <name>] [--all]   owner only: every video, who made it, when it started and finished, how long it took.
+/** When the owner asked for the video, from this Claude Code session's transcript
+ *  (~/.claude/projects/<dir>/<CLAUDE_CODE_SESSION_ID>.jsonl): the first message the owner typed since the session's
+ *  previous `vf timer start` (later follow-ups and answers don't move it); notices, command output and tool answers
+ *  are not the owner typing. */
+function requestTime() {
+	const sid = process.env.CLAUDE_CODE_SESSION_ID;
+	const root = join(homedir(), ".claude", "projects");
+	if (!sid || !existsSync(root)) return null;
+	const file = readdirSync(root).map((d) => join(root, d, `${sid}.jsonl`)).find((p) => existsSync(p));
+	if (!file) return null;
+	const START = /(^|[;&|(]\s*)(node\s+\S*vf\.mjs|\S*\/vf|vf)\s+timer\s+start\b/m;
+	let cur = null, used = null; // cur: first owner message not yet claimed by a timer start; used: the last one claimed
+	for (const line of readFileSync(file, "utf8").split("\n")) {
+		if (!line.includes('"type":"user"') && !line.includes("timer start")) continue;
+		let d;
+		try {
+			d = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (d.isSidechain) continue;
+		const c = d.message?.content;
+		if (d.type === "assistant") {
+			if (Array.isArray(c) && c.some((x) => x.type === "tool_use" && START.test(String(x.input?.command ?? ""))) && cur != null) (used = cur), (cur = null);
+			continue;
+		}
+		if (d.type !== "user" || d.isMeta || d.toolUseResult) continue;
+		const text = typeof c === "string" ? c : Array.isArray(c) && c.every((x) => x.type === "text" || x.type === "image") ? c.filter((x) => x.type === "text").map((x) => x.text).join(" ") : null;
+		if (text == null || /^\s*<(task-notification|bash-|local-command|side-sessions|ci-monitor|command-)|^\s*Caveat:/.test(text)) continue;
+		const t = Date.parse(d.timestamp);
+		if (Number.isFinite(t) && cur == null) cur = t;
+	}
+	return cur ?? used;
+}
+
 async function timerCmd(sub) {
 	if (sub === "start") {
-		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title"));
-		if (!folder) throw new Error('usage: vf timer start <job folder> [--title "Video title"]');
-		const r = await api("POST", "/sync/video-start", { folder: resolve(folder), ...(opt("--title") ? { title: opt("--title") } : {}) });
+		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title") && a !== opt("--at"));
+		if (!folder) throw new Error('usage: vf timer start <job folder> [--title "Video title"] [--at <ISO time the owner asked>] [--force]');
+		const at = opt("--at") ? Date.parse(opt("--at")) : requestTime();
+		if (opt("--at") && !Number.isFinite(at)) throw new Error(`--at: not a time: ${opt("--at")}`);
+		const r = await api("POST", "/sync/video-start", { folder: resolve(folder), ...(opt("--title") ? { title: opt("--title") } : {}), ...(at ? { at } : {}), ...(flag("--force") ? { force: true } : {}) });
 		if (r.status !== 200) throw new Error(r.json.error ?? `timer: ${r.status}`);
-		return console.log(`timer for ${r.json.folder} started ${new Date(r.json.at).toLocaleString()}`);
+		return console.log(`timer for ${r.json.folder}${r.json.title ? ` ("${r.json.title}")` : ""} started ${new Date(r.json.at).toLocaleString()}${at ? (opt("--at") ? " (given)" : " (when the owner asked, from this session)") : " (now: no Claude session transcript found)"}`);
 	}
 	const r = await api("GET", `/sync/timers?days=${Number(opt("--days", 30))}`);
 	if (r.status !== 200) throw new Error(r.json.error ?? `timers: ${r.status}`);
@@ -1835,13 +1873,16 @@ async function timerCmd(sub) {
 	const dur = (ms) => { const m = Math.round(ms / 6e4); return m >= 1440 ? `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h` : `${Math.floor(m / 60)}h ${m % 60}m`; };
 	const by = opt("--by")?.toLowerCase();
 	const all = r.json.videos.filter((v) => !by || v.by.toLowerCase().includes(by)).sort((a, b) => b.started - a.started);
-	const line = (v) => console.log(`${v.by.padEnd(16)} ${(v.skill ?? "").padEnd(16)} started ${t(v.started).padEnd(17)} ${v.status === "finished" ? `took ${dur(v.took_ms).padEnd(8)}` : v.status === "stalled" ? `stalled ${t(v.last)}` : `running ${dur(r.json.now - v.started)}`}  ${v.title}`);
+	// asked: started when the owner asked (exact); activity: first recorded work, so the time taken is at least this; unknown: not claimed
+	const ge = (v) => (v.start_src === "activity" ? ">=" : "");
+	const start = (v) => (v.start_src === "asked" ? `asked ${t(v.started)}` : v.start_src === "activity" ? `first work ${t(v.started)}` : "start not recorded");
+	const line = (v) => console.log(`${v.by.padEnd(16)} ${(v.skill ?? "").padEnd(16)} ${start(v).padEnd(29)} ${v.status === "stalled" ? `stalled ${t(v.last)}` : v.started == null ? (v.status === "finished" ? `finished ${t(v.finished)}` : "running") : v.status === "finished" ? `took ${ge(v)}${dur(v.took_ms)}` : `running ${ge(v)}${dur(r.json.now - v.started)}`}  ${v.title}`);
 	const real = all.filter((v) => !v.test), tests = all.filter((v) => v.test);
 	const n = (s, xs = real) => xs.filter((v) => v.status === s).length;
 	console.log(`videos since ${t(r.json.since)}: ${real.length} (${n("finished")} finished, ${n("in_progress")} running, ${n("stalled")} stalled)`);
 	real.forEach(line);
-	const done = real.filter((v) => v.status === "finished");
-	if (done.length) console.log(`average time per finished video: ${dur(done.reduce((a, v) => a + v.took_ms, 0) / done.length)}`);
+	const timed = real.filter((v) => v.status === "finished" && v.start_src === "asked");
+	console.log(timed.length ? `average, request to final render: ${dur(timed.reduce((a, v) => a + v.took_ms, 0) / timed.length)} (${timed.length} timed videos)` : "average: no finished video timed from the request yet");
 	if (flag("--all")) console.log(`\nsamples and tests: ${tests.length}`), tests.forEach(line);
 	else if (tests.length) console.log(`(+${tests.length} style samples and tests hidden; --all shows them)`);
 }

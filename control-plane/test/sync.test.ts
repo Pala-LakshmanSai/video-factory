@@ -237,12 +237,27 @@ describe("what a team key may not do", () => {
 		await job("old", "Titanic old cut", "footage", null, t0 - 5 * h); // a render older than the mark, matched by its title
 		await job("s1", "stage x scratch", "stage", "/tmp/scratch", t0);
 		const v2 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; started: number; took_ms: number | null }[] }).videos;
-		expect(v2.find((x) => x.folder === "titanic")!.started).toBe(t0 - 5 * h);
+		expect(v2.find((x) => x.folder === "titanic")!.started).toBe(t0); // a render matched only by its title does not move the start
 		expect(v2.some((x) => x.folder === "scratch")).toBe(false); // pod steps only: not a video
 		await ins("smp", "preview_ready", "/home/va/jobs/smp", t0 - 30 * h, t0 - 30 * h); // left at its preview
 		await env.DB.prepare("UPDATE jobs SET title = 'Fathom style sample round 3' WHERE id = 'smp'").run();
 		const v3 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; status: string; test: boolean }[] }).videos;
 		expect(v3.find((x) => x.folder === "smp")).toMatchObject({ status: "stalled", test: true });
+	});
+	it("timer start: the owner's request time, the earliest mark wins, a folder holding another video is refused", async () => {
+		const t = Date.now();
+		const mark = async (json: Record<string, unknown>) => {
+			const r = await req("/sync/video-start", { json });
+			return { status: r.status, body: (await r.json()) as { at: number; title: string; error?: string } };
+		};
+		expect((await mark({ folder: "jobs/wv-1", title: "Skincare Brands", at: t - 600_000 })).body.at).toBe(t - 600_000);
+		expect((await mark({ folder: "jobs/wv-1", title: "skincare brands", at: t - 900_000 })).body.at).toBe(t - 900_000); // earlier: moves back
+		expect((await mark({ folder: "jobs/wv-1", title: "Skincare Brands" })).body.at).toBe(t - 900_000); // later: kept
+		const clash = await mark({ folder: "jobs/wv-1", title: "Prime Members 60+" });
+		expect(clash.status).toBe(409);
+		expect(clash.body.error).toContain("use a new job folder");
+		expect((await mark({ folder: "jobs/wv-1", title: "Prime Members 60+", at: t - 300_000, force: true })).body).toMatchObject({ title: "Prime Members 60+", at: t - 300_000 });
+		expect((await mark({ folder: "x", at: t + 3600_000 })).body.at).toBeLessThanOrEqual(Date.now()); // never in the future
 	});
 	it("balances: real charges are the drops between snapshots; unpriced music shares its window's Kie drop", async () => {
 		const { priceFromBalance, report } = await import("../src/usage");

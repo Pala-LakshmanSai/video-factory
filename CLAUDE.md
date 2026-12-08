@@ -51,8 +51,9 @@ cleaned first (`vf stage clean`: pauses trimmed to the pacing, retakes cut keepi
 the style video by docs/host/README.md (full screen: docs/host/FULLSCREEN.md, corner: docs/host/CORNER.md,
 `scripts/host.py check` before rendering, `vf footage --host`).
 Video timers (owner, 2026-12-08): as soon as a new video's job folder exists, run
-`node scripts/vf.mjs timer start <job folder> --title "<title>"`. The video counts as finished when its last final render
-is done. When the owner asks how long videos took / when they started: `node scripts/vf.mjs timers [--days N] [--by <name>]`
+`node scripts/vf.mjs timer start <job folder> --title "<title>"` (it records when the owner asked, read from this session).
+One job folder per video, named for that video: never reuse a folder another video or session uses; if timer start says
+the folder is taken, make a new folder. The video counts as finished when its last final render is done. When the owner asks how long videos took / when they started: `node scripts/vf.mjs timers [--days N] [--by <name>]`
 (every person and machine; live page https://video-factory.lakshmansai121.workers.dev/admin/usage/timers).
 
 ## Setup guide / new person (owner, 2026-12-05)

@@ -40,7 +40,7 @@ input[type=search]{font:inherit;border:1px solid var(--line);border-radius:8px;p
 <div class=stats>
 <div class=stat><b id=s-run>–</b><span>Running now</span></div>
 <div class=stat><b id=s-done>–</b><span>Finished</span></div>
-<div class=stat><b id=s-avg>–</b><span>Average time per video</span></div>
+<div class=stat><b id=s-avg>–</b><span id=s-avgn>Average time per video</span></div>
 <div class=stat><b id=s-stall>–</b><span>Stalled (no activity 24 h)</span></div>
 </div>
 <h2>Running now</h2><div class=list id=running></div>
@@ -53,19 +53,21 @@ const DAYS=${days};let D=null,last=0;
 const $=(t,a,...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a||{}))e.setAttribute(n,v);e.append(...k.filter(x=>x!=null));return e};
 const dur=ms=>{const s=Math.max(0,Math.floor(ms/1e3)),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+"d "+h+"h":h?h+"h "+String(m).padStart(2,"0")+"m":m+"m "+String(s%60).padStart(2,"0")+"s"};
 const when=ms=>new Date(ms).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
-const meta=v=>[v.by,v.skill,"started "+when(v.started)].filter(Boolean).join(" · ");
+const meta=v=>[v.by,v.skill,v.start_src==="asked"?"asked "+when(v.started):v.start_src==="activity"?"first work "+when(v.started)+" (asked earlier, not recorded)":"start not recorded"].filter(Boolean).join(" · ");
+const ge=v=>v.start_src==="activity"?"≥ ":"";
 function row(v){
   const t=v.link?$("a",{href:v.link,target:"_blank",rel:"noopener"},v.title):v.title;
-  const right=v.status==="finished"?$("div",{class:"dur"},dur(v.took_ms)):v.status==="stalled"?$("div",{class:"dur stalled"},"stalled since "+when(v.last)):$("div",{class:"dur in_progress","data-from":v.started},dur(Date.now()-v.started));
+  const right=v.status==="stalled"?$("div",{class:"dur stalled"},"stalled since "+when(v.last)):v.started==null?$("div",{class:"dur stalled"},v.status==="finished"?"duration unknown":"running"):v.status==="finished"?$("div",{class:"dur"},ge(v)+dur(v.took_ms)):$("div",{class:"dur in_progress","data-from":v.started,"data-ge":ge(v)},ge(v)+dur(Date.now()-v.started));
   return $("div",{class:"row"},$("div",{},$("div",{class:"t"},t),$("div",{class:"m"},meta(v))),$("div",{class:"when"},v.finished?"finished "+when(v.finished):""),right)}
 function render(){
   if(!D)return;
   const showT=document.getElementById("tests").checked,q=document.getElementById("q").value.trim().toLowerCase();
-  const real=D.videos.filter(v=>!v.test),done=real.filter(v=>v.status==="finished");
+  const real=D.videos.filter(v=>!v.test),done=real.filter(v=>v.status==="finished"),timed=done.filter(v=>v.start_src==="asked");
   const running=D.videos.filter(v=>v.status==="in_progress"&&(showT||!v.test));
   document.getElementById("s-run").textContent=running.length;
   document.getElementById("s-done").textContent=done.length;
-  document.getElementById("s-avg").textContent=done.length?dur(done.reduce((a,v)=>a+v.took_ms,0)/done.length).replace(/ \\d+s$/,""):"–";
+  document.getElementById("s-avg").textContent=timed.length?dur(timed.reduce((a,v)=>a+v.took_ms,0)/timed.length).replace(/ \\d+s$/,""):"–";
+  document.getElementById("s-avgn").textContent=timed.length?"Average, request to final render ("+timed.length+" timed)":"Average: none timed from the request yet";
   document.getElementById("s-stall").textContent=real.filter(v=>v.status==="stalled").length;
   const r=document.getElementById("running");
   r.replaceChildren(...(running.length?running.map(row):[$("div",{class:"empty"},"Nothing is being made right now.")]));
@@ -78,7 +80,7 @@ async function load(){
     if(!r.ok)throw new Error(r.status);
     D=await r.json();last=Date.now();document.getElementById("dot").className="dot";render()}
   catch(e){document.getElementById("dot").className="dot off";document.getElementById("upd").textContent="Can't reach the factory, retrying…"}}
-setInterval(()=>{for(const e of document.querySelectorAll("[data-from]"))e.textContent=dur(Date.now()-Number(e.dataset.from));
+setInterval(()=>{for(const e of document.querySelectorAll("[data-from]"))e.textContent=e.dataset.ge+dur(Date.now()-Number(e.dataset.from));
   if(last)document.getElementById("upd").textContent="Live · updated "+Math.round((Date.now()-last)/1e3)+" s ago"},1000);
 setInterval(load,30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 document.getElementById("q").oninput=render;document.getElementById("tests").onchange=render;

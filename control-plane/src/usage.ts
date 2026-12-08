@@ -152,6 +152,12 @@ export const isTest = (title: string) => /\b(sample|test|probe|drill|requal|qual
 /** A video not finished and with no activity for 24 h was dropped or left at its preview. */
 export const STALL_MS = 24 * 3600_000;
 
+/** Where a video's start comes from: "asked" (the timer mark: when the owner asked), "activity" (the first recorded work
+ *  in its own folder: the real start was earlier, so its time is a lower bound) or "unknown" (a render not tied to a
+ *  folder, matched by title or time: no start or duration is claimed for it). */
+export const startSrc = (marked: boolean, folder: string | null, renders: { matched: string | null }[]) =>
+	marked ? "asked" : folder && renders.every((r) => r.matched === "folder") ? "activity" : "unknown";
+
 /** Everything the dashboard shows. The unit is a project: one job folder with its final renders, the pod steps run
  *  for it and the AI pictures, clips and music made in it. A render from before renders recorded their folder is
  *  matched by its title (the folder name in it), else to the only project of that skill busy in the 48 hours before it. */
@@ -178,8 +184,11 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 		return p;
 	};
 	const item = (j: JobRow): Item => ({ id: j.id, at: j.created_at, title: j.title, state: j.state, usd: j.cost_usd ?? 0, client: j.client, done_at: j.state === "done" ? j.updated_at : null });
-	for (const j of jobs.filter((x) => x.style === "stage")) {
-		const p = proj(j.created_by!, folderOf(j), j.created_at, undefined, j.skill ?? j.title.split(/\s+/)[1] ?? null);
+	// oldest step first: a project's style is its first step's skill (a later step may run on another skill's engine,
+	// e.g. doomsday on gta's); the host cleaner ("host") names no style
+	for (const j of jobs.filter((x) => x.style === "stage").sort((a, b) => a.created_at - b.created_at)) {
+		const sk = j.skill ?? j.title.split(/\s+/)[1] ?? null;
+		const p = proj(j.created_by!, folderOf(j), j.created_at, undefined, sk === "host" ? null : sk);
 		p.steps.push(item(j));
 		p.steps_usd += j.cost_usd ?? 0;
 		if (j.client) p.hosts.add(j.client);
@@ -223,10 +232,14 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 	const marked = new Map<string, number>();
 	for (const s of starts) {
 		const p = proj(same(s.by), s.folder, s.at, s.title ?? s.folder);
+		if (s.title) p.name = s.title;
 		marked.set(p.key, s.at);
 	}
+	// a render guessed into a folder (by title or time) never times a video with a known start: only renders that
+	// recorded the folder do; with no known start, any render gives the finish (no duration is claimed then)
 	const list = [...projects.values()]
-		.map((p) => ({ ...p, ...timer(marked.get(p.key) ?? p.first, p.renders), marked: marked.has(p.key), hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
+		.map((p) => ({ p, src: startSrc(marked.has(p.key), p.folder, p.renders) }))
+		.map(({ p, src }) => ({ ...p, ...timer(marked.get(p.key) ?? p.first, src === "unknown" ? p.renders : p.renders.filter((r) => r.matched === "folder")), marked: marked.has(p.key), start_src: src, hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
 		.sort((a, b) => b.last - a.last);
 
 	// people: the owner, every access key (removed ones only if they did something), anyone else seen in the period
@@ -287,9 +300,10 @@ export async function timers(db: D1Database, days: number, ownerName = "Owner") 
 		videos: r.projects
 			.filter((x) => x.marked || x.renders.length)
 			.map((x) => {
-				const title = x.renders[0]?.title ?? x.name;
+				const title = x.marked ? x.name : (x.renders[0]?.title ?? x.name);
 				const status = x.finished != null ? "finished" : r.now - x.last > STALL_MS ? "stalled" : "in_progress";
-				return { by: name.get(x.by) ?? x.by, folder: x.folder, title, test: isTest(title), status, skill: x.skill, started: x.started, finished: x.finished, last: x.last, took_ms: x.took_ms, renders: x.renders.length, usd: x.total_usd, link: x.renders.find((y) => y.link)?.link ?? null };
+				const known = x.start_src !== "unknown";
+				return { by: name.get(x.by) ?? x.by, folder: x.folder, title, test: isTest(title), status, start_src: x.start_src, skill: x.skill, started: known ? x.started : null, finished: x.finished, last: x.last, took_ms: known ? x.took_ms : null, renders: x.renders.length, usd: x.total_usd, link: x.renders.find((y) => y.link)?.link ?? null };
 			}),
 	};
 }
