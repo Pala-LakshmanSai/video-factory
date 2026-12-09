@@ -866,8 +866,8 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   refuses CC BY/BY-SA/MacLeod/Buckley music by name or library.json licence (24 engines + aviation library.js);
   doomsday's MacLeod beds replaced by our own (bed__dark-a/b, tension__war-a/b). fathom + tactical-genius relief now
   NASA SRTM via GIBS colour-index tiles (PD, decoded to metres, dequantised), TG rivers our own from that SRTM
-  (`rivers()`, osmRivers alias); pod stills before/after match (jobs/map-attrib-test-1209*). Still on AWS Terrain
-  Tiles: atrium, neo, critical-latitude (critical-latitude needs bathymetry). Open: vf timer start
+  (`rivers()`, osmRivers alias); pod stills before/after match (jobs/map-attrib-test-1209*). atrium, neo,
+  critical-latitude switched too (next entry). Open: vf timer start
   in a side session takes the session's first message, and renders under <job>-cloud don't finish the <job> timer;
   Mac internal disk hit 0 bytes during this work (Claude's /tmp + 35 GB of chat history) - consider
   CLAUDE_CODE_TMPDIR on KIOXIA. Next: a new timed full video to measure against 2 h.
@@ -877,3 +877,11 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   Fix: simultaneous calls lost the newest idle bench to each other and rented new pods (slower, never wrong); now each
   call tries every idle bench of the folder (control-plane/src/stage.ts idleBenches, test speed2). DEPLOY PENDING:
   `cd control-plane && npx wrangler deploy` (no migration).
+- #203 map bases, atrium / neo / critical-latitude (2026-12-09): engine gfx/geo.js elevation is now NASA SRTM via GIBS
+  (ASTER GDEM past 60N/56S, despiked: 3x3 median, 120 m, twice, for pits on ice caps) on land and NOAA ETOPO 2022 15"
+  (public domain; NOAA ImageServer DEM_global_mosaic locked to raster 4593, bsq float32) where SRTM is transparent (sea),
+  held <= 0 m at the coast so coastlines stay SRTM's. Same terrarium tiles (demx4-*.png), dequant() after each stitch,
+  cache keys relief-srtm- / sat-srtm- / bathy-srtm- (old bases not reused). No AWS anywhere in the skills now.
+  Pod stills before/after (jobs/map-attrib-test-1209-b/cmp): atrium Alps z10 + Gibraltar z8, neo Af-Pak sat z7 +
+  Pacific bathy z4 + Alps relief z9, critical-latitude Atlantic z4 + Aegean z7 + Iceland z7 keep their looks; sea floor
+  reads as before. ~$0.15.
