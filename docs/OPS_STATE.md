@@ -871,3 +871,9 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   in a side session takes the session's first message, and renders under <job>-cloud don't finish the <job> timer;
   Mac internal disk hit 0 bytes during this work (Claude's /tmp + 35 GB of chat history) - consider
   CLAUDE_CODE_TMPDIR on KIOXIA. Next: a new timed full video to measure against 2 h.
+- Concurrent range stages (2026-12-09): 4 `ranges.py stage` runs on one job folder at once are safe. Pod test
+  jobs/range-race-1209 (3 rounds x 4 ranges, cold, then warm benches reused across ranges): every range got exactly its
+  own qa/range-k and assets/foot files, nothing stale (the agent deletes returned files; ranges read only their own k).
+  Fix: simultaneous calls lost the newest idle bench to each other and rented new pods (slower, never wrong); now each
+  call tries every idle bench of the folder (control-plane/src/stage.ts idleBenches, test speed2). DEPLOY PENDING:
+  `cd control-plane && npx wrangler deploy` (no migration).

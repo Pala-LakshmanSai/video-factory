@@ -37,16 +37,19 @@ const getTask = (db: D1Database, id: string) => db.prepare("SELECT * FROM stage_
 const taskByKey = (db: D1Database, key: string) => db.prepare("SELECT * FROM stage_tasks WHERE request_key = ?").bind(key).first<TaskRow>();
 const OPEN = "('queued','running')";
 
-/** An idle warm bench for this folder/person/compute: live pod, no task queued or running. */
-async function idleBench(db: D1Database, project: string, by: string, compute: string | null) {
+/** The idle warm benches for this folder/person/compute (live pod, no task queued or running), newest first. Concurrent
+ *  `vf stage` calls of one folder (4 source ranges at once) each try them in turn, so a call that loses the newest bench
+ *  to another still takes the next idle one instead of renting a new pod. */
+async function idleBenches(db: D1Database, project: string, by: string, compute: string | null) {
 	return db
 		.prepare(
 			`SELECT j.* FROM jobs j WHERE j.style = 'stage' AND j.warm = 1 AND j.state = 'rendering' AND j.project = ? AND j.created_by IS ? AND j.compute IS ?
 			 AND j.stage = 'warm_idle' AND EXISTS (SELECT 1 FROM pods p WHERE p.job_id = j.id AND p.deleted_at IS NULL AND p.delete_reason IS NULL)
-			 AND NOT EXISTS (SELECT 1 FROM stage_tasks t WHERE t.job_id = j.id AND t.state IN ${OPEN}) ORDER BY j.updated_at DESC LIMIT 1`,
+			 AND NOT EXISTS (SELECT 1 FROM stage_tasks t WHERE t.job_id = j.id AND t.state IN ${OPEN}) ORDER BY j.updated_at DESC LIMIT 8`,
 		)
 		.bind(project, by, compute)
-		.first<JobRow>();
+		.all<JobRow>()
+		.then((r) => r.results);
 }
 
 /** The task's share of the pod: from its start (the first task: from the job's creation, boot included) to its end. */
@@ -129,9 +132,10 @@ export async function stageRoute(req: Request, e: Env, parts: string[], defer: (
 			const prev = rk ? await taskByKey(e.DB, rk) : null;
 			if (prev) return Response.json({ job_id: prev.id, state: "rendering", warm: true, bench: prev.job_id });
 			if (/^[0-9a-f]{64}$/.test(bundle)) {
-				const bench = await idleBench(e.DB, project!, by, b.compute === "gpu" ? "gpu" : null);
-				const t = bench ? await onBench(e.DB, bench, { bundle, skill, title, minutes, key: rk }) : null;
-				if (t) return Response.json({ job_id: t, state: "rendering", warm: true, bench: bench!.id, reused: true });
+				for (const bench of await idleBenches(e.DB, project!, by, b.compute === "gpu" ? "gpu" : null)) {
+					const t = await onBench(e.DB, bench, { bundle, skill, title, minutes, key: rk });
+					if (t) return Response.json({ job_id: t, state: "rendering", warm: true, bench: bench.id, reused: true });
+				}
 			}
 		}
 		let job;

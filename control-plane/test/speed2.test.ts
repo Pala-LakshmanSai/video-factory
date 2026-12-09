@@ -120,6 +120,15 @@ describe("warm workbench (vf stage)", () => {
 		expect((await agent(a.bench, "/next-task")).status).toBe(204);
 	});
 
+	it("concurrent calls of one folder (source ranges) each take a different idle bench, no new pod", async () => {
+		const a = await warmPost(), b = await warmPost(SHA, { request_key: "secondbench1" });
+		expect(b.bench).not.toBe(a.bench); // a was busy: its own bench
+		for (const j of [a.bench, b.bench]) (await boot(j), await agent(j, "/result", { files: {}, seconds: 1, warm: true }));
+		const [x, y] = await Promise.all([warmPost(SHA2, { request_key: "concurrent01" }), warmPost(SHA2, { request_key: "concurrent02" })]);
+		expect(x.reused && y.reused).toBe(true);
+		expect(new Set([x.bench, y.bench])).toEqual(new Set([a.bench, b.bench]));
+	});
+
 	it("idle: /next-task closes the bench (410, done, pod deleted); a new call then rents a new bench", async () => {
 		const a = await warmPost();
 		await boot(a.bench);
