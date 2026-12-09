@@ -790,3 +790,7 @@ Stages and study ~$3.7 (the GrowFaceless reference-download attempt alone ~$1.6)
   are deleted after upload, the bundle cache still counted it): ship such inputs via `--with` and don't `--get` them.
 - The clean stage misses retakes inside one whisper chunk (16 here: reworded restarts, repeats > 10 words); scan
   words.json for repeated 4-grams within 40 words and edit `keep` before cutting (pref #192).
+- 2026-12-09 wendover-host-1 sourcing: the factory had no Pexels/Pixabay keys (stock search silently returned 0). Owner added a
+  Pexels key -> `~/.claude/skills/vf-source/secrets/pexels.key` (synced root); still no Pixabay key. YouTube CC search alone gave
+  ~37 % usable for everyday/senior lifestyle shots, and several "CC" uploads are re-posted videvo clips with a watermark - check frames.
+  8 parallel `source.py find` agents queued ~130 searches and slowed GrowFaceless search to ~3 min each; 4 agents is plenty.
