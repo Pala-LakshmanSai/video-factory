@@ -794,3 +794,20 @@ Stages and study ~$3.7 (the GrowFaceless reference-download attempt alone ~$1.6)
   Pexels key -> `~/.claude/skills/vf-source/secrets/pexels.key` (synced root); still no Pixabay key. YouTube CC search alone gave
   ~37 % usable for everyday/senior lifestyle shots, and several "CC" uploads are re-posted videvo clips with a watermark - check frames.
   8 parallel `source.py find` agents queued ~130 searches and slowed GrowFaceless search to ~3 min each; 4 agents is plenty.
+
+## 2026-12-09 Speed audit: why videos took 19 h, and the fixes
+Measured from the session logs of the 4 running videos (wv-skincare, wendover-host-1, doomsday-everything, doom-face-theory):
+10-14 h of each 19 h was the session waiting overnight for "continue <job>" (stage chats, pref #172); 1.1 h a Mac
+internet outage; the active ~4-6 h went to failed take uploads, Drive refusing repeat downloads, 5-7 re-cuts of the host
+video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 pod) and beat-by-beat sourcing.
+- Workflow (pref #194, replaces #172): one chat runs plan -> source -> build -> QA with a fresh subagent per stage
+  (vf-workflow skill); never stops for "continue". All 28 style skills point to it.
+- GPU (pref #196): whisper.cpp built with CUDA + runtime-loaded CPU backends (renderer/Dockerfile); voice/clean/sound/
+  check stages default to GPU pods. `vf stage check` prints the GPU and the backend whisper used.
+- Takes: files > 1 GiB upload as 512 MiB content-addressed parts (resumable, nothing copied on the Mac), joined by the
+  pod agent; a Drive link that serves a web page fails at once with a clear message.
+- Retakes: host.py word-level scan (3-word restarts with no pause) found 11 of the 19 retakes wv-skincare's clean missed;
+  clean runs --plan-only (audio) then --edl <reviewed edl.json> (one video cut, content-named). Warm pods now forget
+  returned files, so a later task never runs on a stale copy (the cause of the identical third re-cut).
+- Sourcing (pref #197): GrowFaceless first; stock only as a capped fallback (generic beats or nothing on GrowFaceless, stock_share 15 %); `source.py batch` does a chapter at once
+  (transcript-first picks fetched in parallel, the rest on 6-beat look sheets); job limit in vf-source/limits.json.
