@@ -25,10 +25,14 @@ RUN curl -fsSL "$FFMPEG_URL" -o /tmp/ff.tar.xz && mkdir /ff && tar -xJf /tmp/ff.
  && grep -q ' h264_nvenc ' /tmp/enc.txt && grep -q ' libx264 ' /tmp/enc.txt \
  || (echo "ffmpeg build lacks h264_nvenc or libx264" && exit 1)
 
-# ---- stage: whisper.cpp whisper-cli for skill voice prep on pods (`vf stage voice`). Same release as the Macs
-# (Homebrew whisper-cpp 1.8.4) so word timings match a local run. Portable x86-64 (AVX2/FMA, no -march=native),
-# static, no OpenMP (ggml's own thread pool), so the binary needs nothing beyond libc/libstdc++.
-FROM ubuntu:22.04 AS whisper
+# ---- stage: whisper.cpp whisper-cli for voice timing and take cleaning on pods (`vf stage voice|clean`), owner
+# pref #196: GPU work runs on the GPU. Same release as the Macs (Homebrew whisper-cpp 1.8.4, Metal) so word timings
+# match. Built with the CUDA backend AND the CPU backends loaded at run time (GGML_BACKEND_DL): on a GPU pod whisper
+# runs on the GPU (a 27-min voiceover in ~1-2 min instead of 30+ min on ~7 vCPUs), on a CPU pod the same binary
+# falls back to the best CPU variant (AVX2/AVX-512) for that host. CUDA archs: Turing..Hopper real code plus
+# compute_90 PTX so newer GPUs JIT. The CUDA runtime + cuBLAS it needs ship next to it in /opt/whisper (the
+# final image stays -base: only whisper links them).
+FROM nvidia/cuda:12.6.3-devel-ubuntu22.04 AS whisper
 # apt through a mirror with retries: archive.ubuntu.com outages (2026-12-01) must not block image builds
 ARG UBUNTU_MIRROR=http://azure.archive.ubuntu.com/ubuntu
 RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#g" /etc/apt/sources.list \
@@ -36,10 +40,18 @@ RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRR
 ARG WHISPER_TAG=v1.8.4
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git build-essential cmake && rm -rf /var/lib/apt/lists/*
 RUN git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp /w \
- && cmake -S /w -B /w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+ && cmake -S /w -B /w/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+      -DGGML_CUDA=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON \
+      -DCMAKE_CUDA_ARCHITECTURES="75-real;80-real;86-real;89-real;90" \
+      -DCMAKE_INSTALL_RPATH='$ORIGIN' -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
       -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
  && cmake --build /w/build -j"$(nproc)" --target whisper-cli \
- && /w/build/bin/whisper-cli --help 2>&1 | grep -q -- '--dtw'
+ && mkdir -p /opt/whisper \
+ && cp /w/build/bin/whisper-cli /opt/whisper/ \
+ && find /w/build -name '*.so*' -exec cp -P {} /opt/whisper/ ';' \
+ && cp -P /usr/local/cuda/lib64/libcudart.so.12* /usr/local/cuda/lib64/libcublas.so.12* /usr/local/cuda/lib64/libcublasLt.so.12* /opt/whisper/ \
+ && ls /opt/whisper | grep -q 'ggml-cuda' && ls /opt/whisper | grep -q 'ggml-cpu' \
+ && /opt/whisper/whisper-cli --help 2>&1 | grep -q -- '--dtw'
 
 # ---- stage: node
 FROM ubuntu:22.04 AS node
@@ -68,7 +80,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NODE_ENV=production
 COPY --from=node /opt/node /opt/node
 COPY --from=ffmpeg /ff/bin/ffmpeg /ff/bin/ffprobe /usr/local/bin/
-COPY --from=whisper /w/build/bin/whisper-cli /usr/local/bin/
+# One folder: ggml loads its backends (libggml-cuda.so, libggml-cpu-*.so) from the real executable's directory
+COPY --from=whisper /opt/whisper /opt/whisper
+RUN ln -s /opt/whisper/whisper-cli /usr/local/bin/whisper-cli
 
 # ---- stage marker: skill-stage tools (`vf stage`, docs/KIT_WORKFLOW.md "Pod stages"): yt-dlp (standalone build; node is
 # its JavaScript runtime for YouTube), uv (makes the demucs venv on first --separate; UV_TORCH_BACKEND=auto picks the

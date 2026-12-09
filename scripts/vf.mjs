@@ -259,7 +259,7 @@ async function stageCmd() {
 		const b = argv[1] === "voice"
 			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
 			: check
-			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
+			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | sed "s/^/gpu /" || echo "gpu none"; ffmpeg -nostdin -hide_banner -f lavfi -i sine=d=3 -ar 16000 -ac 1 /tmp/w.wav -y 2>/dev/null; ls /opt/whisper/*.so* >/dev/null 2>&1 && echo "whisper libs ok"; whisper-cli -f /tmp/w.wav 2>&1 | grep -iE "using (CUDA|CPU)|no GPU|ggml_cuda_init" | head -2 | sed "s/^/whisper backend: /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "clean" // raw talking-head take -> host.mp4 + edl.json (docs/host/README.md)
 			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice") })
 			: argv[1] === "sound"
@@ -277,8 +277,11 @@ async function stageCmd() {
 		}
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod
-		const clean = argv[1] === "clean"; // whisper over a whole take: CPU pods hit the 30-min cap on a 10-min take (pref #124: retry on a GPU pod, never the Mac)
-		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), project: job, ...(check || flag("--cold") ? {} : { warm: true }), ...(opt("--compute", clean ? "gpu" : null) ? { compute: opt("--compute", clean ? "gpu" : null) } : {}) });
+		const clean = argv[1] === "clean";
+		// pref #196: GPU work on the GPU. whisper (voice, clean) and demucs (sound) run CUDA; check proves the GPU path.
+		// Other stages (downloads, file joins, scripts) stay on CPU pods unless --compute gpu.
+		const gpuStage = ["voice", "clean", "sound", "check"].includes(argv[1]);
+		const r = await api("POST", "/sync/stage", { request_key: randomBytes(12).toString("hex"), bundle: msha, skill, title: opt("--title", `${["voice", "sound", "check", "clean"].includes(argv[1]) ? argv[1] : "stage"} ${skill} ${basename(job)}`), minutes: Number(opt("--minutes", check ? 5 : clean ? 90 : 30)), ...(opt("--brief") ? { brief: opt("--brief") } : {}), project: job, ...(check || flag("--cold") ? {} : { warm: true }), ...(opt("--compute", gpuStage ? "gpu" : null) === "gpu" ? { compute: "gpu" } : {}) });
 		if (r.status !== 200) throw new Error(`stage not started: ${r.json.error ?? r.status}`);
 		id = r.json.job_id;
 		if (r.json.reused) say(`warm workbench ${r.json.bench}: this stage runs on the pod already up for ${basename(job)} (no new pod)`);
