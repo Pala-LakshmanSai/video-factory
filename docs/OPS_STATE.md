@@ -875,8 +875,8 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   jobs/range-race-1209 (3 rounds x 4 ranges, cold, then warm benches reused across ranges): every range got exactly its
   own qa/range-k and assets/foot files, nothing stale (the agent deletes returned files; ranges read only their own k).
   Fix: simultaneous calls lost the newest idle bench to each other and rented new pods (slower, never wrong); now each
-  call tries every idle bench of the folder (control-plane/src/stage.ts idleBenches, test speed2). DEPLOY PENDING:
-  `cd control-plane && npx wrangler deploy` (no migration).
+  call tries every idle bench of the folder (control-plane/src/stage.ts idleBenches, test speed2). Deployed 2026-12-09
+  (Worker ef2365c4).
 - #203 map bases, atrium / neo / critical-latitude (2026-12-09): engine gfx/geo.js elevation is now NASA SRTM via GIBS
   (ASTER GDEM past 60N/56S, despiked: 3x3 median, 120 m, twice, for pits on ice caps) on land and NOAA ETOPO 2022 15"
   (public domain; NOAA ImageServer DEM_global_mosaic locked to raster 4593, bsq float32) where SRTM is transparent (sea),
@@ -885,3 +885,9 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   Pod stills before/after (jobs/map-attrib-test-1209-b/cmp): atrium Alps z10 + Gibraltar z8, neo Af-Pak sat z7 +
   Pacific bathy z4 + Alps relief z9, critical-latitude Atlantic z4 + Aegean z7 + Iceland z7 keep their looks; sea floor
   reads as before. ~$0.15.
+- Failure audit 2026-12-09 (live D1, all 177 failed jobs): stage_failed 101, render_errors 53, failed_no_capacity 18
+  (14 on 2-3 Dec = empty account; none since 4 Dec), other 5. Pods start in 15 s (CPU) / 45 s (GPU) on average.
+  Fixes (d79324b, Worker ef2365c4): `vf stage` preflight fails before upload when the command runs a script the bundle
+  lacks (missingScripts); failure messages lead with errorLine() (the cause above the stack). The full log tail of a
+  render failure is in jobs.last_render_error. Vast.ai reviewed as a second provider (plan only, not built): it maps onto
+  control-plane/src/runpod.ts's six functions + pods.provider + a selfDestruct branch.
