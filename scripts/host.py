@@ -592,14 +592,22 @@ def transcribe_chunks(raw, chunks, work):
     from concurrent.futures import ThreadPoolExecutor
     cpus = CPUS
     nw = max(1, min(int(os.environ.get("WHISPER_WORKERS", 0)) or cpus // 4, len(files), 4))  # <= 4: each worker holds the model (VRAM)
+    # -ml 1 -sow: one segment per word (its own times) for the word-level retake scan; DTW (turbo model, needs -nfa)
+    # makes those times tight enough to cut between two words of one breath
+    dtw = ["--dtw", "large.v3.turbo", "-nfa"] if "large-v3-turbo" in os.path.basename(model) else []
     def run(group):
-        args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-t", str(max(2, cpus // nw))]
+        args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-ml", "1", "-sow", *dtw, "-t", str(max(2, cpus // nw))]
         for f in group:
             args += ["-f", f]
         subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with ThreadPoolExecutor(nw) as ex:
         list(ex.map(run, [files[k::nw] for k in range(nw)]))
-    return [" ".join(seg["text"].strip() for seg in json.load(open(f + ".json"))["transcription"]).strip() for f in files]
+    out = []
+    for f in files:
+        segs = json.load(open(f + ".json"))["transcription"]
+        out.append((" ".join(x["text"].strip() for x in segs if x["text"].strip()).strip(),
+                    [[x["offsets"]["from"] / 1000, x["offsets"]["to"] / 1000, x["text"].strip()] for x in segs if x["text"].strip()]))
+    return out
 
 
 def words(tx):
@@ -630,6 +638,30 @@ def retake_of(ws, edges, n):
     return None
 
 
+def word_retakes(W, n=3, span=40, secs=25.0, ratio=0.6):
+    """Retakes said without a pause before the retry (inside one speech chunk, so retake_of never sees them):
+    W = [(start, end, word)] of the kept speech in order. A stretch W[i:j] (>= 3 words, not one word repeated) followed within `span` words
+    and `secs` s by W[j:] that starts with the same n words and mostly repeats it is a first try (n=3 found 11 of the 19 retakes wv-skincare's clean missed;
+    the rest were reworded, which the plan-only review catches before the one cut): (i, j) = drop
+    W[i:j], keep from W[j]. The kept take may itself be retried again."""
+    import difflib
+    ws, out, i = [w for _, _, w in W], [], 0
+    while i < len(W) - n:
+        hit = None
+        for j in range(i + 3, min(i + span, len(W) - n + 1)):
+            if W[j][0] - W[i][0] > secs:
+                break
+            if ws[i:i + n] == ws[j:j + n] and len(set(ws[i:j])) > 1 and difflib.SequenceMatcher(None, ws[i:j], ws[j:2 * j - i]).ratio() >= ratio:
+                hit = j
+                break
+        if hit is None:
+            i += 1
+            continue
+        out.append((i, hit))
+        i = hit
+    return out
+
+
 def plan(raw, edl, pacing="medium"):
     keep_pause = PACING[pacing]
     dur, sil = probe_dur(raw), silences(raw)
@@ -645,12 +677,13 @@ def plan(raw, edl, pacing="medium"):
     work = edl + ".chunks"
     os.makedirs(work, exist_ok=True)
     prev = json.load(open(edl)).get("chunks", []) if os.path.exists(edl) else []
-    if [[round(a, 2), round(b, 2)] for a, b in edges] == [c[:2] for c in prev]:
-        texts = [c[2] for c in prev]  # same take, same chunks: reuse the transcripts (re-plan after a rule change)
+    if [[round(a, 2), round(b, 2)] for a, b in edges] == [c[:2] for c in prev] and all(len(c) > 3 for c in prev):
+        tx = [(c[2], c[3]) for c in prev]  # same take, same chunks: reuse the transcripts (re-plan after a rule change)
     else:
-        texts = transcribe_chunks(raw, edges, work)
+        tx = transcribe_chunks(raw, edges, work)
+    texts, wtimes = [t for t, _ in tx], [w for _, w in tx]
     ws = [words(tx) for tx in texts]
-    cuts, log, n = [], [], 0
+    cuts, log, n, dropped = [], [], 0, set()
     while n < len(edges):
         hit = retake_of(ws, edges, n)
         if hit is None:
@@ -662,7 +695,18 @@ def plan(raw, edl, pacing="medium"):
         tail = min(keep_pause / 2, (edges[hit][0] - edges[hit - 1][1]) / 2)
         cuts.append([edges[n][0] - lead, edges[hit][0] - tail, "retake"])
         log.append({"cut": [round(edges[n][0], 2), round(edges[hit][0], 2)], "dropped": " / ".join(texts[n:hit]), "kept": texts[hit]})
+        dropped.update(range(n, hit))
         n = hit  # the kept take may itself be retried again
+    # one pass over every word of the kept chunks: retakes with no pause before the retry (wv-skincare missed 16 of
+    # these, each found only after the video was cut, and each meant cutting the 1440p video again)
+    W = [(edges[k][0] + a, edges[k][0] + b, w) for k in range(len(edges)) if k not in dropped
+         for a, b, t in wtimes[k] for w in words(t)]
+    for i, j in word_retakes(W):
+        a = (W[i - 1][1] + W[i][0]) / 2 if i and W[i][0] - W[i - 1][1] < 1 else W[i][0] - 0.1
+        b = (W[j - 1][1] + W[j][0]) / 2 if W[j][0] - W[j - 1][1] < 1 else W[j][0] - 0.1
+        cuts.append([a, b, "retake"])
+        log.append({"cut": [round(a, 2), round(b, 2)], "dropped": " ".join(w for _, _, w in W[i:j]), "kept": " ".join(w for _, _, w in W[j:j + 12])})
+    log.sort(key=lambda r: r["cut"][0])
     for s, e in sil:  # pauses: keep at most keep_pause (head/tail of the take trimmed too)
         if s <= 0.05:
             cuts.append([0.0, max(0.0, e - 0.15), "edge"])
@@ -699,13 +743,14 @@ def plan(raw, edl, pacing="medium"):
             break
         cuts = [x for x in cuts if not (x[2] == "pause" and drop[0] <= x[0] and x[1] <= drop[1])]
     keep = [[a, round(a + round((b - a) * FPS) / FPS, 4)] for a, b in keep]  # whole frames: joins land on frames
-    json.dump({"pacing": pacing, "keep": keep, "retakes": log, "chunks": [[round(a, 2), round(b, 2), tx] for (a, b), tx in zip(edges, texts)]},
+    json.dump({"pacing": pacing, "keep": keep, "retakes": log,
+               "chunks": [[round(a, 2), round(b, 2), t, [[round(x, 3), round(y, 3), w] for x, y, w in wt]] for (a, b), t, wt in zip(edges, texts, wtimes)]},
               open(edl, "w"), indent=1)
     new = sum(b - a for a, b in keep)
     print(f"pacing {pacing} (pauses <= {keep_pause} s): {dur:.1f} s raw -> {new:.1f} s clean, {len(keep)} pieces, {len(log)} retakes")
     for r in log:
         print(f"  cut {r['cut'][0]:.2f}-{r['cut'][1]:.2f}  dropped: {r['dropped'][:70]}  | kept: {r['kept'][:50]}")
-    print(f"wrote {edl} (check the retakes; edit 'keep' if one is wrong, then: host.py cut)")
+    print(f"wrote {edl} (read the retakes and the chunk texts; edit 'keep' if one is wrong, then cut once)")
 
 
 def jumps(path, joins):
@@ -817,6 +862,12 @@ if __name__ == "__main__":
         assert retake_of(W("[BLANK_AUDIO]", "Banks failed overnight.", "[BLANK_AUDIO]"), E(3), 0) is None
         assert retake_of(W("The market crashed in 2008", "Banks failed overnight across the country", "The market crashed in 2008"), E(3), 0) is None
         assert retake_of(W("The market crashed in 2008", "sorry, again", "The market crashed in 2008"), E(3), 0) == 2
+        # word scan: a retry with no pause before it; a line said once is left; a chained retry keeps the last
+        T = lambda txt: [(k * 0.3, k * 0.3 + 0.25, w) for k, w in enumerate(words(txt))]
+        assert word_retakes(T("Number 8 Kylie Skin is Number 8 Kylie Skin is owned by Coty")) == [(0, 5)]
+        assert word_retakes(T("the market crashed in 2008 and banks failed across the country overnight")) == []
+        assert word_retakes(T("this is how it works this is how it this is how it works for you")) == [(0, 5), (5, 9)]
+        assert word_retakes(T("go go go go go go now")) == []  # a repeated word is not a retake (first try >= 3 words)
         # compose --fix-flashes: a host edge 1 frame off the style cut snaps onto it; a host cut inside the window ends
         # it there; a style cut 0.3 s after the out point trims the window clear; a flash away from any edge is left
         fx = lambda: {"mode": "full", "segments": [{"start": 0.0, "end": 3.0}, {"start": 10.0, "end": 14.0}]}

@@ -59,6 +59,13 @@ export async function fetchBundle(dir: string, get: () => Promise<BundleOut>, ha
 	for (let attempt = 1; ; attempt++) {
 		const { manifest, links } = await get();
 		checkManifest(manifest);
+		const groups = partGroups(manifest);
+		// a big file already joined from these exact parts on this pod: its parts are not fetched again; otherwise
+		// every part is fetched (the parts of an earlier join were deleted)
+		for (const [target, parts] of groups) {
+			const key = partsKey(manifest, parts);
+			for (const p of parts) have.get(target) === key ? have.set(p, manifest.files[p].sha256) : have.delete(p);
+		}
 		const todo = Object.entries(manifest.files).filter(([p, f]) => have.get(p) !== f.sha256);
 		const bytes = todo.reduce((a, [, f]) => a + f.size, 0);
 		log(`footage bundle: ${Object.keys(manifest.files).length} files, ${todo.length} to fetch (${(bytes / 1e6).toFixed(0)} MB)`);
@@ -76,9 +83,44 @@ export async function fetchBundle(dir: string, get: () => Promise<BundleOut>, ha
 				}
 			}
 		}));
-		if (!errs.length) return manifest;
+		if (!errs.length) {
+			await joinParts(dir, manifest, groups, have, log);
+			return manifest;
+		}
 		if (attempt >= 3) throw new Error(`footage bundle download failed: ${errs.slice(0, 5).join("; ")}`);
 		log(`footage bundle: ${errs.length} downloads failed, retrying with fresh links: ${errs[0]}`);
+	}
+}
+
+/**
+ * Files over 1 GiB arrive as byte parts "<path>.vfpart000", "<path>.vfpart001", ... (vf.mjs uploads each part on its
+ * own: a multi-GB take in one PUT died with ECONNRESET, and a dropped upload resumes part by part). They are joined
+ * into <path> here, before the command runs, and the parts deleted.
+ */
+const PART = /^(.*)\.vfpart(\d{3})$/;
+export function partGroups(m: FootageManifest): Map<string, string[]> {
+	const g = new Map<string, string[]>();
+	for (const p of Object.keys(m.files)) {
+		const x = PART.exec(p);
+		if (x) g.set(x[1], [...(g.get(x[1]) ?? []), p]);
+	}
+	for (const parts of g.values()) parts.sort();
+	return g;
+}
+const partsKey = (m: FootageManifest, parts: string[]) => `parts:${parts.map((p) => m.files[p].sha256).join(",")}`;
+async function joinParts(dir: string, m: FootageManifest, groups: Map<string, string[]>, have: Map<string, string>, log = console.log) {
+	for (const [target, parts] of groups) {
+		const key = partsKey(m, parts), dest = join(dir, target);
+		if (have.get(target) === key && existsSync(dest)) continue;
+		const tmp = `${dest}.joining`, out = createWriteStream(tmp);
+		for (const p of parts) await pipeline(createReadStream(join(dir, p)), out, { end: false });
+		await new Promise<void>((ok, bad) => out.end((e?: Error | null) => (e ? bad(e) : ok())));
+		const size = parts.reduce((a, p) => a + m.files[p].size, 0);
+		if ((await stat(tmp)).size !== size) throw new Error(`join ${target}: ${(await stat(tmp)).size} bytes, expected ${size}`);
+		await rename(tmp, dest);
+		for (const p of parts) await rm(join(dir, p), { force: true });
+		have.set(target, key);
+		log(`footage bundle: joined ${target} from ${parts.length} parts (${(size / 1e9).toFixed(2)} GB)`);
 	}
 }
 

@@ -18,13 +18,17 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
    Then ask for the host video file if not uploaded yet.
 
 ## Pipeline (talking head)
-0. **Clean the raw take (pod):** `vf stage clean <raw video> --job <job>/host --pacing medium [--voice <skill>]` ->
-   `host.mp4` + `edl.json` (+ `voice/` with the skill's voice timing from the same pod job: step 1 done, `cp voice/* ..`).
-   The ~200 speech chunks are transcribed by parallel whisper workers (same transcripts, several times faster). Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
-   0.6 s); retakes are cut: when a line is said again after a pause, the first try goes and the last try stays (each
-   speech chunk is transcribed on its own, so both tries show). Read the printed retake list; if one is wrong, edit
-   `keep` in edl.json and run `python3 scripts/host.py cut <raw> edl.json host.mp4` on a pod. Limit: a stutter with
-   no pause ("the the") stays, whisper hides it. Everything below uses the clean `host.mp4`.
+0. **Clean the raw take (pod, GPU), plan first and cut once:**
+   a. `vf stage clean <raw take file> --job <job>/host --pacing medium --plan-only` -> `edl.json` from the audio only
+      (minutes). Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
+      0.6 s). Retakes are cut, the first try goes and the last stays: a line said again after a pause (chunk check)
+      AND a line restarted with no pause (word scan over every word's time). Read its `retakes` list and the chunk
+      texts once, top to bottom; for a reworded retry or slip the scan missed (pref #192, e.g. "here's a twist ...
+      here is the twist"), drop that span from `keep`.
+   b. `vf stage clean <raw take file> --job <job>/host --edl <job>/host/edl.json [--voice <skill>]` -> `host.mp4`
+      cut once with exactly that list (+ `voice/` timing from the same pod job: step 1 done, `cp voice/* ..`).
+   Pass the local take file: it is uploaded once as resumable parts and reused by every later stage. A Drive link
+   also works (the pod downloads it), but Drive stops serving a big file after a few downloads.
 1. **Voice from the host video:** `vf stage voice <job>/host/host.mp4 --job <job> --skill <id>` (ffmpeg takes the audio
    track; no `--separate` unless there is music under it). Never trim or retime the voice: the host picture must
    stay in sync (host.py also re-aligns each segment by audio, so a style that shifts the voice still syncs).

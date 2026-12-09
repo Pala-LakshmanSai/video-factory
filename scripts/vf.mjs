@@ -74,14 +74,16 @@ const CHUNK = 100; // changes per commit (each is one row write on the server)
 // ---------------------------------------------------------------- footage jobs (style "footage", docs/KIT_WORKFLOW.md)
 // Uploads every file a skill render needs to footage/<sha256> (already-stored files are skipped, so re-running after a
 // dropped connection resumes where it stopped), then the manifest, and writes the scene_plan for submit_job.
+// A file part ({ file, start, end }, see splitBig) is read from the original file: nothing is copied on the Mac.
+const bodyOf = async (abs) => (typeof abs === "string" ? openAsBlob(abs) : (await openAsBlob(abs.file)).slice(abs.start, abs.end));
 async function uploadFootage(abs, sha) {
 	return retry(async () => {
 		const r = await api("POST", `/sync/footage/${sha}/upload?checksum=1`);
 		if (r.status !== 200) throw new Error(`upload link for ${sha}: ${r.status} ${r.json.error ?? ""}`);
 		if (r.json.exists) return false;
 		const headers = r.json.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};
-		const put = await fetch(r.json.url, { method: "PUT", headers, body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
-		if (put.status !== 200) throw new Error(`upload ${abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
+		const put = await fetch(r.json.url, { method: "PUT", headers, body: await bodyOf(abs), signal: AbortSignal.timeout(30 * 60_000) });
+		if (put.status !== 200) throw new Error(`upload ${abs.file ?? abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
 		return true;
 	}, "upload");
 }
@@ -168,12 +170,38 @@ async function preflightOrExit(o) {
 }
 
 /** Hash every [bundle path, local file], upload what storage lacks, then the manifest; returns its sha. */
+// Files over 1 GiB (a raw 4.8 GB talking-head take, a 3 GB host.mp4) go up as 512 MiB parts "<rel>.vfpart000"...:
+// one multi-GB PUT died with ECONNRESET 4 times (wv-skincare, 2026-12-08); a part that fails is retried on its own,
+// parts already stored are skipped (a rerun resumes), and the pod agent joins them before the command runs.
+const PART_OVER = 1 << 30, PART_B = 512 << 20;
+function splitBig(entries) {
+	return entries.flatMap(([rel, abs]) => {
+		if (typeof abs !== "string") return [[rel, abs]];
+		const size = statSync(abs).size;
+		if (size <= PART_OVER) return [[rel, abs]];
+		const n = Math.ceil(size / PART_B);
+		return Array.from({ length: n }, (_, i) => [`${rel}.vfpart${String(i).padStart(3, "0")}`, { file: abs, start: i * PART_B, end: Math.min(size, (i + 1) * PART_B) }]);
+	});
+}
+async function partSha(p) {
+	const st = statSync(p.file), k = `${p.file}#${p.start}-${p.end}`, c = CACHE[k];
+	if (c && c.size === st.size && c.mtime === st.mtimeMs) return c.sha;
+	const sha = await hashFile(p.file, p);
+	CACHE[k] = { size: st.size, mtime: st.mtimeMs, sha };
+	return sha;
+}
 async function uploadBundle(entries, base) {
 	const work = join(LOCAL, "footage");
 	mkdirSync(work, { recursive: true });
+	entries = splitBig(entries);
 	const files = {};
 	let total = 0, sent = 0, sentB = 0, done = 0;
 	for (const [rel, abs] of entries) {
+		if (typeof abs === "object" && abs.file) { // a part of a big file
+			files[rel] = { sha256: await partSha(abs), size: abs.end - abs.start };
+			total += files[rel].size;
+			continue;
+		}
 		if (typeof abs === "object") { // already in storage, no local copy (e.g. the whisper model on a fresh machine)
 			files[rel] = abs;
 			total += abs.size;
@@ -205,15 +233,15 @@ async function uploadBundle(entries, base) {
 		}, "upload check");
 		for (const [sha, [abs, size]] of batch) {
 			const res = r.status === 404 ? null : r.json.results?.[sha]; // 404: an older server without the batch route
-			if (typeof abs === "object") {
+			if (typeof abs === "object" && !abs.file) {
 				if (!(res ?? (await api("POST", `/sync/footage/${sha}/upload`)).json)?.exists) throw new Error(`stored file ${sha} is missing from the factory: run \`vf setup\` on a machine that has it`);
 			} else if (!res || res.error) {
 				if (await uploadFootage(abs, sha)) (sent++, (sentB += size));
 			} else if (!res.exists) {
 				await retry(async () => {
 					const headers = res.checksum ? { "x-amz-checksum-sha256": Buffer.from(sha, "hex").toString("base64") } : {};
-					const put = await fetch(res.url, { method: "PUT", headers, body: await openAsBlob(abs), signal: AbortSignal.timeout(60 * 60_000) });
-					if (put.status !== 200) throw new Error(`upload ${abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
+					const put = await fetch(res.url, { method: "PUT", headers, body: await bodyOf(abs), signal: AbortSignal.timeout(30 * 60_000) });
+					if (put.status !== 200) throw new Error(`upload ${abs.file ?? abs}: ${put.status} ${(await put.text()).slice(0, 200)}`);
 				}, "upload");
 				(sent++, (sentB += size));
 			}
@@ -241,6 +269,8 @@ async function uploadBundle(entries, base) {
 // vf stage voice <audio> --job <dir> --skill <id> [-- <prepare_voice args>]
 // vf stage sound --job <dir> --skill <id> [--env NAME=value]...
 // vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]   pauses + retakes -> host.mp4 (+ voice/ timing)
+//   [--plan-only]   audio only: edl.json with the retakes and every chunk's text, to review before the one video cut
+//   [--edl <file>]  cut with exactly that edl.json (no re-plan): the reviewed list, cut once
 // vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
@@ -261,7 +291,7 @@ async function stageCmd() {
 			: check
 			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | sed "s/^/gpu /" || echo "gpu none"; ffmpeg -nostdin -hide_banner -f lavfi -i sine=d=3 -ar 16000 -ac 1 /tmp/w.wav -y 2>/dev/null; ls /opt/whisper/*.so* >/dev/null 2>&1 && echo "whisper libs ok"; whisper-cli -f /tmp/w.wav 2>&1 | grep -iE "using (CUDA|CPU)|no GPU|ggml_cuda_init" | head -2 | sed "s/^/whisper backend: /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "clean" // raw talking-head take -> host.mp4 + edl.json (docs/host/README.md)
-			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice") })
+			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice"), planOnly: flag("--plan-only"), edl: opt("--edl") })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({
@@ -665,10 +695,10 @@ async function downloadBlob(asset, sha, dest, mode, off = null, size = 0, expect
 
 // ---------------------------------------------------------------- hashing with a stat cache
 const CACHE = readJson(CACHE_F, {});
-function hashFile(abs) {
+function hashFile(abs, range = null) {
 	return new Promise((res, rej) => {
 		const h = createHash("sha256");
-		createReadStream(abs).on("error", rej).on("data", (d) => h.update(d)).on("end", () => res(h.digest("hex")));
+		createReadStream(abs, range ? { start: range.start, end: range.end - 1 } : {}).on("error", rej).on("data", (d) => h.update(d)).on("end", () => res(h.digest("hex")));
 	});
 }
 async function shaOf(abs, st) {

@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { cpus, totalmem, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BundleOut, FootageManifest, ScenePlan, SpecOut } from "../../packages/contract/src/index.ts";
 import { CONSTANTS } from "../../packages/contract/src/index.ts";
@@ -292,8 +292,13 @@ async function main() {
 			const failed = await uploadReturns(files, cp.stageLinks, log);
 			for (const [p, f] of files) if (failed.has(f.sha256)) files.delete(p); // report only what reached storage
 			if (failed.size && !error) error = `${failed.size} returned file(s) could not be uploaded (see log)`;
-			// a warm pod runs the next task in the same folder: clear this task's returns so a later command never sees them
-			if (warm) for (const f of files.values()) await rm(f.abs, { force: true }).catch(() => undefined);
+			// a warm pod runs the next task in the same folder: clear this task's returns so a later command never sees them,
+			// and forget them in the bundle cache, or a next task that ships the same path (job/edl.json) skips the fetch and
+			// runs without it or on a stale copy (wv-skincare re-cut with the old edit list, 2026-12-08)
+			if (warm) for (const f of files.values()) {
+				await rm(f.abs, { force: true }).catch(() => undefined);
+				haveFiles.delete(relative(footageDir, f.abs).split(sep).join("/"));
+			}
 		} catch (e) {
 			if (e instanceof Gone) throw e;
 			error = (e as Error).message;

@@ -1,7 +1,7 @@
 // Style "footage": bundle download (sha-verified, kept across rounds), the skill command run, preview frames.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +67,25 @@ test("fetch, verify, keep across rounds, run, preview", async () => {
 		await assert.rejects(fetchBundle(mkdtempSync(join(tmpdir(), "vf-footage-")), async () => ({ manifest, links }), new Map(), () => {}), /does not match/);
 		// A failing command reports its output tail.
 		await assert.rejects(runBundle(dir, { ...manifest, cmd: ["python3", "-c", "import sys; print('boom'); sys.exit(3)"] }, () => {}), /exited 3 \(vcpus [\s\S]*boom/);
+	} finally {
+		s.close();
+	}
+});
+
+test("big files arrive as parts, are joined before the command, and are not fetched again", async () => {
+	const big = Buffer.from("0123456789abcdefghij"), parts = [big.subarray(0, 8), big.subarray(8, 16), big.subarray(16)];
+	const blobs = new Map(parts.map((b) => [sha(b), Buffer.from(b)]));
+	const s = await serve(blobs);
+	try {
+		const files = Object.fromEntries(parts.map((b, i) => [`with/in/take.mp4.vfpart00${i}`, { sha256: sha(b), size: b.length }]));
+		const manifest: FootageManifest = { v: 1, skill: "host", cwd: "job", cmd: ["true"], out: "", returns: ["x"], files };
+		const links = Object.fromEntries([...blobs.keys()].map((k) => [k, `${s.base}/${k}`]));
+		const dir = mkdtempSync(join(tmpdir(), "vf-footage-")), have = new Map<string, string>();
+		await fetchBundle(dir, async () => ({ manifest, links }), have, () => {});
+		assert.deepEqual(readFileSync(join(dir, "with/in/take.mp4")), big);
+		assert.equal(existsSync(join(dir, "with/in/take.mp4.vfpart000")), false);
+		await fetchBundle(dir, async () => ({ manifest, links }), have, () => {}); // next stage on the same pod
+		assert.equal(s.hits.length, 3);
 	} finally {
 		s.close();
 	}
