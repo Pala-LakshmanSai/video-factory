@@ -308,7 +308,7 @@ async function stageCmd() {
 		// preflight: the scripts the command names (and the job's edit.js / cues.js) parse, before any upload or pod
 		if (!check && !flag("--no-preflight")) {
 			const named = new Set(b.manifest.cmd.flatMap((a) => a.split(/\s+/)).map((a) => a.replace(/^["']|["';]$/g, "")).map((a) => (a.startsWith("../") ? a.slice(3) : `job/${a.replace(/^\.\//, "")}`)));
-			await preflightOrExit({ kind: "stage", entries: entries.filter(([rel]) => named.has(rel) || /^job\/(edit|cues)\.js$/.test(rel)) });
+			await preflightOrExit({ kind: "stage", cmd: b.manifest.cmd, allEntries: entries, entries: entries.filter(([rel]) => named.has(rel) || /^job\/(edit|cues)\.js$/.test(rel)) });
 		}
 		const { msha } = await uploadBundle(entries, b.manifest);
 		// one key per run: a retried POST whose first response was lost finds the same job, never a second pod

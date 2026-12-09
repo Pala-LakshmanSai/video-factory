@@ -217,3 +217,15 @@ test("session start: global preferences in full, style ones as a one-line index;
 	assert.match(prefsText(prefs), /doomsday:\n {2}#4/); // no style: every scope, as before
 	assert.match(prefsText(prefs, "gta"), /no preferences saved for style "gta"/);
 });
+
+test("missingScripts: a stage command naming a script the bundle lacks fails before upload (sheets.sh, 2026-12-06)", () => {
+	const entries = [["job/edit.js", "/x"], ["job/fix.sh", "/x"], ["skill/scripts/catalog.py", "/x"], ["with/in/a.mp4", "/x"]];
+	assert.deepEqual(P.missingScripts(["bash", "fix.sh"], entries), []);
+	assert.deepEqual(P.missingScripts(["python3", "../skill/scripts/catalog.py", "."], entries), []);
+	assert.deepEqual(P.missingScripts(["bash", "-c", "set -e; bash ./fix.sh && node edit.js > out.txt"], entries), []);
+	assert.deepEqual(P.missingScripts(["bash", "-c", "python3 /app/tools/x.py; node $SKILL/r.js; bash *.sh; A=b.sh true"], entries), []);
+	const e = P.missingScripts(["bash", "-c", "bash sheets.sh && python3 ../skill/scripts/nope.py"], entries);
+	assert.equal(e.length, 2);
+	assert.match(e[0], /sheets\.sh/);
+	assert.match(e[1], /nope\.py/);
+});

@@ -328,6 +328,21 @@ export async function verify(env: Env, job: JobRow, body: DoneIn, defer: (p: Pro
 	}
 }
 
+/** The line that names the cause in a failed run's log tail: the last error-looking line that is not a stack frame or
+ *  progress output. Failure messages lead with it, so a job that died deep in a stack trace still says why
+ *  ("FrameReader: no frames decoded", "bash: sheets.sh: No such file or directory"). "" when none. */
+export function errorLine(tail: string): string {
+	const lines = String(tail ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+		.filter((l) => !/^at\s|^VF_PROGRESS|^\[\d+-\d+\]|^\.\.\.|^Node\.js v/.test(l));
+	for (let i = lines.length - 1; i >= 0; i--)
+		if (/error|exception|failed|fatal|no such file|not found|cannot|killed|traceback|invalid|denied|timed? ?out|exited \d/i.test(lines[i])) return lines[i].slice(0, 300);
+	return "";
+}
+const withCause = (tail: string, n: number) => {
+	const cause = errorLine(tail), t = String(tail ?? "").slice(-n);
+	return cause && !t.includes(cause) ? `${cause}\n...\n${t}` : t;
+};
+
 agentApp.post("/error", async (c) => {
 	const job = c.get("job");
 	const body = await c.req.json<ErrorIn>();
@@ -342,7 +357,7 @@ agentApp.post("/error", async (c) => {
 	});
 	await logEvent(c.env.DB, job.id, "render_error", { stage: body.stage, scene: body.scene, n: counts[key] });
 	if (counts[key] >= CONSTANTS.RENDER_ERROR_RETRIES_MAX) {
-		await failJob(c.env, c.env.DB, job, upload ? "upload_errors" : "render_errors", `${upload ? "upload" : `scene ${key}`} failed ${counts[key]} times: ${body.log_tail.slice(-300)}`, deferOf(c));
+		await failJob(c.env, c.env.DB, job, upload ? "upload_errors" : "render_errors", `${upload ? "upload" : `scene ${key}`} failed ${counts[key]} times: ${withCause(body.log_tail, 300)}`, deferOf(c));
 		return c.json({ cmd: "cancel" });
 	}
 	return c.json({ cmd: "retry" });
@@ -453,7 +468,7 @@ agentApp.post("/result", async (c) => {
 		}
 	}
 	if (body.error) {
-		await failJob(c.env, c.env.DB, job, "stage_failed", `${body.error}\n${String(body.log_tail ?? "").slice(-1500)}`, deferOf(c));
+		await failJob(c.env, c.env.DB, job, "stage_failed", `${body.error}\n${withCause(String(body.log_tail ?? ""), 1500)}`, deferOf(c));
 		return c.json({ ok: true });
 	}
 	// rendering -> done is not a general transition (videos must pass preview + approve): only a stage job, fenced.

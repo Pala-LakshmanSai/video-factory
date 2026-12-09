@@ -228,6 +228,22 @@ export function missingRefs(entries, fetched) {
 }
 
 /** Width x height from a PNG / JPEG / WebP header (null when unknown). */
+/** Scripts a stage command names (`bash sheets.sh`, `python3 ../skill/scripts/x.py`) that the bundle does not carry.
+ *  `sheets.sh` / `fix.sh` failed stage jobs on the pod with "No such file" (2026-12-06) after the upload and a rented pod.
+ *  cmd runs in job/; "../x" is bundle-relative. Absolute paths, $VARS and globs are skipped (image or run-time files). */
+export function missingScripts(cmd, entries) {
+	const have = new Set(entries.map(([rel]) => rel));
+	const toks = (cmd ?? []).flatMap((a) => String(a).split(/[\s;&|()<>]+/)).map((a) => a.replace(/^["']+|["']+$/g, ""));
+	const miss = new Set();
+	for (const t of toks) {
+		if (!/\.(sh|py|m?js|cjs|ts)$/.test(t) || /^[/~]|[$*?]/.test(t) || t.includes("=")) continue;
+		const p = t.replace(/^\.\//, "");
+		const rel = p.startsWith("../") ? p.slice(3) : `job/${p}`;
+		if (!have.has(rel) && !have.has(p) && ![...have].some((h) => h.endsWith(`/${p}`))) miss.add(t);
+	}
+	return [...miss].map((t) => `stage command runs ${t}, but the bundle has no such file (add it to the job folder, --with it, or fix the name)`);
+}
+
 export function imageSize(file) {
 	const fd = openSync(file, "r");
 	try {
@@ -319,7 +335,13 @@ export async function preflight(o) {
 	errors.push(...py.errs.map((e) => `syntax: ${e}`));
 	if (py.skipped) notes.push(`python syntax not checked: ${py.skipped}`);
 	else checks.push("python syntax");
-	if (o.kind === "stage") return { errors, warnings, notes, checks };
+	if (o.kind === "stage") {
+		if (o.cmd) {
+			errors.push(...missingScripts(o.cmd, o.allEntries ?? entries));
+			checks.push("command scripts present");
+		}
+		return { errors, warnings, notes, checks };
+	}
 
 	const fl = fetchList(entries);
 	const lt = js.length ? { errs: [], warns: [], notes: ["load test skipped (fix the syntax errors first)"], edits: [] } : await loadTest(entries, o.skillDir, fl.outs);
