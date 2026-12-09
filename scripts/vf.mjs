@@ -1965,14 +1965,27 @@ function requestTime() {
 	return cur ?? used;
 }
 
+// Video timers' heartbeat: `vf timer start` leaves .vf/local/beats/<session>; the PostToolUse hook then tells the factory
+// this session is working on its video, at most every 2 min, so a video stopped mid-way stops counting as running.
+const BEAT_D = join(LOCAL, "beats");
+async function hookBeat() {
+	const sid = hookSessionId();
+	const f = sid && join(BEAT_D, sid);
+	if (!f || !existsSync(f) || Date.now() - statSync(f).mtimeMs < 120_000) return;
+	writeFileSync(f, "");
+	await fetch(CFG.api + "/sync/video-beat", { method: "POST", headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json", "X-VF-Client": CLIENT }, body: JSON.stringify({ session: sid }), signal: AbortSignal.timeout(4000) }).catch(() => {});
+}
+
 async function timerCmd(sub) {
 	if (sub === "start") {
-		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title") && a !== opt("--at"));
+		const folder = argv.slice(2).find((a) => !a.startsWith("--") && a !== opt("--title") && a !== opt("--at") && a !== opt("--session"));
 		if (!folder) throw new Error('usage: vf timer start <job folder> [--title "Video title"] [--at <ISO time the owner asked>] [--force]');
 		const at = opt("--at") ? Date.parse(opt("--at")) : requestTime();
+		const SID = opt("--session") ?? process.env.CLAUDE_CODE_SESSION_ID;
 		if (opt("--at") && !Number.isFinite(at)) throw new Error(`--at: not a time: ${opt("--at")}`);
-		const r = await api("POST", "/sync/video-start", { folder: resolve(folder), ...(opt("--title") ? { title: opt("--title") } : {}), ...(at ? { at } : {}), ...(flag("--force") ? { force: true } : {}) });
+		const r = await api("POST", "/sync/video-start", { folder: resolve(folder), ...(opt("--title") ? { title: opt("--title") } : {}), ...(at ? { at } : {}), ...(flag("--force") ? { force: true } : {}), ...(SID ? { session: SID } : {}) });
 		if (r.status !== 200) throw new Error(r.json.error ?? `timer: ${r.status}`);
+		if (SID) mkdirSync(BEAT_D, { recursive: true }), writeFileSync(join(BEAT_D, SID), "");
 		return console.log(`timer for ${r.json.folder}${r.json.title ? ` ("${r.json.title}")` : ""} started ${new Date(r.json.at).toLocaleString()}${at ? (opt("--at") ? " (given)" : " (when the owner asked, from this session)") : " (now: no Claude session transcript found)"}`);
 	}
 	const r = await api("GET", `/sync/timers?days=${Number(opt("--days", 30))}`);
@@ -1984,10 +1997,10 @@ async function timerCmd(sub) {
 	// asked: started when the owner asked (exact); activity: first recorded work, so the time taken is at least this; unknown: not claimed
 	const ge = (v) => (v.start_src === "activity" ? ">=" : "");
 	const start = (v) => (v.start_src === "asked" ? `asked ${t(v.started)}` : v.start_src === "activity" ? `first work ${t(v.started)}` : "start not recorded");
-	const line = (v) => console.log(`${v.by.padEnd(16)} ${(v.skill ?? "").padEnd(16)} ${start(v).padEnd(29)} ${v.status === "stalled" ? `stalled ${t(v.last)}` : v.started == null ? (v.status === "finished" ? `finished ${t(v.finished)}` : "running") : v.status === "finished" ? `took ${ge(v)}${dur(v.took_ms)}` : `running ${ge(v)}${dur(r.json.now - v.started)}`}  ${v.title}`);
+	const line = (v) => console.log(`${v.by.padEnd(16)} ${(v.skill ?? "").padEnd(16)} ${start(v).padEnd(29)} ${v.status === "stopped" ? `stopped, last work ${t(v.last)}` : v.started == null ? (v.status === "finished" ? `finished ${t(v.finished)}` : "running") : v.status === "finished" ? `took ${ge(v)}${dur(v.took_ms)}` : `running ${ge(v)}${dur(r.json.now - v.started)}`}  ${v.title}`);
 	const real = all.filter((v) => !v.test), tests = all.filter((v) => v.test);
 	const n = (s, xs = real) => xs.filter((v) => v.status === s).length;
-	console.log(`videos since ${t(r.json.since)}: ${real.length} (${n("finished")} finished, ${n("in_progress")} running, ${n("stalled")} stalled)`);
+	console.log(`videos since ${t(r.json.since)}: ${real.length} (${n("finished")} finished, ${n("running")} running, ${n("stopped")} stopped before the end)`);
 	real.forEach(line);
 	const timed = real.filter((v) => v.status === "finished" && v.start_src === "asked");
 	console.log(timed.length ? `average, request to final render: ${dur(timed.reduce((a, v) => a + v.took_ms, 0) / timed.length)} (${timed.length} timed videos)` : "average: no finished video timed from the request yet");
@@ -2022,6 +2035,7 @@ async function main() {
 	if (cmd === "hook" && sub === "session-start") return hookSessionStart();
 	if (cmd === "hook" && sub === "stop") return hookStop();
 	if (cmd === "hook" && sub === "prompt") return hookPrompt();
+	if (cmd === "hook" && sub === "beat") return hookBeat();
 	if (cmd === "hook" && sub === "bg-pull") return void spawnSelf(["pull", "--quiet", "--log"]);
 	if (cmd === "hook" && sub === "bg-pull-files") return bgPull();
 	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);

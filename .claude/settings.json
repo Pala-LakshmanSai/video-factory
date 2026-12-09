@@ -6,6 +6,9 @@
     "UserPromptSubmit": [
       { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/vf.mjs\" hook prompt", "timeout": 10 }] }
     ],
+    "PostToolUse": [
+      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/vf.mjs\" hook beat", "timeout": 6 }] }
+    ],
     "Stop": [
       { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/vf.mjs\" hook stop", "timeout": 10 }] }
     ]

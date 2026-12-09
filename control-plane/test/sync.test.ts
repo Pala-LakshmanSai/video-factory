@@ -230,7 +230,7 @@ describe("what a team key may not do", () => {
 		expect((await req("/sync/timers", {}, ro)).status).toBe(403);
 		const v = ((await (await req("/sync/timers")).json()) as { videos: { folder: string; by: string; started: number; finished: number | null; took_ms: number | null; status: string; test: boolean }[] }).videos;
 		expect(v.find((x) => x.folder === "titanic")).toMatchObject({ by: "Va", started: t0, finished: t0 + 5 * h, took_ms: 5 * h });
-		expect(v.find((x) => x.folder === "pfas")).toMatchObject({ started: t0 + h, finished: null, took_ms: null, status: "in_progress", test: false });
+		expect(v.find((x) => x.folder === "pfas")).toMatchObject({ started: t0 + h, finished: null, took_ms: null, status: "running", test: false }); // its render is active
 		const job = (id: string, title: string, style: string, project: string | null, at: number) =>
 			env.DB.prepare("INSERT INTO jobs (id, chat_key, state, title, style, voiceover_json, created_by, project, created_at, updated_at) VALUES (?, ?, 'done', ?, ?, '{}', 'key:Va', ?, ?, ?)").bind(id, id, title, style, project, at, at + h).run();
 		await job("s0", "voice fathom titanic", "stage", "/home/va/jobs/titanic", t0 + h);
@@ -242,7 +242,15 @@ describe("what a team key may not do", () => {
 		await ins("smp", "preview_ready", "/home/va/jobs/smp", t0 - 30 * h, t0 - 30 * h); // left at its preview
 		await env.DB.prepare("UPDATE jobs SET title = 'Fathom style sample round 3' WHERE id = 'smp'").run();
 		const v3 = ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; status: string; test: boolean }[] }).videos;
-		expect(v3.find((x) => x.folder === "smp")).toMatchObject({ status: "stalled", test: true });
+		expect(v3.find((x) => x.folder === "smp")).toMatchObject({ status: "stopped", test: true });
+		// running only while its session works: a video stopped mid-way (no heartbeat for 15 min, no active job) is stopped
+		expect((await req("/sync/video-start", { json: { folder: "doom", title: "Doom", session: "sess-1" } }, ro)).status).toBe(200);
+		const doom = async () => ((await (await req("/sync/timers")).json()) as { videos: { folder: string | null; status: string }[] }).videos.find((x) => x.folder === "doom")!.status;
+		expect(await doom()).toBe("running");
+		await env.DB.prepare("UPDATE video_starts SET at = ?, beat = ? WHERE folder = 'doom'").bind(t0, t0).run();
+		expect(await doom()).toBe("stopped");
+		expect(await (await req("/sync/video-beat", { json: { session: "sess-1" } }, ro)).json()).toEqual({ videos: 1 });
+		expect(await doom()).toBe("running");
 	});
 	it("timer start: the owner's request time, the earliest mark wins, a folder holding another video is refused", async () => {
 		const t = Date.now();

@@ -27,7 +27,7 @@ input[type=search]{font:inherit;border:1px solid var(--line);border-radius:8px;p
 .m{color:var(--sub);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .when{color:var(--sub);font-size:13px;text-align:right}
 .dur{text-align:right;font-weight:600;font-size:17px}
-.dur.in_progress{color:var(--run)}.dur.stalled{color:var(--stall);font-size:13px;font-weight:500}
+.dur.running{color:var(--run)}.dur.stopped{color:var(--stall);font-size:13px;font-weight:500}
 .empty{padding:28px;text-align:center;color:var(--sub)}
 .err{color:var(--stall)}
 @media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.row{grid-template-columns:1fr auto}.when{display:none}input[type=search]{width:140px}}
@@ -41,7 +41,7 @@ input[type=search]{font:inherit;border:1px solid var(--line);border-radius:8px;p
 <div class=stat><b id=s-run>–</b><span>Running now</span></div>
 <div class=stat><b id=s-done>–</b><span>Finished</span></div>
 <div class=stat><b id=s-avg>–</b><span id=s-avgn>Average time per video</span></div>
-<div class=stat><b id=s-stall>–</b><span>Stalled (no activity 24 h)</span></div>
+<div class=stat><b id=s-stall>–</b><span>Stopped before the end</span></div>
 </div>
 <h2>Running now</h2><div class=list id=running></div>
 <h2><span>All videos</span><span class=tools><input type=search id=q placeholder="Search title, person, style" aria-label="Search videos">
@@ -57,18 +57,18 @@ const meta=v=>[v.by,v.skill,v.start_src==="asked"?"asked "+when(v.started):v.sta
 const ge=v=>v.start_src==="activity"?"≥ ":"";
 function row(v){
   const t=v.link?$("a",{href:v.link,target:"_blank",rel:"noopener"},v.title):v.title;
-  const right=v.status==="stalled"?$("div",{class:"dur stalled"},"stalled since "+when(v.last)):v.started==null?$("div",{class:"dur stalled"},v.status==="finished"?"duration unknown":"running"):v.status==="finished"?$("div",{class:"dur"},ge(v)+dur(v.took_ms)):$("div",{class:"dur in_progress","data-from":v.started,"data-ge":ge(v)},ge(v)+dur(Date.now()-v.started));
+  const right=v.status==="stopped"?$("div",{class:"dur stopped"},"stopped, last work "+when(v.last)):v.started==null?$("div",{class:"dur stopped"},v.status==="finished"?"duration unknown":"running"):v.status==="finished"?$("div",{class:"dur"},ge(v)+dur(v.took_ms)):$("div",{class:"dur running","data-from":v.started,"data-ge":ge(v)},ge(v)+dur(Date.now()-v.started));
   return $("div",{class:"row"},$("div",{},$("div",{class:"t"},t),$("div",{class:"m"},meta(v))),$("div",{class:"when"},v.finished?"finished "+when(v.finished):""),right)}
 function render(){
   if(!D)return;
   const showT=document.getElementById("tests").checked,q=document.getElementById("q").value.trim().toLowerCase();
   const real=D.videos.filter(v=>!v.test),done=real.filter(v=>v.status==="finished"),timed=done.filter(v=>v.start_src==="asked");
-  const running=D.videos.filter(v=>v.status==="in_progress"&&(showT||!v.test));
+  const running=D.videos.filter(v=>v.status==="running"&&(showT||!v.test));
   document.getElementById("s-run").textContent=running.length;
   document.getElementById("s-done").textContent=done.length;
   document.getElementById("s-avg").textContent=timed.length?dur(timed.reduce((a,v)=>a+v.took_ms,0)/timed.length).replace(/ \\d+s$/,""):"–";
   document.getElementById("s-avgn").textContent=timed.length?"Average, request to final render ("+timed.length+" timed)":"Average: none timed from the request yet";
-  document.getElementById("s-stall").textContent=real.filter(v=>v.status==="stalled").length;
+  document.getElementById("s-stall").textContent=real.filter(v=>v.status==="stopped").length;
   const r=document.getElementById("running");
   r.replaceChildren(...(running.length?running.map(row):[$("div",{class:"empty"},"Nothing is being made right now.")]));
   const list=D.videos.filter(v=>(showT||!v.test)&&(!q||(v.title+" "+v.by+" "+(v.skill||"")).toLowerCase().includes(q))).sort((a,b)=>b.started-a.started);

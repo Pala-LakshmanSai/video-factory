@@ -187,7 +187,7 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 	const who = async () => (keyUser ? `key:${keyUser.name}` : (await ownerOnly()) ? "owner" : "github");
 	// Read-only keys use the factory (pull, renders, pod stages) but change nothing shared: no file commits or
 	// uploads, no preferences, no roots.
-	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/") || p.startsWith("/sync/kie/") || p === "/sync/video-start";
+	const renderPath = p === "/sync/footage-batch" || p.startsWith("/sync/footage/") || p === "/sync/stage" || p.startsWith("/sync/stage/") || p.startsWith("/sync/kie/") || p === "/sync/video-start" || p === "/sync/video-beat";
 	if (keyUser?.role === "read" && req.method !== "GET" && !renderPath) return bad("read-only access key: this machine can use the styles but not change them (ask the owner)", 403);
 	const db = e.DB;
 	const by = (req.headers.get("X-VF-Client") ?? "unknown").slice(0, 120);
@@ -226,13 +226,21 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 			const at = Number.isFinite(Number(b.at)) && Number(b.at) > 0 ? Math.min(t, Math.max(t - 7 * 86400_000, Number(b.at))) : t;
 			const title = String(b.title ?? "").trim().slice(0, 200) || null;
 			const me = await who();
+			const session = String(b.session ?? "").slice(0, 100) || null;
 			const had = await db.prepare("SELECT at, title FROM video_starts WHERE by = ? AND folder = ?").bind(me, folder).first<{ at: number; title: string | null }>();
 			const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "");
 			if (had && title && had.title && norm(had.title) !== norm(title) && !b.force)
 				return bad(`job folder "${folder}" is already the timer of another video ("${had.title}", started ${new Date(had.at).toISOString()}): use a new job folder for this video`, 409);
-			if (!had || b.force) await db.prepare("INSERT OR REPLACE INTO video_starts (by, folder, at, title) VALUES (?, ?, ?, ?)").bind(me, folder, at, title ?? had?.title ?? null).run();
-			else await db.prepare("UPDATE video_starts SET at = MIN(at, ?), title = COALESCE(title, ?) WHERE by = ? AND folder = ?").bind(at, title, me, folder).run();
+			if (!had || b.force) await db.prepare("INSERT OR REPLACE INTO video_starts (by, folder, at, title, session, beat) VALUES (?, ?, ?, ?, ?, ?)").bind(me, folder, at, title ?? had?.title ?? null, session, t).run();
+			else await db.prepare("UPDATE video_starts SET at = MIN(at, ?), title = COALESCE(title, ?), session = COALESCE(?, session) WHERE by = ? AND folder = ?").bind(at, title, session, me, folder).run();
 			return Response.json(await db.prepare("SELECT folder, at, title FROM video_starts WHERE by = ? AND folder = ?").bind(me, folder).first());
+		}
+		// heartbeat from the session working on a video (`vf hook beat`, on its tool calls): the video is running
+		if (p === "/sync/video-beat" && req.method === "POST") {
+			const session = String((await body()).session ?? "").slice(0, 100);
+			if (!session) return bad("session: the Claude session id");
+			const r = await db.prepare("UPDATE video_starts SET beat = ? WHERE by = ? AND session = ?").bind(Date.now(), await who(), session).run();
+			return Response.json({ videos: r.meta.changes ?? 0 });
 		}
 		if (p === "/sync/timers" && req.method === "GET") {
 			if (!(await ownerOnly())) return bad("owner only", 403);

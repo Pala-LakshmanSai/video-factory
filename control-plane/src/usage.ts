@@ -149,8 +149,16 @@ export function timer(started: number, renders: { at: number; state: string; don
 
 /** A style sample, probe, drill or other internal test, told by its title; kept apart from real videos in the timers. */
 export const isTest = (title: string) => /\b(sample|test|probe|drill|requal|qual|dummy|internal|cachefix|speed-upgrade)\b/i.test(title);
-/** A video not finished and with no activity for 24 h was dropped or left at its preview. */
-export const STALL_MS = 24 * 3600_000;
+/** A video not finished counts as running only while its Claude session works (a heartbeat on every tool call, at
+ *  most every 2 min) or a pod job of it is active; with no activity for 15 min it was stopped. */
+export const ACTIVE_MS = 15 * 60_000;
+/** A pod job not done/failed/cancelled counts as active for 12 h at most (a lost job never keeps a video running). */
+const JOB_MS = 12 * 3600_000;
+export function videoStatus(now: number, finished: number | null, lastActivity: number, jobs: { at: number; state: string }[]) {
+	if (finished != null) return "finished";
+	const busy = jobs.some((j) => !["done", "failed", "cancelled"].includes(j.state) && now - j.at < JOB_MS);
+	return busy || now - lastActivity < ACTIVE_MS ? "running" : "stopped";
+}
 
 /** Where a video's start comes from: "asked" (the timer mark: when the owner asked), "activity" (the first recorded work
  *  in its own folder: the real start was earlier, so its time is a lower bound) or "unknown" (a render not tied to a
@@ -228,18 +236,21 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 		if (k.host) p.hosts.add(k.host);
 	}
 	// timers: started = the `vf timer start` mark, else the first logged activity; finished = the last final render done
-	const starts = (await db.prepare("SELECT by, folder, at, title FROM video_starts WHERE at > ?").bind(t).all<{ by: string; folder: string; at: number; title: string | null }>()).results;
+	const starts = (await db.prepare("SELECT by, folder, at, title, beat FROM video_starts WHERE at > ?").bind(t).all<{ by: string; folder: string; at: number; title: string | null; beat: number | null }>()).results;
 	const marked = new Map<string, number>();
 	for (const s of starts) {
 		const p = proj(same(s.by), s.folder, s.at, s.title ?? s.folder);
 		if (s.title) p.name = s.title;
+		if (s.beat) p.last = Math.max(p.last, s.beat);
 		marked.set(p.key, s.at);
 	}
+	const now = Date.now();
 	// a render guessed into a folder (by title or time) never times a video with a known start: only renders that
 	// recorded the folder do; with no known start, any render gives the finish (no duration is claimed then)
 	const list = [...projects.values()]
 		.map((p) => ({ p, src: startSrc(marked.has(p.key), p.folder, p.renders) }))
-		.map(({ p, src }) => ({ ...p, ...timer(marked.get(p.key) ?? p.first, src === "unknown" ? p.renders : p.renders.filter((r) => r.matched === "folder")), marked: marked.has(p.key), start_src: src, hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
+		.map(({ p, src }) => ({ p, src, tm: timer(marked.get(p.key) ?? p.first, src === "unknown" ? p.renders : p.renders.filter((r) => r.matched === "folder")) }))
+		.map(({ p, src, tm }) => ({ ...p, ...tm, status: videoStatus(now, tm.finished, p.last, [...p.steps, ...p.renders]), marked: marked.has(p.key), start_src: src, hosts: [...p.hosts], renders: p.renders.sort((a, b) => b.at - a.at), steps: p.steps.sort((a, b) => b.at - a.at), total_usd: p.render_usd + p.steps_usd + p.ai.usd }))
 		.sort((a, b) => b.last - a.last);
 
 	// people: the owner, every access key (removed ones only if they did something), anyone else seen in the period
@@ -272,7 +283,7 @@ export async function report(db: D1Database, days: number, ownerName = "Owner") 
 	const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 	return {
 		since: t,
-		now: Date.now(),
+		now,
 		usd_per_credit: USD_PER_CREDIT,
 		charged: await charged(db, t),
 		totals: {
@@ -301,9 +312,8 @@ export async function timers(db: D1Database, days: number, ownerName = "Owner") 
 			.filter((x) => x.marked || x.renders.length)
 			.map((x) => {
 				const title = x.marked ? x.name : (x.renders[0]?.title ?? x.name);
-				const status = x.finished != null ? "finished" : r.now - x.last > STALL_MS ? "stalled" : "in_progress";
-				const known = x.start_src !== "unknown";
-				return { by: name.get(x.by) ?? x.by, folder: x.folder, title, test: isTest(title), status, start_src: x.start_src, skill: x.skill, started: known ? x.started : null, finished: x.finished, last: x.last, took_ms: known ? x.took_ms : null, renders: x.renders.length, usd: x.total_usd, link: x.renders.find((y) => y.link)?.link ?? null };
+								const known = x.start_src !== "unknown";
+				return { by: name.get(x.by) ?? x.by, folder: x.folder, title, test: isTest(title), status: x.status, start_src: x.start_src, skill: x.skill, started: known ? x.started : null, finished: x.finished, last: x.last, took_ms: known ? x.took_ms : null, renders: x.renders.length, usd: x.total_usd, link: x.renders.find((y) => y.link)?.link ?? null };
 			}),
 	};
 }

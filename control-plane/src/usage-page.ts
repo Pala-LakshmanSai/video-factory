@@ -209,7 +209,7 @@ function row(p,max){
   const head=$("button",{"aria-expanded":String(open),onclick:()=>{openKey=openKey===p.key?null:p.key;ledger()}},
     $("div",{},$("div",{class:"pn"},top&&p.folder?top.title:p.name),
       $("div",{class:"pm"},$("span",{},person(p.by).name),p.skill?$("span",{class:"chip"},p.skill):null,
-        $("span",{},"started "+when(p.started)+(p.finished?", finished "+when(p.finished)+", took "+dur(p.took_ms):D.now-p.last>864e5?", stalled since "+when(p.last):", in progress for "+dur(D.now-p.started))),
+        $("span",{},"started "+when(p.started)+(p.finished?", finished "+when(p.finished)+", took "+dur(p.took_ms):p.status==="stopped"?", stopped, last work "+when(p.last):", in progress for "+dur(D.now-p.started))),
         p.folder&&top?$("span",{},"folder "+p.folder):null,
         $("span",{},[p.renders.length&&plural(p.renders.length,"render"),p.steps.length&&plural(p.steps.length,"prep step"),p.ai.count&&plural(p.ai.count,"AI item")].filter(Boolean).join(", ")))),
     strip(parts(p.render_usd,p.steps_usd,p.ai.usd),max),$("div",{class:"amt"},usd(p.total_usd)));
