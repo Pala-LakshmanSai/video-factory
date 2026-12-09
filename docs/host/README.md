@@ -19,16 +19,23 @@ on top: full screen at chosen moments (FULLSCREEN.md) or in a corner box (CORNER
 
 ## Pipeline (talking head)
 0. **Clean the raw take (pod, GPU), plan first and cut once:**
-   a. `vf stage clean <raw take file> --job <job>/host --pacing medium --plan-only` -> `edl.json` from the audio only
-      (minutes). Pauses are cut down to the pacing's longest pause (tight 0.18 s, **medium 0.35 s default**, loose
-      0.6 s). Retakes are cut, the first try goes and the last stays: a line said again after a pause (chunk check)
-      AND a line restarted with no pause (word scan over every word's time). Read its `retakes` list and the chunk
-      texts once, top to bottom; for a reworded retry or slip the scan missed (pref #192, e.g. "here's a twist ...
-      here is the twist"), drop that span from `keep`.
-   b. `vf stage clean <raw take file> --job <job>/host --edl <job>/host/edl.json [--voice <skill>]` -> `host.mp4`
-      cut once with exactly that list (+ `voice/` timing from the same pod job: step 1 done, `cp voice/* ..`).
-   Pass the local take file: it is uploaded once as resumable parts and reused by every later stage. A Drive link
-   also works (the pod downloads it), but Drive stops serving a big file after a few downloads.
+   a. `vf stage clean <raw take file or Drive link> --job <job>/host --pacing medium --plan-only` -> `edl.json` +
+      `review.md` from the audio only (minutes). Pauses are cut down to the pacing's longest pause (tight 0.18 s,
+      **medium 0.35 s default**, loose 0.6 s). Retakes are cut, the first try goes and the last stays: a line said again
+      after a pause (chunk check) AND a line restarted with no pause (word scan over every word's time).
+      **Review `host/review.md`, not every chunk:** it lists only the suspicious spans, each with its neighbour chunks,
+      times and kept/CUT state: look-alike pairs (same opening, high word overlap, fuzzy match), sentences cut off
+      mid-way, self-correction words (sorry, let me, again, I mean, actually...), a long pause then repeated words,
+      numbers/dates said twice differently ("November 1st." then "30th."), words whisper was unsure of, and every span
+      the auto scan cut (so a wrongly cut intentional repeat is seen). A slip still kept: drop it from `keep` in
+      edl.json (pref #192); an intentional repeat marked CUT: put it back. Unflagged chunks need no reading.
+      (`python3 scripts/host.py review <edl.json>` rewrites review.md for an older edl.)
+   b. `vf stage clean <same take or link> --job <job>/host --edl <job>/host/edl.json [--voice <skill>]` -> `host.mp4`
+      cut once with exactly that list (libx264 crf 18; a take under 1440p keeps its own size)
+      (+ `voice/` timing from the same pod job: step 1 done, `cp voice/* ..`).
+   Speed: a Drive link is fetched once by a pod straight into factory storage (`vf ingest`, recorded in
+   `host/ingest.json`; no Mac download or upload, Drive asked once). A local take with `--plan-only` is planned from its
+   audio track (stream copy, seconds) while the video uploads in the background; step b waits for that upload.
 1. **Voice from the host video:** `vf stage voice <job>/host/host.mp4 --job <job> --skill <id>` (ffmpeg takes the audio
    track; no `--separate` unless there is music under it). Never trim or retime the voice: the host picture must
    stay in sync (host.py also re-aligns each segment by audio, so a style that shifts the voice still syncs).

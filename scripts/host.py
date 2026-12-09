@@ -386,12 +386,12 @@ def compose(broll, host, cuts, out, fix=False):
         open(fgf, "w").write(";".join(fg))
         po = f"{out}.{k}.mp4"
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *args, *filter_script(fgf), "-map", f"[{last}]",
-                        "-frames:v", str(round(ce * FPS) - round(cs * FPS)), "-an", "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"),
-                        "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", str(max(1, CPUS // len(edges[1:]))), po], check=True)
+                        "-frames:v", str(round(ce * FPS) - round(cs * FPS)), "-an", *venc(max(1, CPUS // len(edges[1:]))), "-r", str(FPS), po], check=True)
         os.remove(fgf)
         return po
     from concurrent.futures import ThreadPoolExecutor
     nk = len(edges) - 1
+    venc(1)  # pick the encoder once, before the parallel chunks
     with ThreadPoolExecutor(nk) as ex:
         parts = list(ex.map(part, range(nk)))
 
@@ -554,6 +554,38 @@ def scan_windows(path, windows, big=6.0, short=0.4, edges=False):
 PACING = {"tight": 0.18, "medium": 0.35, "loose": 0.6}  # longest pause kept, seconds
 
 
+
+_NVENC = None
+
+
+def venc(threads):
+    """h264 encode args: libx264 veryfast crf 18. HOST_ENC=nvenc encodes on NVENC when the GPU has it (p6 + hq tune,
+    constant quality HOST_CQ, AQ): opt-in until its quality/size match x264 (cq 19 was 41 % faster but 2.7x the bits).
+    Every piece of one video uses the same encoder: concat by stream copy needs matching streams."""
+    global _NVENC
+    if _NVENC is None:
+        _NVENC = os.environ.get("HOST_ENC") == "nvenc" and subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:r=30", "-frames:v", "5", "-c:v", "h264_nvenc", "-f", "null", "-"],
+            capture_output=True).returncode == 0
+        print("encoder:", "h264_nvenc (GPU)" if _NVENC else "libx264 (CPU)")
+    if _NVENC:
+        return ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", os.environ.get("HOST_CQ", "19"), "-b:v", "0",
+                "-spatial_aq", "1", "-temporal_aq", "1", "-bf", "3", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18", "-pix_fmt", "yuv420p", "-threads", str(threads)]
+
+
+def encode(args, tries=3):
+    """ffmpeg with retries: a consumer GPU caps NVENC sessions, so a piece that finds none free waits and tries again."""
+    import time
+    for t in range(tries):
+        r = subprocess.run(args, capture_output=True, text=True)
+        if r.returncode == 0:
+            return
+        if t == tries - 1 or not _NVENC:
+            sys.exit(f"ffmpeg failed: {r.stderr[-1500:]}")
+        time.sleep(2 + 3 * t)
+
+
 def silences(path, d=0.12, noise=-38):
     err = subprocess.run(["ffmpeg", "-hide_banner", "-nostdin", "-i", path, "-map", "0:a:0", "-af", f"silencedetect=n={noise}dB:d={d}",
                           "-f", "null", "-"], capture_output=True, text=True).stderr
@@ -596,7 +628,7 @@ def transcribe_chunks(raw, chunks, work):
     # makes those times tight enough to cut between two words of one breath
     dtw = ["--dtw", "large.v3.turbo", "-nfa"] if "large-v3-turbo" in os.path.basename(model) else []
     def run(group):
-        args = ["whisper-cli", "-m", model, "-mc", "0", "-oj", "-np", "-ml", "1", "-sow", *dtw, "-t", str(max(2, cpus // nw))]
+        args = ["whisper-cli", "-m", model, "-mc", "0", "-ojf", "-np", "-ml", "1", "-sow", *dtw, "-t", str(max(2, cpus // nw))]
         for f in group:
             args += ["-f", f]
         subprocess.run(args, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -604,9 +636,11 @@ def transcribe_chunks(raw, chunks, work):
         list(ex.map(run, [files[k::nw] for k in range(nw)]))
     out = []
     for f in files:
-        segs = json.load(open(f + ".json"))["transcription"]
-        out.append((" ".join(x["text"].strip() for x in segs if x["text"].strip()).strip(),
-                    [[x["offsets"]["from"] / 1000, x["offsets"]["to"] / 1000, x["text"].strip()] for x in segs if x["text"].strip()]))
+        segs = [x for x in json.load(open(f + ".json"))["transcription"] if x["text"].strip()]
+        # -ojf: each word's token probabilities; the word's = its least sure token (review.md flags the unsure words)
+        ps = [min([t["p"] for t in x.get("tokens", []) if t.get("text", "").strip() and not t["text"].startswith("[_")] or [1.0]) for x in segs]
+        out.append((" ".join(x["text"].strip() for x in segs).strip(),
+                    [[x["offsets"]["from"] / 1000, x["offsets"]["to"] / 1000, x["text"].strip()] for x in segs], ps))
     return out
 
 
@@ -662,6 +696,112 @@ def word_retakes(W, n=3, span=40, secs=25.0, ratio=0.6):
     return out
 
 
+
+# Retake review (owner 2026-12-09: a retake left in the video is a headache, and reading every chunk is slow): after
+# plan, review.md lists only the suspicious spans, each with its neighbour chunks, so the reviewer reads those and no
+# others. A span is flagged by ANY of the signals below, plus every span the auto scan cut (a wrong cut of an
+# intentional repeat gets looked at too). Loose on purpose: a false flag costs a few seconds of reading.
+SELF_FIX = re.compile(r"\b(sorry|let me|again|no wait|wait|i mean|actually|start over|scratch that|one more time|let's try|redo)\b", re.I)
+FILLER = {"um", "uh", "er", "ah", "erm", "hmm", "like", "so", "and", "but", "or", "the", "a", "an", "to", "of", "that", "because",
+          "with", "is", "in", "for", "if", "when", "which", "who", "it's", "its", "this", "these", "my", "your", "their", "our"}
+STOP = FILLER | {"i", "you", "we", "they", "he", "she", "it", "was", "are", "be", "been", "on", "at", "by", "from", "as", "not",
+                 "no", "do", "does", "did", "have", "has", "had", "just", "what", "there", "here", "then", "than", "them", "me", "s"}
+MONTHS = "january february march april may june july august september october november december".split()
+ORD = "first second third fourth fifth sixth seventh eighth ninth tenth".split()
+LOWP = 0.3  # whisper word probability below this = a low-confidence word (0.4 flagged 176 chunks on gs-amazon-1209, 0.3: 147, all slips still caught)
+
+
+def nums(ws):
+    return {w for w in ws if re.match(r"^\d", w) or w in ORD}
+
+
+def flags(e):
+    """{chunk index: [reasons]} for e = an edl.json dict (chunks, keep, retakes, optional lowconf)."""
+    import difflib
+    C = e["chunks"]
+    ws = [words(c[2]) for c in C]
+    cw = [{w for w in x if w not in STOP and len(w) > 1} for x in ws]
+    out = {}
+    add = lambda n, why: out.setdefault(n, []).append(why) if why not in out.get(n, []) else None
+    for n, c in enumerate(C):
+        a, text = ws[n], c[2].strip()
+        if not a:
+            continue
+        for m in range(n + 1, min(n + 5, len(C))):
+            b = ws[m]
+            if not b or C[m][0] - c[1] > 30:
+                break
+            k = min(len(a), len(b))
+            why = None
+            if k >= 2 and a[:2] == b[:2]:
+                why = f"same opening as {m}"
+            elif min(len(cw[n]), len(cw[m])) >= 2 and len(cw[n] & cw[m]) / min(len(cw[n]), len(cw[m])) >= 0.6:
+                why = f"says much the same as {m}"
+            elif k >= 3 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.6:
+                why = f"close match with {m}"
+            elif len(a) <= 3 and m == n + 1 and set(a) <= set(b + (ws[n - 1][-4:] if n else [])):
+                why = f"short piece repeated by a neighbour"
+            elif len(a) <= 3 and m <= n + 2 and a[0] == b[0] and a[0] not in FILLER:
+                why = f"short piece, {m} starts the same"
+            if why:
+                add(n, why), add(m, f"look-alike of {n}")
+        if n and len(a) <= 3 and set(a) <= set(ws[n - 1][-4:]):
+            add(n, f"repeats the end of {n - 1}")
+        # a sentence dropped half-way: a short piece with no end mark, or one ending on a filler word
+        if not re.search(r"[.?!][\"')]*$", text) and (len(a) <= 4 or a[-1] in FILLER):
+            add(n, "cut off mid-sentence")
+        hit = SELF_FIX.search(text)
+        if hit and (len(words(text[:hit.start()])) <= 2 or len(words(text[hit.end():])) <= 1):  # at the start or end of a chunk
+            add(n, f"self-correction word ({hit.group(0)})")
+        if n and c[0] - C[n - 1][1] >= 1.0 and len(cw[n] & set().union(*cw[max(0, n - 3):n])) >= 2:
+            add(n, f"after a {c[0] - C[n - 1][1]:.1f} s pause, repeats words of the chunks before")
+        if nums(a):
+            for m in range(n + 1, min(n + 3, len(C))):
+                if C[m][0] - c[1] > 6:
+                    break
+                b = ws[m]
+                if nums(b) and nums(b) != nums(a) and (min(len(a), len(b)) <= 3 or set(MONTHS) & (set(a) | set(b)) or (cw[n] & cw[m]) - nums(a) - nums(b)):
+                    add(n, f"number said twice differently ({m})"), add(m, f"number said twice differently ({n})")
+    for t, w, pr in e.get("lowconf", []):
+        n = next((k for k, c in enumerate(C) if c[0] - 0.05 <= t <= c[1] + 0.05), None)
+        if n is not None:
+            add(n, f"whisper unsure of '{w}' (p {pr:.2f})")
+    for r in e.get("retakes", []):  # every auto cut, so a wrong one is seen
+        a, b = r["cut"]
+        for k, c in enumerate(C):
+            if c[0] < b + 0.05 and c[1] > a - 0.05:
+                add(k, f"auto-cut {a:.2f}-{b:.2f}")
+    return out
+
+
+def review(e, path):
+    """Write review.md (the flagged spans with their neighbours); returns (spans, flagged chunks)."""
+    C, f = e["chunks"], flags(e)
+    keep = e["keep"]
+    state = lambda c: "kept" if any(a <= (c[0] + c[1]) / 2 <= b for a, b in keep) else ("part" if any(a < c[1] and b > c[0] for a, b in keep) else "CUT")
+    spans, cur = [], []
+    for n in sorted(f):
+        if cur and n - cur[-1] > 2:
+            spans.append(cur)
+            cur = []
+        cur.append(n)
+    if cur:
+        spans.append(cur)
+    L = [f"# Retake review: {len(spans)} spans ({len(f)} of {len(C)} chunks flagged)", "",
+         "Read each span. A slip or retry that is still `kept`: drop it from `keep` in edl.json. An intentional repeat",
+         "marked `CUT`: put it back. Then cut once (`vf stage clean ... --edl edl.json`). Unflagged chunks need no reading.", ""]
+    for i, sp in enumerate(spans, 1):
+        lo, hi = max(0, sp[0] - 1), min(len(C) - 1, sp[-1] + 1)
+        L.append(f"## {i}. {ts(C[sp[0]][0])}-{ts(C[sp[-1]][1])}  ({C[sp[0]][0]:.2f}-{C[sp[-1]][1]:.2f} s)")
+        for k in range(lo, hi + 1):
+            mark = ">" if k in f else " "
+            why = f"   <- {'; '.join(f[k])}" if k in f else ""
+            L.append(f"    {mark} {k:4d} {C[k][0]:8.2f}-{C[k][1]:<8.2f} {state(C[k]):4s} {C[k][2]}{why}")
+        L.append("")
+    open(path, "w").write("\n".join(L))
+    return spans, f
+
+
 def plan(raw, edl, pacing="medium"):
     keep_pause = PACING[pacing]
     dur, sil = probe_dur(raw), silences(raw)
@@ -678,10 +818,12 @@ def plan(raw, edl, pacing="medium"):
     os.makedirs(work, exist_ok=True)
     prev = json.load(open(edl)).get("chunks", []) if os.path.exists(edl) else []
     if [[round(a, 2), round(b, 2)] for a, b in edges] == [c[:2] for c in prev] and all(len(c) > 3 for c in prev):
-        tx = [(c[2], c[3]) for c in prev]  # same take, same chunks: reuse the transcripts (re-plan after a rule change)
+        tx = [(c[2], c[3], None) for c in prev]  # same take, same chunks: reuse the transcripts (re-plan after a rule change)
+        lowconf = json.load(open(edl)).get("lowconf", [])
     else:
         tx = transcribe_chunks(raw, edges, work)
-    texts, wtimes = [t for t, _ in tx], [w for _, w in tx]
+        lowconf = [[round(edges[k][0] + w[0], 2), w[2], round(p, 3)] for k, (_, ws_, ps) in enumerate(tx) for w, p in zip(ws_, ps) if p < LOWP]
+    texts, wtimes = [t for t, _, _ in tx], [w for _, w, _ in tx]
     ws = [words(tx) for tx in texts]
     cuts, log, n, dropped = [], [], 0, set()
     while n < len(edges):
@@ -743,14 +885,15 @@ def plan(raw, edl, pacing="medium"):
             break
         cuts = [x for x in cuts if not (x[2] == "pause" and drop[0] <= x[0] and x[1] <= drop[1])]
     keep = [[a, round(a + round((b - a) * FPS) / FPS, 4)] for a, b in keep]  # whole frames: joins land on frames
-    json.dump({"pacing": pacing, "keep": keep, "retakes": log,
-               "chunks": [[round(a, 2), round(b, 2), t, [[round(x, 3), round(y, 3), w] for x, y, w in wt]] for (a, b), t, wt in zip(edges, texts, wtimes)]},
-              open(edl, "w"), indent=1)
+    e = {"pacing": pacing, "keep": keep, "retakes": log, "lowconf": lowconf,
+         "chunks": [[round(a, 2), round(b, 2), t, [[round(x, 3), round(y, 3), w] for x, y, w in wt]] for (a, b), t, wt in zip(edges, texts, wtimes)]}
+    json.dump(e, open(edl, "w"), indent=1)
+    spans, fl = review(e, os.path.join(os.path.dirname(os.path.abspath(edl)), "review.md"))
     new = sum(b - a for a, b in keep)
     print(f"pacing {pacing} (pauses <= {keep_pause} s): {dur:.1f} s raw -> {new:.1f} s clean, {len(keep)} pieces, {len(log)} retakes")
     for r in log:
         print(f"  cut {r['cut'][0]:.2f}-{r['cut'][1]:.2f}  dropped: {r['dropped'][:70]}  | kept: {r['kept'][:50]}")
-    print(f"wrote {edl} (read the retakes and the chunk texts; edit 'keep' if one is wrong, then cut once)")
+    print(f"wrote {edl} and review.md: {len(spans)} spans to read ({len(fl)} of {len(edges)} chunks flagged); fix 'keep' where one is wrong, then cut once")
 
 
 def jumps(path, joins):
@@ -786,12 +929,14 @@ def cut(raw, edl, out):
     def piece(n):
         a, b = keep[n]
         k, s0 = round((b - a) * FPS), max(0, a - 2)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{s0:.4f}", "-i", raw, "-an",
-                        "-vf", f"trim=start={a - s0:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS"
-                        + (f",scale=-2:{os.environ['HOST_HEIGHT']}:flags=lanczos" if os.environ.get("HOST_HEIGHT") else ""),
-                        "-frames:v", str(k), "-c:v", "libx264", "-preset", os.environ.get("HOST_PRESET", "veryfast"), "-crf", "18",
-                        "-pix_fmt", "yuv420p", "-threads", "2", f"{tmpd}/p{n:05d}.mp4"], check=True)
-    with ThreadPoolExecutor(max(2, CPUS // 2)) as ex:
+        # HOST_HEIGHT caps the height (a 4K take comes down to 1440p); a smaller take keeps its own size (upscaling a
+        # 602-line take to 1440p made the cut 5x slower for no picture gain: compose scales to 1080p anyway)
+        encode(["ffmpeg", "-v", "error", "-y", *(["-hwaccel", "cuda"] if _NVENC else []), "-ss", f"{s0:.4f}", "-i", raw, "-an",
+                "-vf", f"trim=start={a - s0:.4f},setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={k},setpts=PTS-STARTPTS"
+                + (f",scale=-2:'min(ih,{os.environ['HOST_HEIGHT']})':flags=lanczos" if os.environ.get("HOST_HEIGHT") else ""),
+                "-frames:v", str(k), *venc(2), f"{tmpd}/p{n:05d}.mp4"])
+    venc(2)  # pick the encoder once, before the parallel pieces
+    with ThreadPoolExecutor(max(2, CPUS // 2) if not _NVENC else int(os.environ.get("HOST_NVENC_JOBS", 6))) as ex:
         list(ex.map(piece, range(len(keep))))
     open(f"{tmpd}/list.txt", "w").write("".join(f"file 'p{n:05d}.mp4'\n" for n in range(len(keep))))
     SR = 48000
@@ -868,6 +1013,14 @@ if __name__ == "__main__":
         assert word_retakes(T("the market crashed in 2008 and banks failed across the country overnight")) == []
         assert word_retakes(T("this is how it works this is how it this is how it works for you")) == [(0, 5), (5, 9)]
         assert word_retakes(T("go go go go go go now")) == []  # a repeated word is not a retake (first try >= 3 words)
+        # retake review: the gs-amazon-1209 slips the scan missed are flagged; plain distinct lines are not
+        K = lambda *t: {"keep": [[0, 99]], "retakes": [], "chunks": [[i * 2.0, i * 2.0 + 1.5, x] for i, x in enumerate(t)]}
+        fl = flags(K("It runs through tomorrow,", "November 1st.", "30th.", "So right now, millions of people are looking."))
+        assert 1 in fl and 2 in fl, fl
+        assert 1 in flags(K("You can see it on the product page.", "page.", "Possible means it can happen."))
+        assert 0 in flags(K("first.", "Anna.", "First,", "Unadvertised discounts count as non-promotional."))
+        assert 0 in flags(K("but that", "But here's what that graph can show you and it should make you stop."))
+        assert flags(K("The market crashed in 2008.", "Banks failed overnight across the country.", "Nobody saw it coming.")) == {}
         # compose --fix-flashes: a host edge 1 frame off the style cut snaps onto it; a host cut inside the window ends
         # it there; a style cut 0.3 s after the out point trims the window clear; a flash away from any edge is left
         fx = lambda: {"mode": "full", "segments": [{"start": 0.0, "end": 3.0}, {"start": 10.0, "end": 14.0}]}
@@ -886,6 +1039,9 @@ if __name__ == "__main__":
         sys.exit(1 if f else 0)
     elif a[:1] == ["plan"] and len(a) >= 3:
         plan(a[1], a[2], a[a.index("--pacing") + 1] if "--pacing" in a else "medium")
+    elif a[:1] == ["review"] and len(a) == 2:  # review.md for an existing edl.json (plan writes it by itself)
+        sp, f = review(json.load(open(a[1])), os.path.join(os.path.dirname(os.path.abspath(a[1])), "review.md"))
+        print(f"review.md: {len(sp)} spans, {len(f)} flagged chunks")
     elif a[:1] == ["cut"] and len(a) == 4:
         cut(*a[1:])
     elif a[:1] == ["compose"] and len([x for x in a if x != "--fix-flashes"]) == 5:
