@@ -207,7 +207,7 @@ jobs:
         env:
           REPO: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/video-renderer
           NEW: ${{ steps.push.outputs.digest }}
-          PINNED: sha256:2e24908dea773b1940126422e7878610d6ff577af0cb17a5de9b277014cc1240
+          PINNED: sha256:d06d4a99c72693370b500a52f31c0f3f64f463ae937cc6e2f721abbe5f1dffef
         run: |
           # Sum compressed layer sizes of the linux/amd64 manifest (resolving an index if present).
           size() {
