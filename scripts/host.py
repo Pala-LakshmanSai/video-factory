@@ -100,7 +100,7 @@ def edl_beats(e):
         pieces.append((a, b, n))
         n += round((b - a) * FPS)
     out = []
-    for a, _, text in e.get("chunks", []):
+    for a, _, text, *_ in e.get("chunks", []):
         p = next((p for p in pieces if a < p[1]), None)
         if p is None:
             continue
