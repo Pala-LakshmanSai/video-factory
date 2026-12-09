@@ -847,3 +847,22 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   7.8 soft-but-passed, 17.4 on the blurry b240 page crop -> blur_max 10. oversimplified map base: NASA Blue Marble (PD)
   instead of CC BY Sentinel-2. Open: OSM rivers (tactical-genius) and AWS Terrain Tiles (fathom, tactical-genius) need
   attribution in some regions (flagged in their SKILL.md); music credits.txt from sound.js (CC BY music) still written.
+- Fixes from the timing test (2026-12-09 evening), all pushed: prefs #201 (2 h max per video), #202 (shot pass mark
+  >=3, good-steward >=4), #203 (no credits anywhere, no CC BY/BY-SA sources).
+  Stage 1: `vf ingest <drive link>` / `vf stage clean <link>` pull a Drive take pod-side into storage (2.58 GB in
+  3.5 min, was ~10.5 via the Mac); --plan-only plans from a stream-copied audio track while the video uploads (95 s,
+  was ~7.5 min) (8489437). host/review.md lists only flagged spans (look-alikes, cut-offs, self-corrections, number
+  slips, pause+repeat, whisper p<0.3, every auto-cut): 147 of 418 chunks on gs-amazon, all 4 missed slips and 3 wrong
+  cuts flagged (7913e47). Cut no longer upscales small takes (1080x602 went to 2584x1440). NVENC tested and OFF
+  (opt-in HOST_ENC=nvenc): only 11-41 % faster at equal size, RTX 4090 pods often lack NVENC, and CUDA-decoded pieces
+  likely start one frame off at some joins (0a71212). Stage 2: per-range gate (vf-source ranges.py claim/stage/check/
+  merge, blind.py one scorer, repeat ledger max 3 beats per source, caps per range, blur_max 10 + source-lines gate,
+  one retry then fallback), checks run as RunPod stages (6 beats 111 s/$0.03, warm retry 6 s), source.py 60 s
+  per-provider timeout, GrowFaceless errors no longer hidden behind the cost line (de2e3a8 + synced skills).
+  Stage 4: compositor float shot-end fix in all 25 skill engines + test (505567e); render audit on the 540p preview
+  before approve, 4 parallel agents, one 1080p final (vf-workflow "Stage 4"); every on-screen credit drawer is a no-op.
+  Open: sound.js still writes credits.txt for CC BY music; OSM rivers / AWS terrain attribution in fathom and
+  tactical-genius; still on a clip's last frame fails ("FrameReader: no frames decoded") in 17 engines; vf timer start
+  in a side session takes the session's first message, and renders under <job>-cloud don't finish the <job> timer;
+  Mac internal disk hit 0 bytes during this work (Claude's /tmp + 35 GB of chat history) - consider
+  CLAUDE_CODE_TMPDIR on KIOXIA. Next: a new timed full video to measure against 2 h.
