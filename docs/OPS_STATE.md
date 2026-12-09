@@ -811,3 +811,14 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   returned files, so a later task never runs on a stale copy (the cause of the identical third re-cut).
 - Sourcing (pref #197): GrowFaceless first; stock only as a capped fallback (generic beats or nothing on GrowFaceless, stock_share 15 %); `source.py batch` does a chapter at once
   (transcript-first picks fetched in parallel, the rest on 6-beat look sheets); job limit in vf-source/limits.json.
+- LIVE 2026-12-09: image d06d4a99 (6f59669; CI 48263165867, qualify-image 48265605770 passed), pinned in 78f816c,
+  Worker version 5ed9d865. Image is 1873 MB compressed (was 1285 MB: CUDA whisper libs).
+  Pod tests on it (RTX 4090, EU-RO-1):
+  - `vf stage check`: "gpu NVIDIA GeForce RTX 4090", whisper backend "ggml_cuda_init: found 1 CUDA devices"; 49 s, $0.01.
+  - `vf stage voice` on doom-face-theory's 26.8-min vo.mp3 (copy in jobs/speedtest-voice-1209, skill doomsday):
+    whisper ~35 s on the pod, pod time 62 s, $0.023 (was > 30 min, cap hit). Wall 8.6 min, nearly all the first
+    upload of the 1.6 GB whisper model parts from this Mac (content-addressed: later runs skip it).
+  - Part upload: 2.35 GB take (china-bootcamps raw) went up as 5 x 512 MiB parts, joined on the pod;
+    `vf stage clean --plan-only` returned edl.json (121 keeps, 8 retakes, 205 chunks, word timings); pod time 59 s,
+    $0.03, wall 12.6 min (upload-bound). Raw takes over 1 GB are safe to clean now.
+  Full-video timing test: pending (needs the owner's voiceover or take + style).
