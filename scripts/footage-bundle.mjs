@@ -253,7 +253,7 @@ const TURBO = { sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b
 
 /**
  * `vf stage sound --job <dir> --skill <id>`: the skill's engine/sound.js over <job>/cues.js and voice.wav on a pod ->
- * <job>/audio (bed.wav, mix.wav, credits.txt). The shared sound library (~/AviationSoundLibrary or $SOUND_LIB) and
+ * <job>/audio (bed.wav, mix.wav; no credits.txt, pref #203). The shared sound library (~/AviationSoundLibrary or $SOUND_LIB) and
  * paper-style's sfx ship as with/home/..., and HOME points there, so cues.js paths built from $HOME / homedir() work
  * unchanged (stored once in R2, content-addressed). Extra env for sound.js: --env K=V (e.g. TG_BED_SHAPE=...).
  */

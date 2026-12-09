@@ -861,8 +861,13 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   per-provider timeout, GrowFaceless errors no longer hidden behind the cost line (de2e3a8 + synced skills).
   Stage 4: compositor float shot-end fix in all 25 skill engines + test (505567e); render audit on the 540p preview
   before approve, 4 parallel agents, one 1080p final (vf-workflow "Stage 4"); every on-screen credit drawer is a no-op.
-  Open: sound.js still writes credits.txt for CC BY music; OSM rivers / AWS terrain attribution in fathom and
-  tactical-genius; still on a clip's last frame fails ("FrameReader: no frames decoded") in 17 engines; vf timer start
+  Later the same evening: FrameReader end-of-clip retry (coldfusion's) ported to the 17 engines that lacked it + test
+  renderer/test/skill-framereader-end.test.ts (25 engines); no sound.js writes credits.txt any more and every find()
+  refuses CC BY/BY-SA/MacLeod/Buckley music by name or library.json licence (24 engines + aviation library.js);
+  doomsday's MacLeod beds replaced by our own (bed__dark-a/b, tension__war-a/b). fathom + tactical-genius relief now
+  NASA SRTM via GIBS colour-index tiles (PD, decoded to metres, dequantised), TG rivers our own from that SRTM
+  (`rivers()`, osmRivers alias); pod stills before/after match (jobs/map-attrib-test-1209*). Still on AWS Terrain
+  Tiles: atrium, neo, critical-latitude (critical-latitude needs bathymetry). Open: vf timer start
   in a side session takes the session's first message, and renders under <job>-cloud don't finish the <job> timer;
   Mac internal disk hit 0 bytes during this work (Claude's /tmp + 35 GB of chat history) - consider
   CLAUDE_CODE_TMPDIR on KIOXIA. Next: a new timed full video to measure against 2 h.
