@@ -560,7 +560,9 @@ _NVENC = None
 
 def venc(threads):
     """h264 encode args: libx264 veryfast crf 18. HOST_ENC=nvenc encodes on NVENC when the GPU has it (p6 + hq tune,
-    constant quality HOST_CQ, AQ): opt-in until its quality/size match x264 (cq 19 was 41 % faster but 2.7x the bits).
+    constant quality HOST_CQ, AQ). Off by default (test 2026-12-09, 30-min take, 250 pieces): cq 27 matches x264's size
+    but saved only 11 % on an A40 (41 % on an A5000), NVENC is missing on RTX 4090 hosts, and the CUDA-decoded pieces
+    did not match x264 at several piece starts (x264 matches the source there): check frames before turning it on.
     Every piece of one video uses the same encoder: concat by stream copy needs matching streams."""
     global _NVENC
     if _NVENC is None:
