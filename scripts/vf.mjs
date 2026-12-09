@@ -10,7 +10,7 @@
 // Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>]
 //   [--no-preflight] [--no-host] [--no-host-scan] [--rerender-style] [--no-fix-flashes] |
 //   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs [<style>] | pref add|retire | docs publish | hook session-start|stop
-import { execFileSync, execSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
 	chmodSync, closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, openAsBlob, openSync,
@@ -272,6 +272,10 @@ async function uploadBundle(entries, base) {
 // vf stage clean <raw talking-head video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]   pauses + retakes -> host.mp4 (+ voice/ timing)
 //   [--plan-only]   audio only: edl.json with the retakes and every chunk's text, to review before the one video cut
 //   [--edl <file>]  cut with exactly that edl.json (no re-plan): the reviewed list, cut once
+//   <raw take> may be a Drive link / URL: a pod fetches it once into factory storage (vf ingest), no Mac download.
+//   A local take with --plan-only plans from its audio track (stream copy, seconds) while the video uploads in the
+//   background; the later --edl cut waits for that upload and finds the video stored.
+// vf ingest <drive link|url> --job <dir>   just the fetch: <dir>/ingest.json records the stored copy per link
 // vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
@@ -292,7 +296,7 @@ async function stageCmd() {
 			: check
 			? stageBundle({ job, skill, only: null, cmd: ["bash", "-c", 'set -e; { echo "vcpus $VF_THREADS"; ffmpeg -version | head -1; node --version; whisper-cli --help 2>&1 | grep -c -- --dtw | sed "s/^/whisper-cli dtw /"; nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | sed "s/^/gpu /" || echo "gpu none"; ffmpeg -nostdin -hide_banner -f lavfi -i sine=d=3 -ar 16000 -ac 1 /tmp/w.wav -y 2>/dev/null; ls /opt/whisper/*.so* >/dev/null 2>&1 && echo "whisper libs ok"; whisper-cli -f /tmp/w.wav 2>&1 | grep -iE "using (CUDA|CPU)|no GPU|ggml_cuda_init" | head -2 | sed "s/^/whisper backend: /"; yt-dlp --version; uv --version; chromium --version 2>/dev/null || echo "chromium $(test -x "$CHROME" && echo ok)"; python3 -c "import numpy, scipy, soundfile" && echo "python numpy scipy soundfile ok"; } > check.txt; cat check.txt'], returns: ["check.txt"] })
 			: argv[1] === "clean" // raw talking-head take -> host.mp4 + edl.json (docs/host/README.md)
-			? cleanStage({ video: argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice"), planOnly: flag("--plan-only"), edl: opt("--edl") })
+			? cleanStage({ ...(await takeFor(argv[2] ?? need("vf stage clean <raw video> --job <dir> [--pacing tight|medium|loose] [--voice <skill>]"), job, flag("--plan-only"))), job, pacing: opt("--pacing", "medium"), repo: REPO, voiceSkill: opt("--voice"), planOnly: flag("--plan-only"), edl: opt("--edl") })
 			: argv[1] === "sound"
 			? soundStage({ job, skill, env: argv.flatMap((a, i) => (a === "--env" ? [argv[i + 1]] : [])) })
 			: stageBundle({
@@ -346,6 +350,12 @@ async function stageCmd() {
 		const line = `${s.state}${s.stage && s.state === "rendering" ? ` / ${s.stage}` : ""}${prog}`;
 		if (line !== last) (say(`${new Date().toLocaleTimeString()} ${id}: ${line}${s.gpu ? ` (${s.gpu})` : ""}`), (last = line));
 		if (["done", "failed", "cancelled"].includes(s.state)) {
+			if (opt("--keep-remote")) { // vf ingest: the files stay in storage; only their list comes back
+				writeJson(opt("--keep-remote"), s.state === "done" ? s.result?.files ?? {} : {});
+				if (s.error) console.error(s.error);
+				if (s.state !== "done") process.exitCode = 1;
+				return;
+			}
 			const got = await fetchStageFiles(job, s.result?.files ?? {});
 			console.log(`${id} ${s.state}: ${got} file(s) in ${job}; pod time ${s.result?.seconds ?? "?"} s, cost $${s.cost_usd ?? "?"}`);
 			if (s.error) console.error(s.error);
@@ -355,6 +365,70 @@ async function stageCmd() {
 		}
 		await sleep(s.state === "queued" ? 30_000 : 10_000);
 	}
+}
+
+/**
+ * The take for `vf stage clean`, as cleanStage options. A link: fetched once by a pod straight into factory storage
+ * (ingest). A local video planned with --plan-only: its audio track only (stream copy into <job>/take.audio.mka,
+ * seconds), while the video goes up in a background `vf upload-take`; any later clean waits for that upload first.
+ */
+async function takeFor(video, job, planOnly) {
+	if (/^https?:\/\//.test(video)) return { video, stored: await ingest(video, job) };
+	const pidF = join(job, ".take-upload.pid");
+	if (!planOnly || /\.(mp3|wav|m4a|aac|flac|ogg|opus|mka)$/i.test(video)) {
+		for (let pid; (pid = Number(readJson(pidF, 0))) && alive(pid); await sleep(5000)) say(`waiting for the background upload of the take (pid ${pid}, log ${LOG_F})`);
+		return { video };
+	}
+	const st = execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,codec_name,start_time", "-of", "csv=p=0", video], { encoding: "utf8" });
+	const s = Object.fromEntries(st.trim().split("\n").map((l) => l.split(",")).map(([name, type, start]) => [type, { name, start: Number(start) || 0 }]));
+	if (!s.audio || Math.abs(s.audio.start - (s.video?.start ?? 0)) > 0.001) return (say("audio and video start apart: planning from the video"), { video });
+	// AAC stays in an mp4 container: it keeps the edit list that skips the encoder priming (in .mka every time came
+	// out 48 ms late against the video); other codecs (PCM...) have no priming
+	const aud = join(job, `take.audio.${s.audio.name === "aac" ? "m4a" : "mka"}`);
+	execFileSync("ffmpeg", ["-v", "error", "-y", "-i", resolve(video), "-map", "0:a:0", "-vn", "-c:a", "copy", aud]); // demux only, no encode
+	writeJson(pidF, spawnSelf(["upload-take", resolve(video)]));
+	say(`planning from the audio track (${fmtB(statSync(aud).size)}); the video uploads in the background (log ${LOG_F})`);
+	return { video: aud };
+}
+const alive = (pid) => {
+	try {
+		return process.kill(pid, 0), true;
+	} catch {
+		return false;
+	}
+};
+/** `vf upload-take <file>`: the take's parts into factory storage (what a later clean of it ships, skipped there). */
+async function uploadTake(file) {
+	const t0 = Date.now();
+	await uploadBundle([[`with/in/${basename(file)}`, file]], { v: 1, skill: "host", cwd: "job", cmd: ["true"], out: "", returns: [] });
+	console.log(`${new Date().toISOString()} upload-take ${file}: stored in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+}
+
+/**
+ * A take from a Drive link (or any URL), fetched by a GPU pod straight into factory storage, once: the Mac never
+ * downloads or uploads it (2.6 GB: ~5 min down + ~5.5 min up before), and Drive, which stops serving a big file after
+ * a few downloads, is asked once. <job>/ingest.json maps link -> {rel: {sha256, size}}; files over 1 GiB are stored
+ * as 512 MiB parts like a Mac upload. The pod stays warm for the clean stage of the same --job.
+ */
+async function ingest(link, job) {
+	const f = join(job, "ingest.json"), have = readJson(f, {});
+	if (have[link]) return (say(`take already in factory storage (${f})`), have[link]);
+	const id = /\/file\/d\/([\w-]+)/.exec(link)?.[1] ?? (/drive\.google\.com/.test(link) ? /[?&]id=([\w-]+)/.exec(link)?.[1] : null);
+	const url = (id ? `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` : link).replace(/'/g, "%27");
+	const sh = `set -e; mkdir -p ingest; curl -fL --retry 5 -sS -o ingest/take '${url}'; ` +
+		`if head -c 512 ingest/take | grep -qiE '<(!doctype|html)'; then echo "the link served a web page, not the video (Drive download limit or not shared)"; exit 3; fi; ` +
+		`s=$(stat -c%s ingest/take); echo "fetched $s bytes in $SECONDS s"; ` +
+		`if [ "$s" -gt ${PART_OVER} ]; then split -b ${PART_B} -d -a 3 ingest/take ingest/take.vfpart; rm ingest/take; fi`;
+	const tmp = `${f}.tmp`;
+	const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "stage", "--job", job, "--skill", "host", "--no-skill", "--no-preflight", "--compute", "gpu", "--minutes", "30",
+		"--title", `ingest ${basename(job)}`, "--cmd", JSON.stringify(["bash", "-c", sh]), "--get", "ingest", "--keep-remote", tmp], { stdio: "inherit" });
+	const files = readJson(tmp, {});
+	rmSync(tmp, { force: true });
+	if (r.status !== 0 || !Object.keys(files).length) throw new Error(`ingest of ${link} failed (see above)`);
+	have[link] = Object.fromEntries(Object.entries(files).map(([rel, x]) => [rel.replace(/^ingest\//, ""), x]));
+	writeJson(f, have);
+	say(`take stored in the factory: ${fmtB(Object.values(files).reduce((a, x) => a + x.size, 0))} (${f})`);
+	return have[link];
 }
 
 const fmtEta = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
@@ -1979,6 +2053,13 @@ async function main() {
 	if (cmd === "assets" && (sub === "get" || sub === "publish") && argv[2]) return console.log(await (sub === "get" ? getAsset : publishAsset)(argv[2]));
 	if (cmd === "assets") return console.log(`usage: vf assets get|publish <${Object.keys(ASSET_DIRS).join("|")}>\npublished: ${JSON.stringify(readJson(ASSETS_F, {}))}`);
 	if (cmd === "stage") return stageCmd();
+	if (cmd === "upload-take" && sub) return uploadTake(resolve(sub));
+	if (cmd === "ingest" && sub) {
+		const job = resolve(opt("--job") ?? "");
+		if (!opt("--job")) throw new Error("vf ingest <drive link|url> --job <dir>");
+		mkdirSync(job, { recursive: true });
+		return console.log(JSON.stringify(await ingest(sub, job)));
+	}
 
 	const auto = flag("--auto"); // the Stop hook's push: mark it queued while it waits (up to 30 min) behind a running sync
 	if (auto) writeFileSync(QUEUE_F, String(process.pid));

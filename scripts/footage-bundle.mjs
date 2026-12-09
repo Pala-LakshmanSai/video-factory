@@ -212,24 +212,24 @@ export function voiceStage({ audio, job, skill, skillsRoot = join(homedir(), ".c
 //   --edl <edl.json>: cut host.mp4 (+ voice timing) with exactly that list, no re-plan. Shipped under its content
 //     hash, so a reused pod can never run an older list.
 // With neither, plan and cut run in one job (as before).
-export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = null, planOnly = false, edl = null, skillsRoot = join(homedir(), ".claude/skills") }) {
+export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = null, planOnly = false, edl = null, stored = null, skillsRoot = join(homedir(), ".claude/skills") }) {
 	if (!["tight", "medium", "loose"].includes(pacing)) throw new Error(`pacing must be tight, medium or loose (got "${pacing}")`);
 	const model = WHISPER();
-	// A local take is the default: vf uploads it once as resumable 512 MiB parts (stored by content, so every later
-	// stage of the video reuses it). A URL (e.g. a Google Drive share link) is fetched by the pod instead, but Drive
-	// stops serving a big file after a few full downloads (wv-skincare, 2026-12-08): use it when there is no local copy.
-	const drive = /drive\.google\.com\/file\/d\/([\w-]+)/.exec(video)?.[1];
-	const url = drive ? `https://drive.usercontent.google.com/download?id=${drive}&export=download&confirm=t` : /^https?:\/\//.test(video) ? video : null;
-	const withs = [...(url ? [] : [`${resolve(video)}=in/${basename(video)}`]), `${join(repo, "scripts", "host.py")}=host.py`];
+	// A local take is uploaded once as resumable 512 MiB parts (stored by content, so every later stage of the video
+	// reuses it). A Drive link / URL is fetched once by a pod straight into storage (vf ingest): `stored` is that copy,
+	// {rel: {sha256, size}} with rel "take" or "take.vfpartNNN", shipped as with/in/take.mp4 with no Mac transfer.
+	if (/^https?:\/\//.test(video) && !stored) throw new Error("a link take needs vf ingest first (vf stage clean does it by itself)");
+	const withs = [...(stored ? [] : [`${resolve(video)}=in/${basename(video)}`]), `${join(repo, "scripts", "host.py")}=host.py`];
 	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
 	const prev = join(resolve(job), "edl.json"); // a re-clean of the same take reuses its chunk transcripts
 	const edlName = edl ? `edl/${createHash("sha256").update(readFileSync(resolve(edl))).digest("hex").slice(0, 16)}.json` : null;
 	if (edl) withs.push(`${resolve(edl)}=${edlName}`);
 	else if (existsSync(prev)) withs.push(`${prev}=prev/edl.json`);
-	// an audio-only voiceover (mp3/wav/m4a...) is cleaned the same way: the pod wraps it over a small black picture first
-	const audio = !url && /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(video);
-	const raw = url ? "take_in.mp4" : audio ? "raw.mp4" : `"$VF_BUNDLE/with/in/${basename(video)}"`;
-	const wrap = url ? `curl -fsSL --retry 5 -o take_in.mp4 '${url.replace(/'/g, "")}'; if head -c 512 take_in.mp4 | grep -qiE '<(!doctype|html)'; then echo "the link served a web page, not the video (Drive download limit or not shared): pass the local take file instead"; exit 3; fi; ` : audio ? `ffmpeg -v error -y -f lavfi -i color=black:s=320x180:r=30 -i "$VF_BUNDLE/with/in/${basename(video)}" -map 0:v -map 1:a -shortest -c:v libx264 -preset ultrafast -c:a aac -b:a 256k raw.mp4; ` : "";
+	// an audio-only voiceover (mp3/wav/m4a...) is cleaned the same way: the pod wraps it over a small black picture first;
+	// a plan needs no picture (vf plans a local take from its audio track alone while the video uploads)
+	const audio = !stored && /\.(mp3|wav|m4a|aac|flac|ogg|opus|mka)$/i.test(video);
+	const raw = stored ? `"$VF_BUNDLE/with/in/take.mp4"` : audio && !planOnly ? "raw.mp4" : `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	const wrap = audio && !planOnly ? `ffmpeg -v error -y -f lavfi -i color=black:s=320x180:r=30 -i "$VF_BUNDLE/with/in/${basename(video)}" -map 0:v -map 1:a -shortest -c:v libx264 -preset ultrafast -c:a aac -b:a 256k raw.mp4; ` : "";
 	// --voice <skill>: the skill's voice timing runs in the same pod job on the fresh host.mp4 (one pod round trip and one
 	// 3 GB host download fewer); its files land in <job>/voice/ (voice.wav, words.json, lines.txt, ...).
 	const vdir = voiceSkill ? join(skillsRoot, voiceSkill === "doomsday" ? "gta" : voiceSkill) : null;
@@ -237,12 +237,14 @@ export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = n
 	const voice = vdir ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : "";
 	const planCmd = edl ? `cp ../with/${edlName} edl.json; ` : `if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; `;
 	const cutCmd = planOnly ? "" : `python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`;
+	const env = ["HOST_ENC", "HOST_CQ", "HOST_NVENC_JOBS"].filter((k) => process.env[k]).map((k) => ` ${k}=${JSON.stringify(process.env[k])}`).join("");
 	const b = stageBundle({
 		job, only: null, skillDir: planOnly ? null : vdir, withs, skill: vdir ? voiceSkill : "host",
-		returns: planOnly ? ["edl.json"] : ["host.mp4", "edl.json", ...(vdir ? ["voice"] : [])],
+		returns: planOnly ? ["edl.json", "review.md"] : ["host.mp4", "edl.json", "review.md", ...(vdir ? ["voice"] : [])],
 		// HOST_HEIGHT 1440: a 4K 30-min take cut at CRF 18 stays well under the storage's single-file limit
-		cmd: ["bash", "-c", `set -e; export HOST_HEIGHT="\${HOST_HEIGHT:-1440}" WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"; ${wrap}${planCmd}${cutCmd}`],
+		cmd: ["bash", "-c", `set -e; export HOST_HEIGHT="\${HOST_HEIGHT:-1440}" WHISPER_MODEL="$VF_BUNDLE/with/models/${basename(model)}"${env}; ${wrap}${planCmd}${cutCmd}`],
 	});
+	for (const [rel, f] of Object.entries(stored ?? {})) b.files.set(`with/in/take.mp4${rel.slice("take".length)}`, f);
 	if (!existsSync(model)) b.files.set(`with/models/${basename(model)}`, TURBO);
 	return b;
 }
