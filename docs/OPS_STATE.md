@@ -822,3 +822,17 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
     `vf stage clean --plan-only` returned edl.json (121 keeps, 8 retakes, 205 chunks, word timings); pod time 59 s,
     $0.03, wall 12.6 min (upload-bound). Raw takes over 1 GB are safe to clean now.
   Full-video timing test: pending (needs the owner's voiceover or take + style).
+- Full-video timing test 2026-12-09 (gs-amazon-1209, good-steward, owner take 30:14 / 2.58 GB HEVC 1080x602 via Drive,
+  full screen, medium): asked 15:01, final done 18:37 = 3 h 36 min against the 2 h target (pref #201). Delivered
+  ~/Downloads/"Amazon Quietly Changed Its Deal Rules - How to Spot a Fake Black Friday Deal.mp4" (26:36, -14.2 LUFS).
+  Stage times: 1 plan 35 min (Drive->Mac 5, Mac->factory upload 5.5, failed first cut 6: host.py edl_beats 4-field
+  chunks, fixed 945f471); 2 source 31 min (4 parallel ranges) + merge/caps/blind check 62 min (longest stage) + 9-beat
+  fix (parallel with build); 3 build 32 min; 4 QA 52 min (compositor float shot-end bug failed j_6261a858 3x, fixed in
+  the good-steward engine; render audit failed 7 shots -> host/neighbour cover, second final j_dfed9f7e 12.4 GPU min).
+  Renders $0.46. Host share 28.1 %. Fixes to reach 2 h: Drive -> pod/factory ingest (no Mac hop); NVENC cut; plan from
+  audio while video uploads; retake review of flagged spans only; blind check + caps + repeat limit + 1080p sharpness
+  per range during sourcing, reused sample picks included (removes the 62-min merge and the audit fix round); source.py
+  per-provider timeouts (2 hangs >10 min); GrowFaceless fell back to yt-dlp (0 of 6 billed): find out why; blind sheets,
+  clip cuts and the fix9 work ran on the Mac (pref #124); `vf timer start` in a side session took the session's first
+  message, and renders logged under <job>-cloud do not finish the <job> timer; compositor float fix still missing in 23
+  other skill engines; credit tags sit over page text on screen recordings.

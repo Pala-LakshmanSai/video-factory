@@ -1,6 +1,6 @@
 # Handover: pipeline speed fixes (2026-12-09)
 
-Goal from the owner: every video done in about 3 h, no stops, GPU used for GPU work. This file is everything the next
+Goal from the owner: every video done in about 2 h max (pref #201), no stops, GPU used for GPU work. This file is everything the next
 chat needs; don't re-read the old conversation.
 
 ## Why videos took 19 h (measured from 4 session logs)
