@@ -836,3 +836,14 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   clip cuts and the fix9 work ran on the Mac (pref #124); `vf timer start` in a side session took the session's first
   message, and renders logged under <job>-cloud do not finish the <job> timer; compositor float fix still missing in 23
   other skill engines; credit tags sit over page text on screen recordings.
+- Sourcing speed fixes (2026-12-09, skills vf-source/vf-workflow/good-steward/wonny, synced): range protocol
+  (vf-workflow "Stage 2", vf-source "Range protocol"): `source.py batch --no-fetch` -> gets.tsv, `ranges.py stage` (one
+  RunPod CPU stage per range: downloads + blind/evidence sheets + scan), blind check per range, `ranges.py check` (pass
+  mark, caps x range runtime, shared repeat ledger max 3 beats per source, blur/lines, CC BY/BY-SA blocked), one retry then
+  fallback; `ranges.py merge` is a script (no merge agent). source.py: 60 s per-provider timeout (tested: a hung provider is
+  skipped at 60.0 s, the others return), GrowFaceless errors shown. Tests: on gs-amazon-1209 data the range checks flag the
+  card cap in range 2, the AI cap in range 3, cards back to back, CC BY sources, and the merge finds youtube:Um8LDvFaigs in
+  14 beats (+7 other sources over 3). Pod test (6 beats): 111 s, $0.03; warm retry 6 s, $0.002; blurdetect 4.5-5 sharp,
+  7.8 soft-but-passed, 17.4 on the blurry b240 page crop -> blur_max 10. oversimplified map base: NASA Blue Marble (PD)
+  instead of CC BY Sentinel-2. Open: OSM rivers (tactical-genius) and AWS Terrain Tiles (fathom, tactical-genius) need
+  attribution in some regions (flagged in their SKILL.md); music credits.txt from sound.js (CC BY music) still written.
