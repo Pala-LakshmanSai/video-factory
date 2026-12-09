@@ -891,3 +891,6 @@ video, CPU-only whisper (a 27-min voiceover hit the 30-min cap on an RTX 4090 po
   lacks (missingScripts); failure messages lead with errorLine() (the cause above the stack). The full log tail of a
   render failure is in jobs.last_render_error. Vast.ai reviewed as a second provider (plan only, not built): it maps onto
   control-plane/src/runpod.ts's six functions + pods.provider + a selfDestruct branch.
+- RIFE GPU slow-motion trial 2026-12-10 (jobs/rife-ab-1209, jobs/rife-fast-1210, ~$0.20 RunPod): RIFE v4.26 on an RTX PRO 4500
+  ~8.5 s per 4 s clip vs ~60 s for minterpolate, SSIM 0.95-0.99, but blended shots on a fast trailer montage until
+  extra cut/burst detection was added. Owner declined (keep the CPU minterpolate way); nothing was built into engines or the image.
