@@ -1097,8 +1097,8 @@ const framedPrint = (x, im, iw, ih, cx, cy, fh = 740) => {
   rect(x, cx - 110, fy - 74, 220, 20, "#c9a45c", 10);
   rect(x, cx - 6, fy - 56, 12, 30, "#8a6c36");
 };
-/** the photo credit, small, in the bottom letterbox bar: draw it AFTER finish() */
-const credit = (x, str) => text(x, str, W - 36, H - 22, { size: 17, weight: 600, fill: "rgba(246,239,226,0.55)", align: "right", track: 0.02 });
+/** the photo credit: draws nothing - no credits on screen (pref #203); kept so older plans still load */
+const credit = (x, str) => {};
 
 // ── a real person, without their face ───────────────────────────────────────────────────────────────────────────
 const COAT = { hoodie: "#5b4a3a", dark: "#4a3b2e", shade: "#3d3026", strings: "#5b4a3a" };

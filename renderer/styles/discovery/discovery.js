@@ -227,7 +227,7 @@
     grainBox = el("div", FILL + `opacity:${0.05 * s};mix-blend-mode:overlay`);
     grainBox.innerHTML = `<svg width="${W}" height="${H}"><filter id="grain"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter><rect width="${W}" height="${H}" filter="url(#grain)"/></svg>`;
   }
-  if (p.credit) el("div", `position:absolute;right:${SAFE.x}px;top:${SAFE.y}px;padding:${4 * k}px ${12 * k}px;background:rgba(8,10,13,0.6);font-family:${FONT.text};font-weight:500;font-size:${sz("source")}px;color:${C.muted}`, stage, p.credit);
+  // no credits on screen (pref #203): p.credit is ignored
   if (p.recon) el("div", `position:absolute;left:${SAFE.x}px;top:${SAFE.y}px;padding:${6 * k}px ${16 * k}px;background:rgba(8,10,13,0.72);border-left:${4 * k}px solid ${C.red};font-family:${FONT.text};font-weight:700;font-size:${sz("source") + 4 * k}px;color:${C.cream};letter-spacing:0.08em`, stage, String(p.recon).toUpperCase());
 
   // ─── overlays + captions: redrawn from t every frame (text only, no images) ───
@@ -261,9 +261,7 @@
       return `<div style="${box}left:0;right:0;bottom:${LOW}px;display:flex;justify-content:center">
         <div style="max-width:${W * 0.72}px;padding:${18 * k}px ${40 * k}px;background:${C.panel};border-top:${3 * k}px solid ${C.gold};${txt(700, sz("keyLine"), C.cream)}text-align:center;line-height:1.2">${esc(o.text)}</div></div>`;
     }
-    if (o.kind === "source") {
-      return `<div style="${box}right:${SAFE.x}px;bottom:${LOW}px;padding:${8 * k}px ${18 * k}px;background:rgba(8,10,13,0.62);${txt(500, sz("source"), C.muted)}"><span style="color:${C.gold};font-weight:700">SOURCE </span>${esc(o.text)}</div>`;
-    }
+    if (o.kind === "source") return ""; // no credits on screen (pref #203)
     if (o.kind === "tag") {
       const record = /record|fact|documented/i.test(o.text);
       return `<div style="${box}left:${SAFE.x}px;top:${SAFE.y}px;padding:${8 * k}px ${22 * k}px;background:${C.panel};border-left:${5 * k}px solid ${record ? C.teal : C.gold};${txt(800, sz("placeSub"), C.cream)}letter-spacing:0.14em">${esc(String(o.text).toUpperCase())}${o.sub ? `<div style="font-weight:500;font-size:${sz("mapSmall")}px;color:${C.muted};letter-spacing:0.02em;margin-top:${2 * k}px">${esc(o.sub)}</div>` : ""}</div>`;

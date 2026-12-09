@@ -28,7 +28,7 @@ if (typeof src === "string" && /^data:image\//i.test(src)) { $("img").src = src;
 VF.boot((S) => {
   const p = S.props, u = S.u, W = S.box.w, H = S.box.h;
   $("caption").textContent = VF.req(p.caption, "caption");
-  $("credit").textContent = VF.opt(p.credit, "");
+  $("credit").textContent = ""; // no credits on screen (pref #203)
   let used = 0;
   if ($("credit").textContent) { VF.fitText($("credit"), W, H * 0.08, 1.9 * u, 1.2 * u); used = $("credit").offsetHeight + 1.6 * u; }
   else $("credit").style.display = "none";
