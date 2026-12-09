@@ -300,7 +300,7 @@ const voiceoverSchema = z.union([
 
 /** A skill style's SKILL.md, live from the sync index (claude.ai has no skills folder; this keeps it as current as
  *  every Claude Code machine). Small files sit inside packs, so read just this file's byte range. */
-async function skillDoc(db: D1Database, s: Store | null, style: string): Promise<string | null> {
+export async function skillDoc(db: D1Database, s: Store | null, style: string): Promise<string | null> {
 	const row = await db.prepare("SELECT size, asset, off FROM sync_files WHERE root = ? AND path = 'SKILL.md' AND sha IS NOT NULL").bind(style).first<{ size: number; asset: unknown; off: number | null }>();
 	if (!row || !s || typeof row.asset !== "string" || !row.asset.startsWith("b2:")) return null;
 	const headers = row.off != null ? { Range: `bytes=${row.off}-${row.off + row.size - 1}` } : undefined;
@@ -317,7 +317,7 @@ async function sampleLinks(db: D1Database, s: Store | null): Promise<Record<stri
 }
 /** Every style made in Claude Code with a skill, live from the sync index: a synced skill with a SKILL.md and a style/
  *  bible (utility skills such as cut-silences have none). No hand-kept list, so a new style skill shows up on its first push. */
-async function skillStyles(db: D1Database): Promise<string[]> {
+export async function skillStyles(db: D1Database): Promise<string[]> {
 	const r = await db.prepare("SELECT DISTINCT s.root FROM sync_files s WHERE s.path = 'SKILL.md' AND s.sha IS NOT NULL AND EXISTS (SELECT 1 FROM sync_files b WHERE b.root = s.root AND b.path LIKE 'style/%' AND b.sha IS NOT NULL) ORDER BY s.root").all<{ root: string }>();
 	return r.results.map((x) => x.root);
 }

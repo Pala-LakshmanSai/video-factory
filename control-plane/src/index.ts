@@ -23,6 +23,7 @@ import { b2, blobGc, chunkGc } from "./blobs";
 import { submitJob } from "./mcp";
 import { getDoc, syncRoute } from "./sync";
 import { KEY_RE, checkAccessKey } from "./access";
+import { stylesRoute } from "./styles-page";
 import type { Props } from "./utils";
 
 const mcpHandler = createMcpHandler(createServer);
@@ -120,6 +121,7 @@ export default {
 		if (path.startsWith("/sync/")) return syncRoute(req, e);
 		if ((path === "/install" || path === "/install.ps1") && req.method === "GET") return installScript(e, path === "/install.ps1" ? "install.ps1" : "install.sh", new URL(req.url).searchParams.get("key"));
 		if (path === "/team" && req.method === "GET") return teamGuide(e);
+		if ((path === "/styles" || path.startsWith("/styles/")) && req.method === "GET") return stylesRoute(req, e, ctx);
 		if (path in LEGAL && req.method === "GET") return legalPage(path);
 		const bearer = req.headers.get("Authorization")?.replace(/^Bearer /i, "") ?? "";
 		if (path === "/mcp" && bearer.startsWith("vfk_")) return mcpWithKey(req, e, ctx, bearer);
