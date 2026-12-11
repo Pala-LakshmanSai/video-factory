@@ -102,8 +102,9 @@ jobs:
           const stylesDir = R + '/styles';
           const plan = JSON.parse(await readFile(stylesDir + '/pov/example-plan.json', 'utf8'));
           const f = await renderPreviews({ plan, stylesDir, workDir: '/tmp/qualify-pov', audioPath: null, audioSeconds: plan.scenes.reduce((a, s) => a + s.duration_s, 0) });
-          if (seen.length !== 1 || !seen[0].includes('--disable-gpu')) throw new Error('unexpected launch flags: ' + JSON.stringify(seen));
-          console.log('launch flags:', seen[0].join(' '));
+          // pov renders with a Chromium per page (tokens render.pagesPerBrowser 1): every launch must use the same flags
+          if (!seen.length || !seen.every((a) => a.includes('--disable-gpu'))) throw new Error('unexpected launch flags: ' + JSON.stringify(seen));
+          console.log('launch flags (' + seen.length + ' browsers):', seen[0].join(' '));
           if (f.size !== plan.scenes.length * 3) throw new Error('got ' + f.size + ' previews');
           const spread = async (j) => {
             const src = new PassThrough();
