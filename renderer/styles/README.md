@@ -49,3 +49,8 @@ Shared helpers live in `renderer/styles/_shared/runtime.js` (load with `<script 
   "pacing": { "wordsPerSecond": 2.6, "minScene": 2.0, "maxScene": 9.0 }
 }
 ```
+
+Optional `"render": { "pagesPerBrowser": 1 }` (1-6, default 6): how many capture pages share one Chromium. A style that
+draws its frames with WebGL (blockworld, pov, a custom package with three.js) sets 1: all pages of one Chromium draw
+through its single software-GL GPU process, so a worker opening its next scene builds the 3D world behind the other
+workers' frames and can pass the 60 s per-frame limit (blockworld qualify render, 2026-12-11).

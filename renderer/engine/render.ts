@@ -171,7 +171,22 @@ async function offlineContext(browser: Browser, stylesDir: string, opts: Paramet
 
 /** Pages per Chromium: with --disable-gpu all pages of one browser share one software compositor. */
 const PAGES_PER_BROWSER = 6;
-const pool = async (n: number) => Promise.all(Array.from({ length: Math.max(1, Math.ceil(n / PAGES_PER_BROWSER)) }, () => launch()));
+/**
+ * Pages one Chromium may hold for this style: tokens.json `render.pagesPerBrowser` (1-6), else PAGES_PER_BROWSER.
+ * WebGL styles (blockworld, pov) set 1: every page of a browser draws through that browser's one software-GL GPU
+ * process, so a worker that opens its next scene builds the 3D world (shader programs, each link checked with a
+ * blocking GL call) behind the other workers' queued frames. The blockworld qualify render hit the 60 s __seek limit
+ * that way at a scene change (61.9 s locally with 3 workers in one browser; 11.5 s with a browser per worker).
+ */
+export function pagesPerBrowser(tokens: unknown): number {
+	const v = Number((tokens as { render?: { pagesPerBrowser?: unknown } } | null)?.render?.pagesPerBrowser);
+	return Number.isInteger(v) && v >= 1 && v <= PAGES_PER_BROWSER ? v : PAGES_PER_BROWSER;
+}
+export const browsersFor = (workers: number, perBrowser = PAGES_PER_BROWSER) => Math.max(1, Math.ceil(workers / perBrowser));
+const pool = async (n: number, perBrowser = PAGES_PER_BROWSER) => Promise.all(Array.from({ length: browsersFor(n, perBrowser) }, () => launch()));
+async function stylePagesPerBrowser(inp: RenderInput): Promise<number> {
+	return pagesPerBrowser(await readFile(join(inp.stylesDir, inp.plan.style, "tokens.json"), "utf8").then(JSON.parse, () => null));
+}
 const closeAll = (bs: Browser[]) => Promise.all(bs.map((b) => b.close().catch(() => undefined)));
 
 /** Frame-capture parallelism: RENDER_WORKERS, else ~3/4 of the cores (Chromium raster is CPU-bound), max 24. */
@@ -208,7 +223,7 @@ export async function renderPreviews(inp: RenderInput, onlyScenes?: number[]): P
 	for (const k of todo) if (inp.failScene === timed[k].scene.n) throw new TemplateError(timed[k].scene.n, "fault injected: render_error");
 	const frames: Buffer[][] = [];
 	const workers = Math.min(todo.length, captureParallelism());
-	const browsers = await pool(workers);
+	const browsers = await pool(workers, await stylePagesPerBrowser(inp));
 	let next = 0;
 	let done = 0;
 	try {
@@ -283,7 +298,7 @@ export async function renderFinal(inp: RenderInput): Promise<string> {
 	const per = Math.ceil(total / workers);
 	let done = 0;
 	let segments = 0;
-	const browsers = await pool(workers);
+	const browsers = await pool(workers, await stylePagesPerBrowser(inp));
 	try {
 		await Promise.all(
 			Array.from({ length: workers }, async (_, w) => {
