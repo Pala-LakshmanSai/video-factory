@@ -15,7 +15,7 @@ import { md5File, renderFinal, renderPreviews, TemplateError, type RenderInput }
 import { prepareVoice, silence } from "../engine/voice.ts";
 import { ControlPlane, Gone, Held } from "./cp.ts";
 import { fetchPackage } from "./package.ts";
-import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, shareStyleRender, uploadReturns } from "./footage.ts";
+import { collectReturns, fetchBundle, previewFrames, RenderStalled, runBundle, runCmd, shareStyleRender, slowUplinkNote, uploadReturns } from "./footage.ts";
 import { previewAndChecks } from "./checks.ts";
 import { Progress } from "./progress.ts";
 import { resumableUpload } from "./upload.ts";
@@ -253,7 +253,8 @@ async function main() {
 			await mkdir(join(WORK, "footage-previews"), { recursive: true });
 			const checks = await previewAndChecks(file, out, { bundleDir: footageDir, bundleFiles: Object.keys(m.files), log });
 			const files = await collectReturns(join(WORK, "footage-previews"), ["preview.mp4"]);
-			const failed = await uploadReturns(files, cp.stageLinks, log);
+			// no fail-fast here: a slow pod uploads the preview late rather than never (it has no fresh-pod rerun)
+			const failed = await uploadReturns(files, cp.stageLinks, log, { failFast: false });
 			const f = files.get("preview.mp4");
 			if (!f || failed.size) throw new Error("preview upload failed");
 			await cp.previewVideo({ sha256: f.sha256, size: f.size, checks });
@@ -283,15 +284,16 @@ async function main() {
 			if (hb?.cmd === "cancel") throw new Gone("cancelled before the stage command started");
 			const r = await runCmd(footageDir, m, log, limitS, 0, tracker());
 			tail = r.tail;
-			if (r.timedOut) error = `${m.skill} stage hit its time limit (${Math.round(limitS / 60)} min; vf stage --minutes) and was stopped`;
-			else if (r.code !== 0) error = `${m.skill} stage exited ${r.code} (${r.limits})`;
+			// the last output line first: a fetch-bound stage that hit its limit says what it was waiting on (Commons 429 ...)
+			if (r.timedOut) error = `${m.skill} stage hit its time limit (${Math.round(limitS / 60)} min; vf stage --minutes) and was stopped${r.lastLine ? `; last output: ${r.lastLine}` : ""}`;
+			else if (r.code !== 0) error = r.tail.startsWith("disk full") ? `${m.skill} stage not started: ${r.tail}` : `${m.skill} stage exited ${r.code} (${r.limits})`;
 			status.stage = "stage_upload";
 			status.eta_s = undefined;
 			for (const [p, f] of await collectReturns(join(footageDir, m.cwd), m.returns ?? [])) files.set(p, f);
 			if (!error && !files.size) error = `${m.skill} stage wrote none of ${JSON.stringify(m.returns)}`;
 			const failed = await uploadReturns(files, cp.stageLinks, log);
 			for (const [p, f] of files) if (failed.has(f.sha256)) files.delete(p); // report only what reached storage
-			if (failed.size && !error) error = `${failed.size} returned file(s) could not be uploaded (see log)`;
+			if (failed.size && !error) error = slowUplinkNote() ?? `${failed.size} returned file(s) could not be uploaded (see log)`;
 			// a warm pod runs the next task in the same folder: clear this task's returns so a later command never sees them,
 			// and forget them in the bundle cache, or a next task that ships the same path (job/edl.json) skips the fetch and
 			// runs without it or on a stale copy (wv-skincare re-cut with the old edit list, 2026-12-08)
@@ -306,7 +308,7 @@ async function main() {
 		}
 		const seconds = Math.round((performance.now() - t0) / 100) / 10;
 		log(`stage ${task ?? ""} ${error ? "failed" : "done"} in ${seconds} s, ${files.size} files back${error ? `: ${error}` : ""}`);
-		return cp.stageResult({ files: Object.fromEntries([...files].map(([p, f]) => [p, { sha256: f.sha256, size: f.size }])), seconds, ...(error ? { error, log_tail: tail.slice(-4000) } : {}), ...(task ? { task } : {}), ...(warm ? { warm: true } : {}) });
+		return cp.stageResult({ files: Object.fromEntries([...files].map(([p, f]) => [p, { sha256: f.sha256, size: f.size }])), seconds, ...(error ? { error, log_tail: tail.slice(-4000) } : {}), ...(task ? { task } : {}), ...(warm && !(error ?? "").startsWith("SLOW_UPLINK") ? { warm: true } : {}) });
 	};
 	const warmProps = spec.scenes[0]?.props as { warm?: unknown; idle_min?: unknown } | undefined;
 	const warm = spec.style === "stage" && warmProps?.warm === true;

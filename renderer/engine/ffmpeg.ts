@@ -88,6 +88,20 @@ export async function truePeak(file: string): Promise<number | null> {
 	return Number.isFinite(tp) ? tp : null;
 }
 
+/** Integrated loudness (LUFS) and true peak (dBTP) of `file`'s first audio stream in one pass; null without audio. */
+export async function loudnessOf(file: string): Promise<{ i: number | null; tp: number | null } | null> {
+	const a = await must("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", file]);
+	if (!a.stdout.trim()) return null;
+	const r = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=peak=true", "-f", "null", "-"]);
+	const sum = r.stderr.slice(r.stderr.lastIndexOf("Summary"));
+	const i = Number(/I:\s+(-?[\d.]+) LUFS/.exec(sum)?.[1]), tp = Number(/Peak:\s+(-?[\d.]+|-inf) dBFS/.exec(sum)?.[1]);
+	return { i: Number.isFinite(i) ? i : null, tp: Number.isFinite(tp) ? tp : null };
+}
+
+/** A mix already at LOUDNESS: within 0.5 LU of -14 LUFS (inaudible) and true peak <= MAX_TP. */
+export const atLoudness = (l: { i: number | null; tp: number | null } | null) =>
+	!!l && l.i !== null && l.tp !== null && Math.abs(l.i - LOUDNESS.I) <= 0.5 && l.tp <= LOUDNESS.MAX_TP;
+
 /**
  * Encode with the loudness filter of `src` (`encode(af)` writes `out`), then measure `out`: the AAC encoder overshoots
  * the limiter by 1.5-5 dB of true peak on transient-heavy mixes (whooshes, hits; found 2026-12-07 on a 22-min

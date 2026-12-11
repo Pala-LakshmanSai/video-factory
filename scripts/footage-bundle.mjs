@@ -222,19 +222,26 @@ export function cleanStage({ video, job, pacing = "medium", repo, voiceSkill = n
 	const withs = [...(stored ? [] : [`${resolve(video)}=in/${basename(video)}`]), `${join(repo, "scripts", "host.py")}=host.py`];
 	if (existsSync(model)) withs.push(`${model}=models/${basename(model)}`);
 	const prev = join(resolve(job), "edl.json"); // a re-clean of the same take reuses its chunk transcripts
+	if (edl && !existsSync(resolve(edl)) && existsSync(resolve(job, edl))) edl = resolve(job, edl); // a path relative to the job folder
 	const edlName = edl ? `edl/${createHash("sha256").update(readFileSync(resolve(edl))).digest("hex").slice(0, 16)}.json` : null;
 	if (edl) withs.push(`${resolve(edl)}=${edlName}`);
 	else if (existsSync(prev)) withs.push(`${prev}=prev/edl.json`);
 	// an audio-only voiceover (mp3/wav/m4a...) is cleaned the same way: the pod wraps it over a small black picture first;
 	// a plan needs no picture (vf plans a local take from its audio track alone while the video uploads)
 	const audio = !stored && /\.(mp3|wav|m4a|aac|flac|ogg|opus|mka)$/i.test(video);
-	const raw = stored ? `"$VF_BUNDLE/with/in/take.mp4"` : audio && !planOnly ? "raw.mp4" : `"$VF_BUNDLE/with/in/${basename(video)}"`;
-	const wrap = audio && !planOnly ? `ffmpeg -v error -y -f lavfi -i color=black:s=320x180:r=30 -i "$VF_BUNDLE/with/in/${basename(video)}" -map 0:v -map 1:a -shortest -c:v libx264 -preset ultrafast -c:a aac -b:a 256k raw.mp4; ` : "";
+	const blackWrap = (src) => `ffmpeg -v error -y -f lavfi -i color=black:s=320x180:r=30 -i ${src} -map 0:v -map 1:a -shortest -c:v libx264 -preset ultrafast -c:a aac -b:a 256k raw.mp4; `;
+	// a stored take (Drive link) always ships as take.mp4, audio-only or not: the pod checks for a picture itself
+	const raw = stored ? (planOnly ? `"$VF_BUNDLE/with/in/take.mp4"` : `"$RAW"`) : audio && !planOnly ? "raw.mp4" : `"$VF_BUNDLE/with/in/${basename(video)}"`;
+	const wrap = stored && !planOnly
+		? `T="$VF_BUNDLE/with/in/take.mp4"; RAW="$T"; if [ -z "$(ffprobe -v error -select_streams v -show_entries stream=index -of csv=p=0 "$T")" ]; then ${blackWrap(`"$T"`)}RAW=raw.mp4; fi; `
+		: audio && !planOnly ? blackWrap(`"$VF_BUNDLE/with/in/${basename(video)}"`) : "";
 	// --voice <skill>: the skill's voice timing runs in the same pod job on the fresh host.mp4 (one pod round trip and one
-	// 3 GB host download fewer); its files land in <job>/voice/ (voice.wav, words.json, lines.txt, ...).
+	// 3 GB host download fewer); its files land in <job>/voice/ (voice.wav, words.json, lines.txt, ... or, for a skill
+	// with prepare_voice.py such as gta/doomsday: voiceover.wav, analysis/words.json, parts/).
 	const vdir = voiceSkill ? join(skillsRoot, voiceSkill === "doomsday" ? "gta" : voiceSkill) : null;
-	if (vdir && !existsSync(join(vdir, "scripts/prepare_voice.mjs"))) throw new Error(`--voice: ${vdir}/scripts/prepare_voice.mjs missing`);
-	const voice = vdir ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : "";
+	const vmjs = vdir && existsSync(join(vdir, "scripts/prepare_voice.mjs"));
+	if (vdir && !vmjs && !existsSync(join(vdir, "scripts/prepare_voice.py"))) throw new Error(`--voice: ${vdir}/scripts has no prepare_voice.mjs or .py`);
+	const voice = !vdir ? "" : vmjs ? `; mkdir -p voice; node ../skill/scripts/prepare_voice.mjs host.mp4 voice` : `; mkdir -p voice; python3 ../skill/scripts/prepare_voice.py host.mp4 --job voice`;
 	const planCmd = edl ? `cp ../with/${edlName} edl.json; ` : `if [ -f ../with/prev/edl.json ]; then cp ../with/prev/edl.json edl.json; fi; python3 ../with/host.py plan ${raw} edl.json --pacing ${pacing}; `;
 	const cutCmd = planOnly ? "" : `python3 ../with/host.py cut ${raw} edl.json host.mp4${voice}`;
 	const env = ["HOST_ENC", "HOST_CQ", "HOST_NVENC_JOBS"].filter((k) => process.env[k]).map((k) => ` ${k}=${JSON.stringify(process.env[k])}`).join("");
@@ -259,15 +266,18 @@ const TURBO = { sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b
  */
 export function soundStage({ job, skill, skillsRoot = join(homedir(), ".claude/skills"), env = [] }) {
 	const base = resolve(job);
-	for (const f of ["cues.js", "voice.wav"]) if (!existsSync(join(base, f))) throw new Error(`${join(base, f)} missing (sound needs cues.js and voice.wav in the job)`);
+	// the clean cut with --voice writes voice.wav to <job>/voice/: either place works
+	const voiceRoot = existsSync(join(base, "voice.wav")), voiceSub = join(base, "voice", "voice.wav");
+	if (!existsSync(join(base, "cues.js"))) throw new Error(`${join(base, "cues.js")} missing (sound needs cues.js and voice.wav in the job)`);
+	if (!voiceRoot && !existsSync(voiceSub)) throw new Error(`${join(base, "voice.wav")} missing (also looked in ${voiceSub}; sound needs cues.js and voice.wav in the job)`);
 	const lib = process.env.SOUND_LIB || join(homedir(), "AviationSoundLibrary");
 	const sfx = join(skillsRoot, "paper-style/audio/sfx");
-	const withs = [`${lib}=home/AviationSoundLibrary`, ...(existsSync(sfx) ? [`${sfx}=home/.claude/skills/paper-style/audio/sfx`] : [])];
+	const withs = [...(voiceRoot ? [] : [`${voiceSub}=voice.wav`]), `${lib}=home/AviationSoundLibrary`, ...(existsSync(sfx) ? [`${sfx}=home/.claude/skills/paper-style/audio/sfx`] : [])];
 	for (const e of env) if (!/^[A-Z_][A-Z0-9_]*=/.test(e)) throw new Error(`--env needs NAME=value, got ${e}`);
 	const q = (s) => `'${s.replace(/'/g, "'\\''")}'`;
 	return stageBundle({
 		job, skill, skillDir: join(skillsRoot, skill), withs, npm: true, returns: ["audio"],
-		only: ["cues.js", "voice.wav", ...["audio", "edit.js"].filter((f) => existsSync(join(base, f)))], // cues often read the cut marks from edit.js
-		cmd: ["bash", "-c", `set -e; export HOME="$VF_BUNDLE/with/home" SOUND_LIB="$VF_BUNDLE/with/home/AviationSoundLibrary" ${env.map(q).join(" ")}; node ../skill/engine/sound.js cues.js voice.wav audio`],
+		only: ["cues.js", ...(voiceRoot ? ["voice.wav"] : []), ...["audio", "edit.js"].filter((f) => existsSync(join(base, f)))], // cues often read the cut marks from edit.js
+		cmd: ["bash", "-c", `set -e; export HOME="$VF_BUNDLE/with/home" SOUND_LIB="$VF_BUNDLE/with/home/AviationSoundLibrary" ${env.map(q).join(" ")}; node ../skill/engine/sound.js cues.js ${voiceRoot ? "voice.wav" : "../with/voice.wav"} audio`],
 	});
 }

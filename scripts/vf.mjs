@@ -7,7 +7,7 @@
 //   GitHub release assets   file bytes of skills + style kits (content-addressed)      -> this tool
 // One credential everywhere: your GitHub login (gh auth login). No other secrets.
 //
-// Commands: setup [--no-models] [--no-sync] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>]
+// Commands: setup [--no-models] [--no-sync] | deliver <final.mp4> "<title>" [--copy] [--to <dir>] | assets get|publish <name> | footage <edit.json> | footage --dir <d> --cmd '<argv json>' --out <mp4> --skill <id> [--host <dir with host.mp4 + cuts.json>]
 //   [--no-preflight] [--no-host] [--no-host-scan] [--rerender-style] [--no-fix-flashes] |
 //   stage --job <d> --skill <id> --cmd '<argv json>' --get a,b | stage voice <audio> --job <d> --skill <id> | stage --resume <job_id> --job <d> | pull | push | status | access add|list|remove | migrate-storage | track | untrack | resolve | repack | gc | prefs [<style>] | pref add|retire | docs publish | hook session-start|stop
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
@@ -191,9 +191,37 @@ async function partSha(p) {
 	CACHE[k] = { size: st.size, mtime: st.mtimeMs, sha };
 	return sha;
 }
+/** A file over 1 GiB that storage already holds whole (host.mp4 a clean stage returned: the pod stored it under its
+ *  sha) ships as that stored file, not as fresh parts: the 2.45 GB host.mp4 went back up as 5 new parts every time
+ *  (03-render-delivery fix 16). One storage check for all of them; files seen stored in the last 20 h need none. */
+async function wholeIfStored(entries, seen) {
+	const big = [];
+	// only files whose whole sha is already known (a stage's returned file, recorded when it was downloaded): a take the
+	// owner uploads is never hashed twice here, its parts are hashed (and skipped when stored) as before
+	for (const [i, [rel, abs]] of entries.entries()) {
+		if (typeof abs !== "string") continue;
+		const st = statSync(abs), c = CACHE[abs];
+		if (st.size > PART_OVER && c && c.size === st.size && c.mtime === st.mtimeMs) big.push([i, rel, abs, c.sha, st.size]);
+	}
+	if (!big.length) return entries;
+	const ask = big.filter(([, , , sha]) => sha && !seen[sha]).map(([, , , sha]) => sha);
+	const stored = new Set(big.filter(([, , , sha]) => sha && seen[sha]).map(([, , , sha]) => sha));
+	if (ask.length) {
+		const r = await api("POST", "/sync/footage-batch", { shas: ask }).catch(() => null);
+		for (const sha of ask) if (r?.status === 200 && r.json.results?.[sha]?.exists) stored.add(sha);
+	}
+	const out = [...entries];
+	for (const [i, rel, , sha, size] of big) if (stored.has(sha)) (out[i] = [rel, { sha256: sha, size }]), say(`  ${rel}: already in factory storage (${fmtB(size)}), not uploaded again`);
+	return out;
+}
+
 async function uploadBundle(entries, base) {
 	const work = join(LOCAL, "footage");
 	mkdirSync(work, { recursive: true });
+	{
+		const seen0 = readJson(join(work, "seen.json"), {});
+		entries = await wholeIfStored(entries, Object.fromEntries(Object.entries(seen0).filter(([, t]) => Date.now() - t < 20 * 3600_000)));
+	}
 	entries = splitBig(entries);
 	const files = {};
 	let total = 0, sent = 0, sentB = 0, done = 0;
@@ -279,6 +307,15 @@ async function uploadBundle(entries, base) {
 // vf stage check                      a ~1 cent pod round trip: upload, pod tools, files back
 // vf stage --resume <job_id> --job <dir>
 // One pod runs the command over the uploaded bundle; the files it lists in --get come back into the job folder.
+/**
+ * The folder a stage ships as skill/: --skill-dir, else the named skill's own folder. (It used to send gta's folder for
+ * --skill doomsday, so a doomsday stage shipped gta's style/source.json: 06-readiness risk 10. A stage that needs gta's
+ * scripts says --skill gta, as doomsday's SKILL.md does; `vf stage voice` still uses gta's prepare_voice for doomsday.)
+ */
+export function stageSkillDir(skill, given, root = join(homedir(), ".claude/skills")) {
+	return given ?? join(root, skill);
+}
+
 async function stageCmd() {
 	const need = (msg) => {
 		throw new Error(msg);
@@ -289,7 +326,7 @@ async function stageCmd() {
 	let id = opt("--resume");
 	if (!id) {
 		const skill = opt("--skill") ?? (check ? "check" : argv[1] === "clean" ? "host" : need("--skill <id> is required (e.g. fathom, gta)"));
-		const skillDir = opt("--skill-dir", join(homedir(), ".claude/skills", skill === "doomsday" ? "gta" : skill));
+		const skillDir = stageSkillDir(skill, opt("--skill-dir"));
 		const dash = argv.indexOf("--");
 		const b = argv[1] === "voice"
 			? voiceStage({ audio: argv[2] ?? need("vf stage voice <audio> --job <dir> --skill <id>"), job, skill, args: dash >= 0 ? argv.slice(dash + 1) : [] })
@@ -356,7 +393,14 @@ async function stageCmd() {
 				if (s.state !== "done") process.exitCode = 1;
 				return;
 			}
-			const got = await fetchStageFiles(job, s.result?.files ?? {});
+			// a warm pod whose uplink is bad (SLOW_UPLINK): the pod is gone; rerun the whole stage once on a fresh pod
+			if (s.state === "failed" && /SLOW_UPLINK/.test(s.error ?? "") && !resumed && !process.env.VF_SLOW_RETRY && !opt("--keep-remote")) {
+				say(`the pod's upload was too slow (${(s.error.match(/SLOW_UPLINK.*/) ?? [""])[0]}); rerunning on a fresh pod`);
+				const re = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...argv.filter((a) => a !== "--cold"), "--cold"], { stdio: "inherit", env: { ...process.env, VF_SLOW_RETRY: "1" } });
+				process.exitCode = re.status ?? 1;
+				return;
+			}
+			const got = await fetchStageFiles(job, s.result?.files ?? {}, id);
 			console.log(`${id} ${s.state}: ${got} file(s) in ${job}; pod time ${s.result?.seconds ?? "?"} s, cost $${s.cost_usd ?? "?"}`);
 			if (s.error) console.error(s.error);
 			if (check && s.state === "done") console.log(readFileSync(join(job, "check.txt"), "utf8") + "RunPod path OK from this machine.");
@@ -412,7 +456,10 @@ async function uploadTake(file) {
  */
 async function ingest(link, job) {
 	const f = join(job, "ingest.json"), have = readJson(f, {});
-	if (have[link]) return (say(`take already in factory storage (${f})`), have[link]);
+	// the same Drive file with or without ?usp=drive_link is one take: key by the file id when there is one
+	const fid = /\/file\/d\/([\w-]+)/.exec(link)?.[1] ?? (/drive\.google\.com/.test(link) ? /[?&]id=([\w-]+)/.exec(link)?.[1] : null);
+	const key = fid ? `drive:${fid}` : link.replace(/[?&]usp=[^&]*/, "");
+	for (const k of [link, key]) if (have[k]) return (say(`take already in factory storage (${f})`), have[k]);
 	const id = /\/file\/d\/([\w-]+)/.exec(link)?.[1] ?? (/drive\.google\.com/.test(link) ? /[?&]id=([\w-]+)/.exec(link)?.[1] : null);
 	const url = (id ? `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t` : link).replace(/'/g, "%27");
 	const sh = `set -e; mkdir -p ingest; curl -fL --retry 5 -sS -o ingest/take '${url}'; ` +
@@ -425,10 +472,10 @@ async function ingest(link, job) {
 	const files = readJson(tmp, {});
 	rmSync(tmp, { force: true });
 	if (r.status !== 0 || !Object.keys(files).length) throw new Error(`ingest of ${link} failed (see above)`);
-	have[link] = Object.fromEntries(Object.entries(files).map(([rel, x]) => [rel.replace(/^ingest\//, ""), x]));
+	have[key] = Object.fromEntries(Object.entries(files).map(([rel, x]) => [rel.replace(/^ingest\//, ""), x]));
 	writeJson(f, have);
 	say(`take stored in the factory: ${fmtB(Object.values(files).reduce((a, x) => a + x.size, 0))} (${f})`);
-	return have[link];
+	return have[key];
 }
 
 const fmtEta = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
@@ -440,16 +487,42 @@ function chunkHelper() {
 	return existsSync(f) ? [[".vf/chunks.cjs", f]] : [];
 }
 
+/** Where a returned file lands: its own path, except a `.log` that would replace a different local log (a stage's
+ *  render.log overwrote the step's own render.log and its done/cost lines, 03-render-delivery fix 17): that one is
+ *  written next to it as <name>.<stage id>.log. */
+export function stageFileDest(job, rel, id, localSha, sha256) {
+	const dest = resolve(job, rel);
+	if (!id || !/\.log$/i.test(rel) || !localSha || localSha === sha256) return dest;
+	return dest.replace(/\.log$/i, `.${id}.log`);
+}
+
 /** Download a stage's returned files into the job folder (skipping files already there with the same content). */
-async function fetchStageFiles(job, files) {
+async function fetchStageFiles(job, files, id = null) {
 	const todo = [];
 	for (const [rel, f] of Object.entries(files)) {
-		const dest = resolve(job, rel);
+		let dest = resolve(job, rel);
 		if (!dest.startsWith(job + sep) || !/^[0-9a-f]{64}$/.test(f.sha256)) throw new Error(`stage returned an unsafe path: ${rel}`);
-		if ((await shaOf(dest)) !== f.sha256) todo.push([dest, f]);
+		const have = await shaOf(dest);
+		dest = stageFileDest(job, rel, id, have, f.sha256);
+		if (dest !== resolve(job, rel)) say(`  ${rel} returned as ${basename(dest)} (the local ${basename(rel)} is kept)`);
+		if (have !== f.sha256 && (await shaOf(dest)) !== f.sha256) todo.push([dest, f]);
 	}
 	const errs = await pool(todo, PAR, ([dest, f]) => downloadBlob(`footage:${f.sha256}`, f.sha256, dest, 0o644));
+	// downloadBlob checked each file's sha: remember it, so a later bundle that ships the file never hashes it again
+	const failedDl = new Set(errs.map(([it]) => it));
+	for (const it of todo) {
+		if (failedDl.has(it)) continue; // an older file may still sit there
+		const [dest, f] = it, st = statOrNull(dest);
+		if (st && st.size === f.size) CACHE[dest] = { size: st.size, mtime: st.mtimeMs, sha: f.sha256 };
+	}
 	writeJson(CACHE_F, CACHE);
+	// the pod stored every returned file under its sha: a later bundle that ships one (host.mp4) needs no upload check
+	{
+		const seenF = join(LOCAL, "footage", "seen.json"), seen = readJson(seenF, {});
+		for (const f of Object.values(files)) seen[f.sha256] = Date.now();
+		mkdirSync(dirname(seenF), { recursive: true });
+		writeJson(seenF, seen);
+	}
 	if (errs.length) throw new Error(`${errs.length} downloads failed (run vf stage --resume to retry): ${errs[0][1].message}`);
 	return Object.keys(files).length;
 }
@@ -1931,18 +2004,30 @@ async function usageCmd() {
 // asked in this Claude session (any key; the earliest mark wins; a folder holding another video's timer is refused).
 // vf timers [--days 30] [--by <name>] [--all]   owner only: every video, who made it, when it started and finished, how long it took.
 /** When the owner asked for the video, from this Claude Code session's transcript
- *  (~/.claude/projects/<dir>/<CLAUDE_CODE_SESSION_ID>.jsonl): the first message the owner typed since the session's
- *  previous `vf timer start` (later follow-ups and answers don't move it); notices, command output and tool answers
- *  are not the owner typing. */
+ *  (~/.claude/projects/<dir>/<CLAUDE_CODE_SESSION_ID>.jsonl). See requestTimeFrom. */
 function requestTime() {
 	const sid = process.env.CLAUDE_CODE_SESSION_ID;
 	const root = join(homedir(), ".claude", "projects");
 	if (!sid || !existsSync(root)) return null;
 	const file = readdirSync(root).map((d) => join(root, d, `${sid}.jsonl`)).find((p) => existsSync(p));
 	if (!file) return null;
+	return requestTimeFrom(readFileSync(file, "utf8"));
+}
+
+/** A message that hands over the voiceover or the talking-head take: an audio/video file, a Drive link, an attachment. */
+export const TAKE_MSG = /\.(mp3|wav|m4a|aac|flac|ogg|opus|mp4|mov|m4v|mkv|webm)\b|drive\.google\.com\/|dropbox\.com\/|we\.tl\/|wetransfer\.com\//i;
+
+/**
+ * From a session transcript (jsonl text): the time of the owner's message since the session's previous `vf timer start`
+ * that carries the voiceover or take (TAKE_MSG, or a non-text attachment), else the first message the owner typed since
+ * then (later follow-ups and answers don't move it), else the one the previous start claimed. Notices, command output and
+ * tool answers are not the owner typing. The VO anchor keeps unrelated work earlier in the chat off the video's clock
+ * (doomsday-1211 started 13-15 min early, 05-workflow-2h item 12).
+ */
+export function requestTimeFrom(jsonl) {
 	const START = /(^|[;&|(]\s*)(node\s+\S*vf\.mjs|\S*\/vf|vf)\s+timer\s+start\b/m;
-	let cur = null, used = null; // cur: first owner message not yet claimed by a timer start; used: the last one claimed
-	for (const line of readFileSync(file, "utf8").split("\n")) {
+	let cur = null, take = null, used = null; // cur/take: first owner message / first VO message not yet claimed by a timer start
+	for (const line of String(jsonl).split("\n")) {
 		if (!line.includes('"type":"user"') && !line.includes("timer start")) continue;
 		let d;
 		try {
@@ -1953,16 +2038,20 @@ function requestTime() {
 		if (d.isSidechain) continue;
 		const c = d.message?.content;
 		if (d.type === "assistant") {
-			if (Array.isArray(c) && c.some((x) => x.type === "tool_use" && START.test(String(x.input?.command ?? ""))) && cur != null) (used = cur), (cur = null);
+			if (Array.isArray(c) && c.some((x) => x.type === "tool_use" && START.test(String(x.input?.command ?? ""))) && (take ?? cur) != null) (used = take ?? cur), (cur = take = null);
 			continue;
 		}
 		if (d.type !== "user" || d.isMeta || d.toolUseResult) continue;
-		const text = typeof c === "string" ? c : Array.isArray(c) && c.every((x) => x.type === "text" || x.type === "image") ? c.filter((x) => x.type === "text").map((x) => x.text).join(" ") : null;
+		if (Array.isArray(c) && c.some((x) => x.type === "tool_result")) continue;
+		const text = typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x.type === "text").map((x) => x.text).join(" ") : null;
+		const attached = Array.isArray(c) && c.some((x) => !["text", "image"].includes(x.type));
 		if (text == null || /^\s*<(task-notification|bash-|local-command|side-sessions|ci-monitor|command-)|^\s*Caveat:/.test(text)) continue;
 		const t = Date.parse(d.timestamp);
-		if (Number.isFinite(t) && cur == null) cur = t;
+		if (!Number.isFinite(t)) continue;
+		if (cur == null) cur = t;
+		if (take == null && (attached || TAKE_MSG.test(text))) take = t;
 	}
-	return cur ?? used;
+	return take ?? cur ?? used;
 }
 
 // Video timers' heartbeat: `vf timer start` leaves .vf/local/beats/<session>; the PostToolUse hook then tells the factory
@@ -2008,6 +2097,65 @@ async function timerCmd(sub) {
 	else if (tests.length) console.log(`(+${tests.length} style samples and tests hidden; --all shows them)`);
 }
 
+// vf deliver <final.mp4> "<video title>" [--copy] [--to <folder>]   pref #12: the finished video into ~/Downloads, named
+// with its title. Windows and macOS refuse some characters in file names (a title like "How Did This Happen? The
+// Challenger Explosion" failed on Windows): they are replaced, and an existing different file is never overwritten.
+/** A video title as a file name both Windows and macOS accept (no extension). */
+export function safeTitle(title) {
+	let t = String(title ?? "").normalize("NFC")
+		.replace(/[\u0000-\u001f]/g, " ")
+		.replace(/[?*"<>|]/g, (c) => ({ "?": "", "*": "", '"': "'", "<": "(", ">": ")", "|": "-" })[c])
+		.replace(/\s*[:/\\]\s*/g, " - ")
+		.replace(/\s+/g, " ").trim()
+		.replace(/[. ]+$/, ""); // Windows drops trailing dots and spaces
+	if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(t)) t = `${t} video`;
+	if (t.length > 180) t = t.slice(0, 180).replace(/[. ]+$/, "");
+	return t || "video";
+}
+/** The free target path: <dir>/<title>.mp4, else "<title> (2).mp4"... (same content already there: that path, exists). */
+export function deliverTarget(dir, title, ext, sameAs = () => false, exists = existsSync) {
+	const base = safeTitle(title);
+	for (let n = 1; ; n++) {
+		const p = join(dir, `${base}${n > 1 ? ` (${n})` : ""}${ext}`);
+		if (!exists(p)) return { path: p, exists: false };
+		if (sameAs(p)) return { path: p, exists: true };
+	}
+}
+async function deliverCmd() {
+	const args = argv.slice(1).filter((a, i, all) => !a.startsWith("--") && all[i - 1] !== "--to");
+	const [file, title] = args;
+	if (!file || !title) throw new Error('usage: vf deliver <final.mp4> "<video title>" [--copy] [--to <folder>]');
+	const src = resolve(file);
+	if (!existsSync(src) || !statSync(src).size) throw new Error(`no video at ${src}`);
+	const dir = resolve(opt("--to", join(homedir(), "Downloads")));
+	mkdirSync(dir, { recursive: true });
+	const ext = (src.match(/\.[A-Za-z0-9]+$/)?.[0] ?? ".mp4").toLowerCase();
+	const size = statSync(src).size, sha = await shaOf(src);
+	const t = deliverTarget(dir, title, ext, (p) => statSync(p).size === size && hashFileSync(p) === sha);
+	if (t.exists) return console.log(`already delivered: ${t.path}`);
+	if (flag("--copy")) copyFileSync(src, t.path);
+	else {
+		try {
+			renameSync(src, t.path);
+		} catch (e) {
+			if (e.code !== "EXDEV") throw e;
+			copyFileSync(src, t.path); // another drive: copy, check, then remove the source
+			if (statSync(t.path).size !== size) throw new Error(`copy to ${t.path} is incomplete; ${src} kept`);
+			rmSync(src);
+		}
+	}
+	console.log(`delivered: ${t.path} (${fmtB(size)})`);
+}
+function hashFileSync(p) {
+	const h = createHash("sha256"), fd = openSync(p, "r"), b = Buffer.alloc(8 << 20);
+	try {
+		for (let n; (n = readSync(fd, b, 0, b.length, null)) > 0; ) h.update(b.subarray(0, n));
+	} finally {
+		closeSync(fd);
+	}
+	return h.digest("hex");
+}
+
 function samplesCmd() {
 	const dir = join(MAIN, "samples");
 	const have = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".mp4")).map((f) => f.slice(0, -4)).sort() : [];
@@ -2040,6 +2188,7 @@ async function main() {
 	if (cmd === "hook" && sub === "bg-pull-files") return bgPull();
 	if (cmd === "hooks") return console.log(`job-folder sync: ${userHooks()}`);
 	if (cmd === "samples") return samplesCmd();
+	if (cmd === "deliver") return deliverCmd();
 	if (cmd === "prefs" && flag("--history")) { // every preference, retired too, with who added / retired it
 		const r = await api("GET", "/sync/prefs?all=1");
 		const d = (t) => (t ? new Date(t).toISOString().slice(0, 10) : "");

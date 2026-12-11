@@ -17,6 +17,7 @@ import { WARM_IDLE_MIN, closeBench, type TaskRow } from "./stage";
 import { recordBench } from "./bench";
 import { boundaryOf, parts } from "./multipart";
 import { hasFault } from "./faults";
+import { errorLine, repeatable } from "./errorline";
 import { failJob, retirePod } from "./selector";
 import { IllegalTransition, isTerminal, transition } from "./state";
 
@@ -328,16 +329,7 @@ export async function verify(env: Env, job: JobRow, body: DoneIn, defer: (p: Pro
 	}
 }
 
-/** The line that names the cause in a failed run's log tail: the last error-looking line that is not a stack frame or
- *  progress output. Failure messages lead with it, so a job that died deep in a stack trace still says why
- *  ("FrameReader: no frames decoded", "bash: sheets.sh: No such file or directory"). "" when none. */
-export function errorLine(tail: string): string {
-	const lines = String(tail ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
-		.filter((l) => !/^at\s|^VF_PROGRESS|^\[\d+-\d+\]|^\.\.\.|^Node\.js v/.test(l));
-	for (let i = lines.length - 1; i >= 0; i--)
-		if (/error|exception|failed|fatal|no such file|not found|cannot|killed|traceback|invalid|denied|timed? ?out|exited \d/i.test(lines[i])) return lines[i].slice(0, 300);
-	return "";
-}
+export { errorLine } from "./errorline";
 const withCause = (tail: string, n: number) => {
 	const cause = errorLine(tail), t = String(tail ?? "").slice(-n);
 	return cause && !t.includes(cause) ? `${cause}\n...\n${t}` : t;
@@ -351,13 +343,30 @@ agentApp.post("/error", async (c) => {
 	const upload = body.stage === "uploading";
 	const key = upload ? "upload" : String(body.scene ?? 0);
 	counts[key] = (counts[key] ?? 0) + 1;
+	// A footage (skill) render that exits non-zero fails the same way on every try: the same cause line from the same
+	// bundle, twice in a row, fails the job now instead of rendering a third time (doomsday x5 and inside-the-ranks-usa
+	// x6 burned 3 renders each on 2026-12-07). Pod loss, stalls and uploads keep their retries (repeatable() says no).
+	const bundle = (() => {
+		const p = plan(job);
+		const b = p?.style === "footage" ? (p.scenes[0]?.props as { bundle?: unknown } | undefined)?.bundle : null;
+		return typeof b === "string" ? b : null;
+	})();
+	const cause = upload ? "" : errorLine(body.log_tail);
+	let same = false;
+	if (bundle && cause && !repeatable(cause)) {
+		const prev = await c.env.DB.prepare("SELECT data_json FROM events WHERE job_id = ? AND kind = 'render_error' ORDER BY id DESC LIMIT 1")
+			.bind(job.id).first<{ data_json: string | null }>();
+		const d = prev?.data_json ? (JSON.parse(prev.data_json) as { cause?: string; bundle?: string; scene?: number | null }) : null;
+		same = d?.cause === cause && d?.bundle === bundle && (d?.scene ?? null) === (body.scene ?? null);
+	}
 	await updateJob(c.env.DB, job.id, {
 		render_errors: JSON.stringify(counts),
 		last_render_error: JSON.stringify({ stage: body.stage, scene: body.scene ?? null, log_tail: body.log_tail.slice(-2000) }),
 	});
-	await logEvent(c.env.DB, job.id, "render_error", { stage: body.stage, scene: body.scene, n: counts[key] });
-	if (counts[key] >= CONSTANTS.RENDER_ERROR_RETRIES_MAX) {
-		await failJob(c.env, c.env.DB, job, upload ? "upload_errors" : "render_errors", `${upload ? "upload" : `scene ${key}`} failed ${counts[key]} times: ${withCause(body.log_tail, 300)}`, deferOf(c));
+	await logEvent(c.env.DB, job.id, "render_error", { stage: body.stage, scene: body.scene, n: counts[key], ...(cause ? { cause } : {}), ...(bundle ? { bundle } : {}) });
+	if (same || counts[key] >= CONSTANTS.RENDER_ERROR_RETRIES_MAX) {
+		const why = same ? `failed ${counts[key]} times with the same error (not retried: it fails the same way every time)` : `failed ${counts[key]} times`;
+		await failJob(c.env, c.env.DB, job, upload ? "upload_errors" : "render_errors", `${upload ? "upload" : `scene ${key}`} ${why}: ${withCause(body.log_tail, 300)}`, deferOf(c));
 		return c.json({ cmd: "cancel" });
 	}
 	return c.json({ cmd: "retry" });

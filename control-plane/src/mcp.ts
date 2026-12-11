@@ -14,6 +14,7 @@ import { b2, blobLink, footageExists, footageLink, footageText, type Store } fro
 import { SELECT_BUDGET_MS, retirePod, selectAndCreate } from "./selector";
 import { canTransition, cancelJob, isTerminal, transition } from "./state";
 import { addPref, docNames, getDoc, groupPrefs, listPrefs, retirePref } from "./sync";
+import { errorTail } from "./errorline";
 
 export const deps = { sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), pollMs: 2000 };
 
@@ -183,6 +184,14 @@ export async function waitJob(db: D1Database, jobId: string, until: "preview" | 
 			if (job.error_json) {
 				const e = JSON.parse(job.error_json) as { code: string; message: string };
 				out.error = `${e.code}: ${e.message}`;
+				// a failed render: its log tail (cause line first) too, which error_json cuts to 300 characters; before this
+				// only /admin/job could read it (31 failures in 14 days showed no usable cause, 2026-12-11 audit)
+				if (job.state === "failed" && job.last_render_error && /^(render|upload)_errors$/.test(e.code)) {
+					try {
+						const r = JSON.parse(job.last_render_error) as { stage?: string; scene?: number | null; log_tail?: string };
+						if (r.log_tail) out.error_tail = `${r.stage ?? "render"}${r.scene != null ? ` scene ${r.scene}` : ""}: ${errorTail(r.log_tail)}`;
+					} catch {}
+				}
 			} else if (renderError) {
 				const e = JSON.parse(job.last_render_error!) as { scene: number | null; stage: string; log_tail: string };
 				out.error = `render error in scene ${e.scene} (${e.stage}): ${e.log_tail.slice(-1500)}`;

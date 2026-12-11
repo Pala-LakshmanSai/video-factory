@@ -8,8 +8,9 @@
 //     -> {errors[], warnings[], notes[], checks[]}
 // entries: [[bundle path, local abs path | {sha256, size}]] (what would upload). No network, no pods.
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, posix } from "node:path";
 
 export const EDGE_GAP = 0.4; // a style cut this close to a host edge (and not on it) flashes (host.py flicker_scan's `short`)
 export const BIG_MP = 40; // images over this many megapixels: warn (decoded RGBA per render worker)
@@ -93,26 +94,64 @@ export async function loadTest(entries, skillDir, fetched = new Set()) {
 	const errs = [], warns = [], notes = [], edits = [];
 	const nodePath = [join(skillDir ?? "", "engine/node_modules"), join(skillDir ?? "", "node_modules"), join(skillDir ?? "", "scripts/node_modules"), process.env.NODE_PATH]
 		.filter((p) => p && existsSync(p)).join(process.platform === "win32" ? ";" : ":");
-	for (const [rel, abs] of local(entries).filter(([rel]) => ["edit.js", "cues.js"].includes(basename(rel)))) {
-		const r = await run(process.execPath, ["-e", LOADER, abs], { cwd: dirname(abs), timeout: 90_000, env: { ...process.env, NODE_PATH: nodePath } });
-		const ok = r.stdout.match(/@@PF(\{.*\})/), bad = r.stdout.match(/@@PFERR(\{.*\})/);
-		if (r.code === "timeout") warns.push(`${rel}: load test took over 90 s, skipped`);
-		else if (ok) {
-			const o = JSON.parse(ok[1]);
-			if (o.missing?.length) warns.push(`${rel}: ${o.missing.length} sound file(s) it names do not exist from the bundle (e.g. ${o.missing.slice(0, 3).join(", ")}); fine only if the pod makes them`);
-			if (o.cuts) edits.push({ rel, cuts: o.cuts, duration: o.duration });
-		} else {
-			const msg = bad ? JSON.parse(bad[1]).message : r.stderr || r.stdout;
-			// a bare package name, or an engine/node_modules path the pod's npm install fills (fathom's edit.js)
-			const pkg = msg.match(/Cannot find module '(?:[^']*\/node_modules\/)?((?:@[^/']+\/)?[^'./][^/']*)/)?.[1];
-			// footage the pod downloads itself (fetch.json/links.json) is not here yet: not an error
-			const pod = [...fetched].find((f) => msg.includes(f) || msg.includes(f.replace(/\.[^.]+$/, "")));
-			if (pod) notes.push(`${rel}: load test skipped, it needs ${pod}, which the pod fetches (fetch.json/links.json)`);
-			else if (pkg) notes.push(`${rel}: load test skipped, package ${pkg} is not installed on this machine (npm install in the skill's engine to test locally)`);
-			else errs.push(`${rel} does not load: ${firstLine(msg).slice(0, 3).join(" | ").slice(0, 400)}`);
+	const loads = local(entries).filter(([rel]) => ["edit.js", "cues.js"].includes(basename(rel)));
+	// HOME as on a pod: empty except this skill at .claude/skills/<skill> (the agent links it there). A require of another
+	// skill or any file under this machine's own home passed here and failed on the pod (9 stage jobs, 2026-12-01..06).
+	const home = loads.length ? podHome(skillDir) : null;
+	try {
+		for (const [rel, abs] of loads) {
+			const r = await run(process.execPath, ["-e", LOADER, abs], { cwd: dirname(abs), timeout: 90_000, env: { ...process.env, NODE_PATH: nodePath, HOME: home.dir, USERPROFILE: home.dir } });
+			const ok = r.stdout.match(/@@PF(\{.*\})/), bad = r.stdout.match(/@@PFERR(\{.*\})/);
+			if (r.code === "timeout") warns.push(`${rel}: load test took over 90 s, skipped`);
+			else if (ok) {
+				const o = JSON.parse(ok[1]);
+				if (o.missing?.length) warns.push(`${rel}: ${o.missing.length} sound file(s) it names do not exist from the bundle (e.g. ${o.missing.slice(0, 3).join(", ")}); fine only if the pod makes them`);
+				if (o.cuts) edits.push({ rel, cuts: o.cuts, duration: o.duration });
+			} else {
+				const msg = bad ? JSON.parse(bad[1]).message : r.stderr || r.stdout;
+				// a bare package name, or an engine/node_modules path the pod's npm install fills (fathom's edit.js)
+				const pkg = msg.match(/Cannot find module '(?:[^']*\/node_modules\/)?((?:@[^/']+\/)?[^'./][^/']*)/)?.[1];
+				// footage the pod downloads itself (fetch.json/links.json) is not here yet: not an error
+				const pod = [...fetched].find((f) => msg.includes(f) || msg.includes(f.replace(/\.[^.]+$/, "")));
+				if (pod) notes.push(`${rel}: load test skipped, it needs ${pod}, which the pod fetches (fetch.json/links.json)`);
+				else if (!/node_modules[\\/]/.test(msg) && (msg.includes(home.dir) || /[\\/]vf-home-[\w]+[\\/]/.test(msg))) errs.push(`${rel} does not load with the pod's home folder (only this skill is under ~/.claude/skills there): ${firstLine(msg).slice(0, 2).join(" | ").replaceAll(home.dir, "~").slice(0, 400)}. Ship the file in the bundle (--with) and require it by a bundle path`);
+				else if (pkg) notes.push(`${rel}: load test skipped, package ${pkg} is not installed on this machine (npm install in the skill's engine to test locally)`);
+				else errs.push(`${rel} does not load: ${firstLine(msg).slice(0, 3).join(" | ").slice(0, 400)}`);
+			}
 		}
+	} finally {
+		home?.done();
 	}
 	return { errs, warns, notes, edits };
+}
+
+/** A throwaway home folder holding only `.claude/skills/<skill>` -> skillDir (a junction on Windows). */
+export function podHome(skillDir) {
+	const dir = mkdtempSync(join(tmpdir(), "vf-home-"));
+	let link = null;
+	if (skillDir && existsSync(skillDir)) {
+		link = join(dir, ".claude", "skills", basename(skillDir));
+		mkdirSync(dirname(link), { recursive: true });
+		try {
+			symlinkSync(skillDir, link, process.platform === "win32" ? "junction" : "dir");
+		} catch {
+			link = null;
+		}
+	}
+	return {
+		dir,
+		done() {
+			// the link first, on its own, so removing the folder can never reach into the real skill
+			if (link) {
+				try {
+					if (lstatSync(link).isSymbolicLink() || process.platform === "win32") (process.platform === "win32" ? rmdirSync : unlinkSync)(link);
+				} catch {}
+			}
+			try {
+				if (!link || !existsSync(link)) rmSync(dir, { recursive: true, force: true });
+			} catch {}
+		},
+	};
 }
 
 /** Host windows on whole frames (host.py compose seeks and cuts in frames; a window between frames left one flash). */
@@ -244,6 +283,71 @@ export function missingScripts(cmd, entries) {
 	return [...miss].map((t) => `stage command runs ${t}, but the bundle has no such file (add it to the job folder, --with it, or fix the name)`);
 }
 
+/** Shell words of a stage command (argv joined; bash -c strings split on spaces and separators). */
+const words = (cmd) => (cmd ?? []).flatMap((a) => String(a).split(/[\s;&|()]+/)).map((a) => a.replace(/^["']+|["']+$/g, "")).filter(Boolean);
+/** Bundle path of a cwd-relative (job/) path the command names. */
+const jobRel = (p) => (p.startsWith("../") ? posix.normalize(p.slice(3)) : posix.normalize(`job/${p.replace(/^\.\//, "")}`));
+
+/**
+ * `kie.mjs batch <jobs.json>`: every local `refs` picture and video `image` is read through its sidecar <file>.json (the
+ * hosted URL). Each must ship, or be an `out` of an earlier entry of the same list (kie.mjs writes its sidecar).
+ * neo failed on a missing assets/h-traveller1.png.json after the upload and a rented pod (2026-12-02).
+ */
+export function kieInputErrors(cmd, entries) {
+	const have = new Set(entries.map(([rel]) => rel)), byRel = new Map(local(entries));
+	const w = words(cmd), errs = [];
+	for (let i = 0; i < w.length - 2; i++) {
+		if (!/(^|\/)kie\.mjs$/.test(w[i]) || w[i + 1] !== "batch") continue;
+		const listRel = jobRel(w[i + 2]), abs = byRel.get(listRel);
+		if (!abs) continue; // a list the command makes itself, or missingScripts/--with territory
+		let list;
+		try {
+			list = JSON.parse(readFileSync(abs, "utf8"));
+		} catch (e) {
+			errs.push(`${listRel} is not valid JSON: ${e.message}`);
+			continue;
+		}
+		const base = posix.dirname(listRel), made = new Set(), miss = new Set();
+		for (const job of Array.isArray(list) ? list : []) {
+			for (const r of [...(Array.isArray(job?.refs) ? job.refs : []), ...(job?.video && typeof job.image === "string" ? [job.image] : [])]) {
+				if (typeof r !== "string" || /^https?:/i.test(r)) continue;
+				const rel = posix.normalize(posix.join(base, r));
+				if (!made.has(rel) && !have.has(`${rel}.json`)) miss.add(`${r}.json`);
+			}
+			if (typeof job?.out === "string") made.add(posix.normalize(posix.join(base, job.out)));
+		}
+		if (miss.size) errs.push(`${listRel}: ${miss.size} reference sidecar(s) neither ship nor are made earlier in the list: ${[...miss].slice(0, 6).join(", ")}${miss.size > 6 ? ", ..." : ""} (kie.mjs reads the hosted URL from <picture>.json)`);
+	}
+	return errs;
+}
+
+/**
+ * Output redirections into a folder (`> out/log.txt`, `2> diag/err.log`, `tee out/x`): bash fails at once when the folder
+ * is missing. It must ship (a file under it) or be made by a `mkdir -p` earlier in the same command.
+ */
+export function redirectDirErrors(cmd, entries) {
+	const have = entries.map(([rel]) => rel), errs = new Set();
+	for (const a of cmd ?? []) {
+		const sh = String(a);
+		const made = [];
+		const re = /\bmkdir\s+(?:-p\s+)?((?:[^\s;&|<>]+\s*)+)|(?:^|[^<>&\d])\d?>>?\s*([^\s;&|<>]+)|\btee\s+(?:-a\s+)?([^\s;&|<>]+)/g;
+		for (const m of sh.matchAll(re)) {
+			if (m[1]) {
+				made.push(...m[1].trim().split(/\s+/).filter((x) => !x.startsWith("-")).map((x) => jobRel(x.replace(/^["']|["']$/g, ""))));
+				continue;
+			}
+			const target = (m[2] ?? m[3]).replace(/^["']|["']$/g, "");
+			if (!target.includes("/") || /^[/$~&]|^\/dev\//.test(target)) continue;
+			const dir = posix.dirname(jobRel(target));
+			if (dir === "job" || dir === ".") continue;
+			if (made.some((d) => dir === d || dir.startsWith(`${d}/`))) continue;
+			if (have.some((h) => h.startsWith(`${dir}/`))) continue;
+			errs.add(`stage command writes ${target}, but folder ${dir.replace(/^job\//, "")}/ is not in the bundle and no earlier \`mkdir -p\` makes it (bash fails at once): add mkdir -p before it`);
+		}
+	}
+	return [...errs];
+}
+
 export function imageSize(file) {
 	const fd = openSync(file, "r");
 	try {
@@ -339,6 +443,8 @@ export async function preflight(o) {
 		if (o.cmd) {
 			errors.push(...missingScripts(o.cmd, o.allEntries ?? entries));
 			checks.push("command scripts present");
+			errors.push(...kieInputErrors(o.cmd, o.allEntries ?? entries), ...redirectDirErrors(o.cmd, o.allEntries ?? entries));
+			checks.push("stage inputs (kie sidecars, output folders)");
 		}
 		return { errors, warnings, notes, checks };
 	}

@@ -2,14 +2,14 @@
 // (sha256-verified, kept across rerenders) -> run the skill's own render command with every vCPU -> the mp4.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, openAsBlob, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { availableParallelism, cpus } from "node:os";
+import { createReadStream, createWriteStream, existsSync, lstatSync, openAsBlob, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, stat, statfs, symlink, writeFile } from "node:fs/promises";
+import { availableParallelism, cpus, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { BundleOut, FootageManifest } from "../../packages/contract/src/index.ts";
-import { encodeLoud, must } from "../engine/ffmpeg.ts";
+import { atLoudness, encodeLoud, loudnessOf, must } from "../engine/ffmpeg.ts";
 import { fileURLToPath } from "node:url";
 import { LineSplitter, parseProgress } from "./progress.ts";
 
@@ -149,6 +149,7 @@ export async function runBundle(dir: string, m: FootageManifest, log = console.l
 	const out = join(dir, m.out);
 	await rm(out, { force: true });
 	const { code, tail, limits, stalled } = await runCmd(dir, m, log, 0, STALL_S, onProgress);
+	// runCmd already decoded Buffer dumps and appended the last stderr lines to a failed command's tail
 	if (stalled) throw new RenderStalled(`${m.skill} render hung: no output and no CPU for ${STALL_S} s`);
 	if (code !== 0) throw new Error(`${m.skill} render exited ${code} (${limits}):\n${tail}`);
 	if (!existsSync(out) || !(await stat(out)).size) throw new Error(`${m.skill} render finished but wrote no ${m.out}:\n${tail}`);
@@ -156,8 +157,15 @@ export async function runBundle(dir: string, m: FootageManifest, log = console.l
 	return out;
 }
 
-/** Owner pref #72: every skill's mix leaves the pod at one level (LOUDNESS); the video stream is copied untouched. */
+/**
+ * Owner pref #72: every skill's mix leaves the pod at one level (LOUDNESS); the video stream is copied untouched.
+ * A mix the skill already made at -14 LUFS / <= -1.5 dBTP (doomsday's render_edit.py) is left as it is: one measuring
+ * pass instead of three more and an AAC re-encode (and no second generation of AAC loss).
+ */
 export async function normalizeLoudness(file: string, log = console.log): Promise<void> {
+	const now = await loudnessOf(file);
+	if (!now) return; // no audio
+	if (atLoudness(now)) return log(`loudness: ${file} already at ${now.i} LUFS / ${now.tp} dBTP, left as it is`);
 	const tmp = `${file}.loud.mp4`;
 	let filter = null as string | null;
 	await encodeLoud(file, tmp, (af) => {
@@ -192,7 +200,7 @@ export function groupCpuS(pgid: number): number | null {
 }
 
 /** The command itself: exit code, the last 8000 characters of its output, and the pod's limits line. */
-export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0, stallS = 0, onProgress?: (done: number, total: number) => void): Promise<{ code: number; tail: string; limits: string; timedOut: boolean; stalled: boolean }> {
+export async function runCmd(dir: string, m: FootageManifest, log = console.log, limitS = 0, stallS = 0, onProgress?: (done: number, total: number) => void): Promise<{ code: number; tail: string; limits: string; timedOut: boolean; stalled: boolean; lastLine: string }> {
 	await mkdir(join(dir, m.cwd), { recursive: true }); // a stage that only reads --with files ships no job/ files
 	const n = podVcpus();
 	// VF_BUNDLE: the bundle root, for commands that point at shipped files outside their cwd (vf stage --with).
@@ -202,13 +210,21 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 	await mkdir(join(dir, ".vf"), { recursive: true });
 	await writeFile(join(dir, ".vf", "files.json"), JSON.stringify(Object.fromEntries(Object.entries(m.files ?? {}).map(([p, f]) => [p, [f.sha256, f.size]]))));
 	const shipped = join(dir, ".vf", "chunks.cjs");
-	const env = { ...process.env, VF_THREADS: String(n), VF_BUNDLE: resolve(dir), PYTHONUNBUFFERED: "1",
+	// HOME set explicitly, and the skill reachable at $HOME/.claude/skills/<skill> as on the owner's machine: 9 stage jobs
+	// failed with "Cannot find module '/home/vf/.claude/skills/<skill>/engine/...'" (edit.js required the engine via $HOME)
+	const home = process.env.HOME || homedir();
+	if (m.skill) await linkSkillHome(dir, m.skill, home, log);
+	const env = { ...process.env, HOME: home, VF_THREADS: String(n), VF_BUNDLE: resolve(dir), PYTHONUNBUFFERED: "1",
 		VF_CHUNKS: existsSync(shipped) ? resolve(shipped) : CHUNKS_HELPER, VF_CHUNK_DIR: resolve(dir, ".vf-chunk-cache") };
-	const limits = `vcpus ${n} (host ${cpus().length}), cpu.max "${readOr("/sys/fs/cgroup/cpu.max")}", memory.max "${readOr("/sys/fs/cgroup/memory.max")}", pids.max "${readOr("/sys/fs/cgroup/pids.max")}"`;
+	const disk = await diskCheck(dir, m);
+	const limits = `vcpus ${n} (host ${cpus().length}), cpu.max "${readOr("/sys/fs/cgroup/cpu.max")}", memory.max "${readOr("/sys/fs/cgroup/memory.max")}", pids.max "${readOr("/sys/fs/cgroup/pids.max")}"${disk.line ? `, ${disk.line}` : ""}`;
 	log(`footage render: ${limits}`);
+	// A full disk fails the command late and often hides the cause ("No space left on device" printed as a Buffer byte
+	// array, washington-minutes 2026-12-06): stop before it starts, with the cause first.
+	if (disk.error) return { code: 1, tail: disk.error, limits, timedOut: false, stalled: false, lastLine: disk.error };
 	const pin = n < availableParallelism() && process.platform === "linux" ? ["taskset", "-c", `0-${n - 1}`] : [];
 	const argv = [...pin, ...m.cmd];
-	let tail = "";
+	let tail = "", errTail = "";
 	let timedOut = false;
 	let stalled = false;
 	let active = Date.now();
@@ -251,18 +267,92 @@ export async function runCmd(dir: string, m: FootageManifest, log = console.log,
 			else if (l.trim()) log(`[${m.skill}] ${l}`);
 		};
 		const outL = new LineSplitter(lines), errL = new LineSplitter(lines);
-		const on = (split: LineSplitter) => (d: Buffer) => {
+		const on = (split: LineSplitter, err = false) => (d: Buffer) => {
 			active = Date.now();
 			tail = (tail + d).slice(-8000);
+			if (err) errTail = (errTail + d).slice(-8000);
 			split.push(d);
 		};
 		p.stdout.on("data", on(outL));
-		p.stderr.on("data", on(errL));
+		p.stderr.on("data", on(errL, true));
 		p.on("close", () => (outL.flush(), errL.flush()));
 		p.on("error", reject);
 		p.on("close", (c) => resolve(c ?? -1));
 	});
-	return { code, tail, limits, timedOut, stalled };
+	const lastLine = lastOutputLine(tail);
+	// A failed command: Node Buffer dumps decoded back to text, and its own stderr lines added apart, so the cause is
+	// in the tail even when stdout progress pushed it out (8 stage failures had no cause in the log, 2026-12-09)
+	if (code !== 0 || timedOut || stalled) tail = failureTail(tail, errTail);
+	return { code, tail, limits, timedOut, stalled, lastLine };
+}
+
+/** `$HOME/.claude/skills/<skill>` -> `<dir>/skill` (mkdir -p the parent; an existing directory is left alone, a stale
+ *  link replaced). Returns true when the link points at this bundle's skill. */
+export async function linkSkillHome(dir: string, skill: string, home: string, log = console.log): Promise<boolean> {
+	if (!/^[\w.-]+$/.test(skill) || skill.startsWith(".")) return false;
+	const target = resolve(dir, "skill");
+	if (!existsSync(target)) return false;
+	const at = join(home, ".claude", "skills", skill);
+	try {
+		const st = (() => { try { return lstatSync(at); } catch { return null; } })();
+		if (st && !st.isSymbolicLink()) return false; // a real skill folder on this machine (a dev box): keep it
+		if (st) await rm(at, { force: true });
+		await mkdir(dirname(at), { recursive: true });
+		await symlink(target, at, process.platform === "win32" ? "junction" : "dir");
+		return true;
+	} catch (e) {
+		log(`skill link ${at} not made: ${(e as Error).message}`);
+		return false;
+	}
+}
+
+/** Free space where the command runs, checked after the bundle is on disk: an error when less than the bundle's size
+ *  is left (so the disk had under 2x the bundle in all; 1 GB floor). Pods have a 30 GB container disk (selector.ts). */
+export async function diskCheck(dir: string, m: FootageManifest, free?: number): Promise<{ line: string; error?: string }> {
+	let avail = free;
+	if (avail === undefined) {
+		try {
+			const s = await statfs(dir);
+			avail = Number(s.bavail) * Number(s.bsize);
+		} catch {
+			return { line: "" };
+		}
+	}
+	const bundle = Object.values(m.files ?? {}).reduce((a, f) => a + (f?.size ?? 0), 0);
+	const need = Math.max(1e9, bundle);
+	const gb = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
+	const line = `disk free ${gb(avail)} (bundle ${gb(bundle)})`;
+	return avail < need ? { line, error: `disk full: ${gb(avail)} free on the pod, the command needs at least ${gb(need)} next to the ${gb(bundle)} bundle; rerun on a fresh pod or ship less` } : { line };
+}
+
+/** The last non-empty output line that is not a progress line (the TTL message leads with it). */
+export function lastOutputLine(tail: string): string {
+	const lines = String(tail).split("\n").map((l) => l.trim()).filter((l) => l && !/^VF_PROGRESS\s/.test(l));
+	return (lines.at(-1) ?? "").slice(0, 300);
+}
+
+/** Node prints a Buffer it was handed as `<Buffer 4e 6f ...>` or `Buffer(12) [Uint8Array] [ 78, 111, ... ]` (a
+ *  spawnSync error's stderr): turn each back into its text. Cut-off dumps decode as far as they go. */
+export function decodeBufferDumps(text: string): string {
+	const txt = (bytes: number[]) => {
+		const s = Buffer.from(bytes).toString("utf8");
+		return /[\x00-\x08\x0e-\x1f]/.test(s.replace(/\r/g, "")) ? null : s;
+	};
+	return String(text)
+		.replace(/<Buffer((?: [0-9a-f]{2})+)(?: \.\.\. \d+ more bytes)?>/g, (all, hex: string) => txt(hex.trim().split(" ").map((h) => parseInt(h, 16))) ?? all)
+		.replace(/Buffer\(\d+\) \[Uint8Array\] \[([\d,\s]+)(?:\.\.\. \d+ more items?)?\s*\]?/g, (all, dec: string) => {
+			const bytes = dec.split(/[,\s]+/).filter(Boolean).map(Number);
+			const t = bytes.length && bytes.every((b) => b >= 0 && b < 256) ? txt(bytes) : null;
+			return t === null ? all : t;
+		});
+}
+
+/** A failed command's tail: decoded, plus the last 20 stderr lines when they are not already at its end. */
+export function failureTail(tail: string, errTail: string): string {
+	const t = decodeBufferDumps(tail);
+	const err = decodeBufferDumps(errTail).split("\n").map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-20).join("\n");
+	if (!err || t.trimEnd().endsWith(err)) return t;
+	return `${t.trimEnd()}\n--- last stderr lines ---\n${err}`.slice(-10000);
 }
 
 /** Every regular file under the cwd-relative `returns` paths (files or folders; missing ones are skipped), as
@@ -285,9 +375,26 @@ export async function collectReturns(cwd: string, returns: string[]): Promise<Ma
 	return out;
 }
 
+/** Slowest return-upload rate worth waiting for (bytes/s). A fresh pod uploads ~15 MB/s; a bad warm pod ran 0.5-0.85 MB/s
+ *  (459 MB took 9-15 min, three tries, then failed, 2026-12-10). Under this the PUT is stopped at once: no more tries on a
+ *  pod whose uplink is bad, and the CLI reruns the stage on a fresh pod (SLOW_UPLINK). */
+export const MIN_UPLINK_BPS = 5e6;
+export const SLOW_UPLINK = "SLOW_UPLINK";
+let slowUplink: string | null = null;
+/** The SLOW_UPLINK message of the last uploadReturns that gave up on a too-slow link, else null. */
+export const slowUplinkNote = () => slowUplink;
+
 /** PUT each distinct file to its signed link (PAR at a time, 3 tries each, a fresh link per retry so a long upload
  *  never meets an expired one). Returns the sha256s that could not be uploaded: the caller reports only the rest. */
-export async function uploadReturns(files: Map<string, { abs: string; sha256: string; size: number }>, links: (shas: string[]) => Promise<Record<string, string>>, log = console.log): Promise<Set<string>> {
+/** Upload timeout for one file: stage returns fail fast under MIN_UPLINK_BPS (the CLI reruns on a fresh pod); the
+ *  preview (`failFast: false`) has no fresh-pod rerun, so it waits for a slow link down to 0.25 MB/s (10-60 min, one
+ *  try; other errors keep 3 tries): a slow pod uploads the preview the QA agents need late instead of dropping it. */
+export function uploadTimeoutMs(size: number, failFast = true): number {
+	return failFast ? Math.max(60_000, Math.ceil((size / MIN_UPLINK_BPS) * 1000)) : Math.min(60 * 60_000, Math.max(10 * 60_000, Math.ceil((size / 2.5e5) * 1000)));
+}
+
+export async function uploadReturns(files: Map<string, { abs: string; sha256: string; size: number }>, links: (shas: string[]) => Promise<Record<string, string>>, log = console.log, opts: { failFast?: boolean } = {}): Promise<Set<string>> {
+	const failFast = opts.failFast !== false;
 	const bySha = new Map([...files.values()].map((f) => [f.sha256, f]));
 	const shas = [...bySha.keys()];
 	const signed: Record<string, string> = {};
@@ -295,6 +402,7 @@ export async function uploadReturns(files: Map<string, { abs: string; sha256: st
 	const bytes = [...bySha.values()].reduce((a, f) => a + f.size, 0);
 	log(`stage: uploading ${files.size} files (${bySha.size} distinct, ${(bytes / 1e6).toFixed(0)} MB)`);
 	const failed = new Set<string>();
+	if (failFast) slowUplink = null;
 	let i = 0;
 	await Promise.all(Array.from({ length: Math.min(PAR, shas.length) }, async () => {
 		while (i < shas.length) {
@@ -303,10 +411,23 @@ export async function uploadReturns(files: Map<string, { abs: string; sha256: st
 				try {
 					const url = t === 1 ? signed[f.sha256] : (await links([f.sha256]))[f.sha256];
 					// A Blob body streams from disk and carries its length (R2 needs Content-Length up front).
-					const res = await fetch(url, { method: "PUT", body: await openAsBlob(f.abs), signal: AbortSignal.timeout(60 * 60_000) });
+					const res = await fetch(url, { method: "PUT", body: await openAsBlob(f.abs), signal: AbortSignal.timeout(uploadTimeoutMs(f.size, failFast)) });
 					if (res.status !== 200) throw new Error(`PUT ${f.abs}: ${res.status} ${(await res.text()).slice(0, 200)}`);
 					break;
 				} catch (e) {
+					const timedOut = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError";
+					if (timedOut && !failFast) {
+						// one long try already waited at 0.25 MB/s: another try on the same link would only hold the render longer
+						log(`stage: gave up on ${f.abs} after ${Math.round(uploadTimeoutMs(f.size, false) / 60_000)} min (uplink under 0.25 MB/s)`);
+						failed.add(f.sha256);
+						break;
+					}
+					if (timedOut) {
+						slowUplink = `${SLOW_UPLINK}: ${f.abs} (${(f.size / 1e6).toFixed(0)} MB) did not upload at ${(MIN_UPLINK_BPS / 1e6).toFixed(0)} MB/s or better; this pod's uplink is bad`;
+						log(`stage: ${slowUplink}`);
+						failed.add(f.sha256);
+						break;
+					}
 					if (t >= 3) {
 						log(`stage: gave up on ${f.abs}: ${(e as Error).message}`);
 						failed.add(f.sha256);
@@ -335,6 +456,7 @@ export async function shareStyleRender(dir: string, m: FootageManifest, links: (
 	done.add(key);
 	try {
 		const files = await collectReturns(join(dir, ".vf-style-cache"), [`${key}.mp4`]);
+		// fail fast: this store is only a cache for a later host-only fix, and it runs before the preview goes out
 		const failed = await uploadReturns(files, links, log);
 		const f = [...files.values()][0];
 		if (!f || failed.size) throw new Error("upload failed");

@@ -89,8 +89,12 @@ export function shift1d(a: Float32Array, b: Float32Array, maxS: number): number 
 	return m - maxS + frac;
 }
 
-/** The checks over a finished scan. windows: host segments (style timeline, seconds). */
-export function analyse(st: FrameStats, windows: [number, number][] = []): Omit<RenderChecks, "av"> {
+/**
+ * The checks over a finished scan. windows: host segments (style timeline, seconds). intended: black the style meant
+ * (the render's `<stem>.expect.json` "black" windows: drawn cards, black.png shots); a black run inside one of them
+ * (0.15 s slack each side) stays in `black` but is not a problem.
+ */
+export function analyse(st: FrameStats, windows: [number, number][] = [], intended: [number, number][] = []): Omit<RenderChecks, "av"> {
 	const { fps, luma, diff } = st, n = luma.length, T = 25;
 	const flashes: number[] = [];
 	for (let i = 1; i < n - 1; i++) {
@@ -122,8 +126,10 @@ export function analyse(st: FrameStats, windows: [number, number][] = []): Omit<
 	const problems: string[] = [];
 	if (flashes.length) problems.push(`${flashes.length} one-frame flash(es) at ${flashes.slice(0, 8).join(", ")} s`);
 	if (cutPairs.length) problems.push(`${cutPairs.length} cut pair(s) under 0.4 s apart at ${cutPairs.slice(0, 8).join(", ")} s (a flash, or a quick insert: look)`);
-	const longBlack = black.filter(([s, e]) => s > 0.5 && e < n / fps - 0.5);
-	if (longBlack.length) problems.push(`${longBlack.length} black run(s) inside the video: ${longBlack.slice(0, 5).map(([s, e]) => `${s}-${e}`).join(", ")} s`);
+	const inner = black.filter(([s, e]) => s > 0.5 && e < n / fps - 0.5);
+	const longBlack = inner.filter(([s, e]) => !intended.some(([a, b]) => s >= a - 0.15 && e <= b + 0.15));
+	const meant = inner.length - longBlack.length;
+	if (longBlack.length) problems.push(`${longBlack.length} black run(s) inside the video: ${longBlack.slice(0, 5).map(([s, e]) => `${s}-${e}`).join(", ")} s${meant ? ` (${meant} more inside intended black, not counted)` : ""}`);
 	for (const w of shake) if (w.jitter_px > 2) problems.push(`host window ${w.start}-${w.end} s moves ${w.jitter_px} px a frame (the host must be locked off)`);
 	return { v: 1, seconds: r2(n / fps), flashes: flashes.slice(0, 200), cut_pairs: cutPairs.slice(0, 200), black: black.slice(0, 100), ...(windows.length ? { shake } : {}), problems };
 }
@@ -202,6 +208,29 @@ export function hostWindows(dir: string): [number, number][] {
 }
 
 /**
+ * Black the render meant to have: `<render stem>.expect.json` next to it (doomsday's render_edit.py writes
+ * {"v":1, "black": [[t0,t1],...], "inserts": [...]}), merged into sorted windows. None when missing or unreadable.
+ */
+export function expectedBlack(file: string): [number, number][] {
+	try {
+		const e = JSON.parse(readFileSync(file.replace(/\.[^./\\]+$/, "") + ".expect.json", "utf8")) as { black?: unknown };
+		const w = (Array.isArray(e.black) ? e.black : [])
+			.filter((x): x is [number, number] => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && x[1] > x[0])
+			.map(([a, b]) => [a, b] as [number, number])
+			.sort((p, q) => p[0] - q[0]);
+		const out: [number, number][] = [];
+		for (const [a, b] of w) {
+			const last = out[out.length - 1];
+			if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+			else out.push([a, b]);
+		}
+		return out;
+	} catch {
+		return [];
+	}
+}
+
+/**
  * One ffmpeg pass over the finished render: the 960x540 preview at `out` and the frame scan; then the audio check.
  * Never throws for a check that cannot run (it is reported); throws only if the preview itself could not be made.
  */
@@ -222,7 +251,8 @@ export async function previewAndChecks(file: string, out: string, o: { bundleDir
 		p.on("error", rej);
 		p.on("close", (c) => (c === 0 ? res() : rej(new Error(`preview ffmpeg exited ${c}: ${err}`))));
 	});
-	const checks: RenderChecks = analyse(scan.stats, windows);
+	const intended = expectedBlack(file);
+	const checks: RenderChecks = analyse(scan.stats, windows, intended);
 	const voice = voiceTrack(o.bundleDir, o.bundleFiles);
 	if (voice) {
 		try {

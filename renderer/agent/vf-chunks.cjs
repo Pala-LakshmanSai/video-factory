@@ -267,14 +267,28 @@ async function download(url, dest) {
   fs.renameSync(tmp, dest);
   return true;
 }
-async function upload(url, file) {
-  for (let t = 1; t <= 3; t++) {
+/** PUT one chunk; 4 tries with backoff, each retry on a fresh signed link (links last an hour and a long render
+ *  outlives the ones fetched at its start). The timeout follows the size: at least 2 min, 0.25 MB/s floor. */
+async function upload(url, file, key) {
+  const size = (() => { try { return fs.statSync(file).size; } catch { return 0; } })();
+  for (let t = 1; t <= 4; t++) {
     try {
-      const r = await fetch(url, { method: 'PUT', body: fs.readFileSync(file), signal: AbortSignal.timeout(10 * 60000) });
+      if (t > 1) {
+        await new Promise((r) => setTimeout(r, 2000 * 2 ** (t - 2)));
+        const fresh = key ? await remoteLinks([key], () => {}) : null;
+        if (fresh && fresh.put[key]) url = fresh.put[key];
+      }
+      const r = await fetch(url, { method: 'PUT', body: fs.readFileSync(file), signal: AbortSignal.timeout(Math.max(120000, Math.ceil(size / 250))) });
       if (r.status === 200) return true;
     } catch {}
   }
   return false;
+}
+/** How long the render waits at the end for chunk PUTs still running: 5 MB/s for what was queued, 2-3 min. The wait
+ *  sits on the render's critical path (the join waits for it), and the cache only helps a later pod, so it stays short;
+ *  most PUTs finish while later chunks render, and the retries with fresh links are what keep them stored. */
+function putWaitMs(bytes) {
+  return Math.min(180000, Math.max(120000, Math.ceil(bytes / 5000)));
 }
 /** Frames in a chunk file (stream header); null when it cannot be read. */
 function frames(file) {
@@ -333,6 +347,7 @@ async function renderChunks(o) {
   const todo = parts.filter((p) => !p.hit).sort((a, b) => (b.slow ? 5 : 1) * (b.f1 - b.f0) - (a.slow ? 5 : 1) * (a.f1 - a.f0));
   log(`rendering ${todo.length} chunks (${total - done} frames), ${jobs} at once (encoder cap ${encoderCap()})`);
   const puts = [];
+  let putBytes = 0, stored = 0, failedPuts = 0;
   await pool(todo, jobs, async (p) => {
     await o.renderOne(p);
     done += p.f1 - p.f0;
@@ -342,12 +357,20 @@ async function renderChunks(o) {
       const f = path.join(dir, `${p.key}.mp4`);
       try { fs.copyFileSync(p.file, `${f}.${process.pid}.part`); fs.renameSync(`${f}.${process.pid}.part`, f); } catch {}
       const url = o._links && o._links.put[p.key];
-      if (url) puts.push(upload(url, p.file).catch(() => false));
+      if (url) {
+        try { putBytes += fs.statSync(p.file).size; } catch {}
+        // a replacement pod only finds chunks whose PUT finished: wait for them (sized to the bytes), never a fixed 120 s
+        puts.push(upload(url, p.file, p.key).then((ok) => (ok ? stored++ : failedPuts++, ok), () => (failedPuts++, false)));
+      }
     }
   });
   if (puts.length) {
-    const r = await Promise.race([Promise.all(puts), new Promise((res) => setTimeout(() => res(null), 120000))]);
-    log(`chunk cache: ${r ? r.filter(Boolean).length : '?'} of ${puts.length} new chunks stored`);
+    const wait = putWaitMs(putBytes);
+    let timer;
+    const r = await Promise.race([Promise.all(puts), new Promise((res) => { timer = setTimeout(() => res(null), wait); })]);
+    clearTimeout(timer);
+    const left = puts.length - stored - failedPuts;
+    log(`chunk cache: ${stored} of ${puts.length} new chunks stored${failedPuts ? `, ${failedPuts} failed after 4 tries` : ''}${r ? '' : `, ${left} still uploading after ${Math.round(wait / 1000)} s (left running)`}`);
   }
   if (parts.some((p) => p.key)) prune(dir, new Set(parts.map((p) => p.key).filter(Boolean)), log);
   return parts;
@@ -406,4 +429,4 @@ async function qaRanges(o) {
   return found.size || (failed ? 1 : 0);
 }
 
-module.exports = { progress: progressOut, vcpus, encoderCap, memJobs, renderChunks, qaRanges, grid, chunkKey, prepareKeys, engineHash, _ser: ser, UNC };
+module.exports = { putWaitMs, progress: progressOut, vcpus, encoderCap, memJobs, renderChunks, qaRanges, grid, chunkKey, prepareKeys, engineHash, _ser: ser, UNC };

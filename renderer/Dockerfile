@@ -141,17 +141,24 @@ COPY renderer/engine ./engine
 COPY renderer/styles ./styles
 
 # ---- stage marker: blockworld score (kit audio.py: python3 + numpy/scipy, bundled instrument samples)
+# Also the libraries skill stage scripts import (pip is purged below, so a stage cannot add them): PIL, cv2 and librosa
+# failed 6 stage jobs with ModuleNotFoundError (steve-talks-food, toyautopsy, meidastouch, fathom; 2026-12-02..07).
+# numba pinned to a release that supports numpy 2.2 (librosa needs it).
 # Samples (CC BY 3.0 Salamander/FluidR3, CC0 VSCO2; renderer/audio/blockworld/CREDITS.txt) are the private repo's
 # release asset blockworld-samples-v1, which CI downloads into the build context as
 # renderer/audio/blockworld/samples.tar.gz (gitignored). Checked here against the committed samples.sha256.
 # Local build: gh release download blockworld-samples-v1 -O renderer/audio/blockworld/samples.tar.gz
+# librosa's numba functions cache to disk; site-packages is root-owned and the agent runs as vf, so the cache goes to /tmp
+ENV NUMBA_CACHE_DIR=/tmp/numba-cache
 RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip \
  && pip3 install --no-cache-dir numpy==2.2.6 scipy==1.15.3 soundfile==0.13.1 \
+      pillow==11.2.1 opencv-python-headless==4.11.0.86 librosa==0.11.0 numba==0.61.2 \
+ && python3 -c "import numpy, scipy, soundfile, PIL, cv2, librosa" \
  && apt-get purge -y python3-pip && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /root/.cache
 COPY renderer/audio ./audio
 RUN cd audio/blockworld && sha256sum -c samples.sha256 \
  && rm -rf assets && mkdir assets && tar -xzf samples.tar.gz -C assets && rm samples.tar.gz \
- && test -f assets/samples/CREDITS.txt && python3 -c "import numpy, scipy, soundfile"
+ && test -f assets/samples/CREDITS.txt && python3 -c "import numpy, scipy, soundfile, PIL, cv2, librosa"
 
 # ---- stage marker: TTS model (Kokoro-82M, downloaded once at build, offline at run time)
 # --input-type=module: plain `node -e` defines a global __dirname (".") that makes kokoro-js look for its

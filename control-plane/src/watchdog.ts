@@ -109,7 +109,11 @@ export async function watchdog(env: Env, db: D1Database) {
 			if (t?.n) limitS = (t.m + t.n * WARM_IDLE_MIN) * 60;
 		}
 		const cap = limitS !== null ? costCapFor(limitS) : MAX_COST_PER_JOB_USD;
-		if (c.cost_usd > cap) await failJob(env, db, job, "budget", `$${c.cost_usd} > $${cap}`);
+		// time spent waiting at preview_ready (review, approve) is not render work: it does not count against the cap
+		// (doomsday j_da776324 failed "$4.7518 > $4.75" at preview_ready, 2026-12-09). The job's TTL still ends an idle wait.
+		const waited = c.cost_usd > cap ? await previewWaitCost(db, job) : 0;
+		const counted = Math.round((c.cost_usd - waited) * 10000) / 10000;
+		if (counted > cap) await failJob(env, db, job, "budget", `$${counted} > $${cap}${waited ? ` (not counting $${Math.round(waited * 10000) / 10000} at preview_ready)` : ""}`);
 	});
 
 	// 3. Admissions: held jobs (create claim set) are re-checked every minute; unclaimed ones are retried 90 s after
@@ -267,4 +271,35 @@ async function resumeVerify(env: Env, db: D1Database, job: JobRow, t: number): P
 	const after = await getJob(db, job.id);
 	if (!after || after.state !== "verifying" || after.drive_file_id !== job.drive_file_id) return true; // resolved
 	return t - since < VERIFY_GIVE_UP_MS;
+}
+
+/** [start, end) ms intervals a job spent in preview_ready, from its state events (open one ends at `t`, or at the job's
+ *  last update when the job has left preview_ready without an event). */
+export function previewIntervals(events: { ts: number; to?: string }[], job: { state: string; updated_at: number }, t = now()): [number, number][] {
+	const out: [number, number][] = [];
+	let from: number | null = null;
+	for (const e of events) {
+		if (from !== null && e.to !== "preview_ready") out.push([from, e.ts]), (from = null);
+		else if (from === null && e.to === "preview_ready") from = e.ts;
+	}
+	if (from !== null) out.push([from, job.state === "preview_ready" ? t : Math.max(from, job.updated_at)]);
+	return out;
+}
+
+/** $ the job's pods billed while it sat in those intervals. */
+export function overlapCost(intervals: [number, number][], pods: { created_at: number; deleted_at: number | null; cost_per_hr: number }[], t = now()): number {
+	let usd = 0;
+	for (const [a, b] of intervals)
+		for (const p of pods) {
+			const s = Math.max(a, p.created_at), e = Math.min(b, p.deleted_at ?? t);
+			if (e > s) usd += ((e - s) / 3_600_000) * p.cost_per_hr;
+		}
+	return usd;
+}
+
+async function previewWaitCost(db: D1Database, job: JobRow): Promise<number> {
+	const ev = (await db.prepare("SELECT ts, data_json FROM events WHERE job_id = ? AND kind = 'state' ORDER BY id").bind(job.id).all<{ ts: number; data_json: string | null }>()).results;
+	const events = ev.map((e) => ({ ts: e.ts, to: (() => { try { return (JSON.parse(e.data_json ?? "{}") as { to?: string }).to; } catch { return undefined; } })() }));
+	const pods = (await db.prepare("SELECT created_at, deleted_at, cost_per_hr FROM pods WHERE job_id = ?").bind(job.id).all<{ created_at: number; deleted_at: number | null; cost_per_hr: number }>()).results;
+	return overlapCost(previewIntervals(events, job), pods);
 }

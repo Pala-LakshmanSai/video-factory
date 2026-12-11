@@ -62,6 +62,7 @@ export interface WaitJobOut {
   gpu_minutes?: number;
   cost_usd?: number;
   error?: string;            // "<ErrorCode>: <detail>", or a render error "scene <n>: <log tail>"
+  error_tail?: string;       // Extension: a failed job's last render error, cause line first, then up to 1500 chars of log tail
   stage?: string;            // Extension: the pod's current step (footage_render, preview_video, ...)
   eta_s?: number;            // Extension: seconds left in the current step (chunked skill renders: VF_PROGRESS)
   preview_video?: string;    // Extension (style footage): signed link (1 h) to a 960x540 mp4 of the whole render
