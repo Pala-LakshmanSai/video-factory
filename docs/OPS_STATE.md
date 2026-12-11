@@ -901,3 +901,18 @@ preview ready +9.0 min, 10.6 pod-min, $0.169. RTX 4090 pod (`compute:"gpu"`) j_4
 10.6 pod-min, $0.157. Identical output (same preview frames and checks). For a canvas skill render, CPU vs RTX 4090 (vCPU counts not captured)
 pod is a wash on time and cost; the GPU sat idle. (First try with jobs/epstein-vote-cloud failed: that bundle is stale,
 missing assets/clips/b2.mp4 and audio/mix.wav.)
+
+**LIVE 2026-12-11: RunPod failure fixes (docs/audit/01-runpod-DONE.md), applied and released from the Windows machine.**
+Code 5345942 (handover/runpod-fixes-2026-12-11.patch; control-plane 467 tests pass; renderer CI run 48799360041 passed,
+all tests on Linux). Image `sha256:bd8d6399d7bfc19620d1361eb9ef0387980327bde94dc4f56305e1d46dfaafc1` (4464 MB
+uncompressed; adds pillow, opencv-python-headless, librosa, numba, import-checked in the build), pinned in 2885097,
+Worker version 80566834 (deployed 2026-12-11, no D1 migration). qualify-image 48804036118: pull, custom final and POV
+WebGL passed. Its optional blockworld scored-final check fails with "scene 2: __seek(0.000) took over 60 s" on the new
+image and identically on the previous live image d06d4a99 (runs 48805982175, 48805995605): an older fault, not from this
+image (blockworld last passed on bb587df5; the two releases since skipped that check). Pod tests on bd8d6399, EU-RO-1:
+- `vf stage check` j_67cee3812f6543cf (RTX PRO 4500): CUDA whisper, python libs, RunPod path OK; $0.013.
+- HOME skill link j_601f228f00ba46eb (CPU, --skill atrium --npm): HOME=/home/vf, ~/.claude/skills/atrium ->
+  /tmp/vf/footage/skill, engine/lib util/media/compositor load through $HOME with no errors; pod disk 30 GB free; $0.016.
+  (j_7920340ebec540df without --npm: the link worked; only the skill's npm module @napi-rs/canvas was missing, as expected.)
+- Footage j_21e5bb51a96a494a (5 s test pattern + tone, skill atrium): previews, checks clean, final to Drive; $0.0098.
+Still to watch: the first real footage job's log (disk free line) and wait_job output on a failure (error tail).
