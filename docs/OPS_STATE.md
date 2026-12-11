@@ -916,3 +916,15 @@ image (blockworld last passed on bb587df5; the two releases since skipped that c
   (j_7920340ebec540df without --npm: the link worked; only the skill's npm module @napi-rs/canvas was missing, as expected.)
 - Footage j_21e5bb51a96a494a (5 s test pattern + tone, skill atrium): previews, checks clean, final to Drive; $0.0098.
 Still to watch: the first real footage job's log (disk free line) and wait_job output on a failure (error tail).
+
+**LIVE 2026-12-11 (later): blockworld qualify fix, image de7b84de.** The qualify-image blockworld scored-final check
+("scene 2: __seek(0.000) took over 60 s") failed on every image, bb587df5 included (it passed there on 2026-12-07,
+run 47752546972, already taking 5.6 min; fails now, run 48809735751): a timing margin, not an image change. Cause:
+with --disable-gpu all pages of one Chromium draw through its one software-GL GPU process; the 3 capture workers
+shared one browser (PAGES_PER_BROWSER 6), so the worker that opened scene 2 mid-run built the 3D world behind the other
+workers' frames (61.9 s locally for that one seek, every other seek <= 13 s). Fix 5d40f92: tokens.json
+`render.pagesPerBrowser` (1-6, default 6, renderer/styles/README.md); blockworld and pov set 1, so each capture page
+gets its own Chromium (that seek 11.5 s locally). 2D styles unchanged. qualify-image's POV step now accepts several
+launches (9066a9e). Image `sha256:de7b84ded4bd91cddd601ba07b39b67765ca859640c97976e52cdd529a46382c` (renderer CI
+48819928569), qualify-image 48823866469 passed all steps incl. blockworld (5 min 17 s), pinned in fa2684c, Worker version
+35c38c3c. `vf stage check` j_67eb8f4155664e51 on it (RTX 4090): OK. Replaces bd8d6399 (same code plus this fix).
