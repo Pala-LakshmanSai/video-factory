@@ -7,6 +7,7 @@
 import { checkAccessKey, createKey, listKeys, revokeKey } from "./access";
 import { B2_ASSET, b2, blobGc, blobRoute, footageBatch, styleCacheGet } from "./blobs";
 import { constantTimeEqual } from "./db";
+import { balance as runpodBalance } from "./runpod";
 import { stageRoute } from "./stage";
 import { kieProxy, secretFile, timers, usage } from "./usage";
 
@@ -211,6 +212,8 @@ export async function syncRoute(req: Request, e: E): Promise<Response> {
 		}
 		// Kie.ai through the factory: machines without the key (VAs) generate here, every paid call logged (src/usage.ts)
 		if (p.startsWith("/sync/kie/")) return kieProxy(req, e, await who(), p.slice("/sync/kie/".length));
+		// `vf balance` (budget.py t0 runs it): the live RunPod balance, so a video stops for a top-up at its start, not at render
+		if (p === "/sync/balance" && req.method === "GET") return Response.json({ runpod: await runpodBalance(e).catch(() => null) });
 		if (p === "/sync/usage" && req.method === "GET") {
 			if (!(await ownerOnly())) return bad("owner only", 403);
 			return Response.json(await usage(db, Number(url.searchParams.get("days") ?? 30), url.searchParams.get("by")));

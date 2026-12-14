@@ -2197,6 +2197,13 @@ async function main() {
 		return;
 	}
 	if (cmd === "prefs") return console.log(await prefsText(null, argv.slice(1).find((a) => !a.startsWith("--")) ?? null)); // vf prefs [<style>]
+	// vf balance [--min 2]: the RunPod balance; exit 1 below --min (USD), so a video asks for a top-up at T0, not at render
+	if (cmd === "balance") {
+		const r = await api("GET", "/sync/balance"), b = r.json.runpod, min = Number(opt("--min", 2));
+		if (r.status !== 200 || typeof b !== "number") throw new Error(r.json.error ?? `RunPod balance unknown (${r.status})`);
+		console.log(b < min ? `RUNPOD LOW: balance $${b.toFixed(2)} (< $${min}): ask the owner to top up at runpod.io now, before the render` : `RunPod balance $${b.toFixed(2)}`);
+		return void (process.exitCode = b < min ? 1 : 0);
+	}
 	if (cmd === "usage") return usageCmd();
 	if (cmd === "timer" || cmd === "timers") return timerCmd(cmd === "timer" ? sub : "list");
 	if (cmd === "access") return accessCmd(sub, argv.slice(2).filter((a) => !a.startsWith("--")).join(" ").trim());
